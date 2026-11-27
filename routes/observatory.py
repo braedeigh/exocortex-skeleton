@@ -56,6 +56,7 @@ import buildlog
 import config as app_config
 import fairywall
 import lanes
+import outside_models
 import peermail
 import recap_summary
 import sqlstore
@@ -96,6 +97,15 @@ _BUILDER_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit",
 # to every session she hasn't deliberately pinned. Aliases only (the CLI
 # resolves them to the latest snapshot); '[1m]' asks for the 1M-context variant.
 _MODEL_CHOICES = ["fable", "opus", "opus[1m]", "sonnet", "sonnet[1m]", "haiku"]
+
+
+def _model_choices():
+    """Every model a session can be pinned to: Claude's own, then any outside
+    models this install has set up (outside_models.py — another company's
+    model answering inside the same harness). Asked fresh each time, so a
+    model added to that list shows in the picker without a reload."""
+    return _MODEL_CHOICES + [name for name in outside_models.names()
+                             if name not in _MODEL_CHOICES]
 
 
 # Bare continuations — "go", "keep going", "yeah do it". They're a quarter of
@@ -576,7 +586,7 @@ def _conv_config(entry):
         "cwd": entry.get("cwd") or str(store.CONTENT_DIR.parent),
         "system_prompt_file": entry.get("system_prompt_file"),
         # None = inherit the CLI default (see _MODEL_CHOICES).
-        "model": model if model in _MODEL_CHOICES else None,
+        "model": model if model in _model_choices() else None,
         # Doc-protection (the seed scaffold, CLAUDE.md, persona lore): on for
         # Orchestra, off for Personal — re-cutting doctrine by talking to it IS
         # a Personal session's job. See _guard_settings_json().
@@ -682,8 +692,14 @@ def _build_cmd(config, resume_sid):
            "--output-format", "stream-json",
            "--verbose",
            "--include-partial-messages"]
+    # Pin the model. An outside model (outside_models.py) gets more than its
+    # name: its own instructions go in IN PLACE OF Claude Code's built-in
+    # ones, so it is never told it is Claude. A walled session never gets one
+    # (_conv_config only lets Claude's own names through for it).
     model = config.get("model")
-    if model:
+    if outside_models.is_outside(model):
+        cmd += outside_models.command_args(model)
+    elif model:
         cmd += ["--model", model]
     if resume_sid:
         cmd += ["--resume", resume_sid]
@@ -762,6 +778,11 @@ def _spawn(config, text, resume_sid, cwd_override=None):
     # until the process ends, and an unread pipe blocks claude cold once it
     # writes ~64KB of warnings (verbose mode makes that a real number).
     command = _build_cmd(config, resume_sid)
+    # Send an outside model's turn to the gateway on this machine instead of
+    # to Anthropic (outside_models.environment). Only this turn's environment
+    # changes, so every other session keeps talking to Claude.
+    if outside_models.is_outside(config.get("model")):
+        env.update(outside_models.environment(config["model"]))
     # Start a walled session behind the wall: the command is wrapped so the
     # operating system makes everything but its room read-only, and it gets
     # the room's own login and a bare environment (fairywall.py). With no
@@ -3854,7 +3875,7 @@ def register(app):
         # stays the single authority on what the settings route will accept
         # (the client only supplies display labels).
         return jsonify({"sessions": sessions, "bots": bots,
-                        "model_choices": list(_MODEL_CHOICES)})
+                        "model_choices": _model_choices()})
 
     @app.route("/api/observatory/atlas")
     def observatory_atlas():
@@ -4033,7 +4054,7 @@ def register(app):
         # door; every other session is a workshop unless deliberately toggled.
         journal = data.get("journal") is True
         model = (data.get("model") or "").strip()
-        if model and model not in _MODEL_CHOICES:
+        if model and model not in _model_choices():
             return jsonify({"error": f"unknown model {model!r}"}), 400
         lane = (data.get("lane") or _DEFAULT_LANE).strip()
         if not lanes.known(lane):
@@ -4154,7 +4175,7 @@ def register(app):
         model = None
         if "model" in data:
             model = (data.get("model") or "").strip()
-            if model and model not in _MODEL_CHOICES:
+            if model and model not in _model_choices():
                 return jsonify({"error": f"unknown model {model!r}"}), 400
         lane = None
         if "lane" in data:

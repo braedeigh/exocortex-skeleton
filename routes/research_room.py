@@ -66,7 +66,7 @@ def mint_research_conversation(session_id, title, model=None, system_prompt_file
     `system_prompt_file` is the worker's CLAUDE.md, appended to the system
     prompt each turn — absent or missing, the session just runs bare in the
     room."""
-    from routes.observatory import (_MODEL_CHOICES, _chats_dir, _lane_profile,
+    from routes.observatory import (_model_choices, _chats_dir, _lane_profile,
                                     _new_conv_id, _now)
 
     profile = _lane_profile(LANE)
@@ -82,7 +82,7 @@ def mint_research_conversation(session_id, title, model=None, system_prompt_file
             "origin": ORIGIN,
             "research_session_id": session_id,
         }
-        if model in _MODEL_CHOICES:
+        if model in _model_choices():
             entry["model"] = model
         if system_prompt_file and Path(system_prompt_file).is_file():
             entry["system_prompt_file"] = str(system_prompt_file)
@@ -130,7 +130,7 @@ def register(app):
         """Every research session, archived included, newest first — plus the
         model choices, so the page's "+ New research session" sheet can offer
         the same picker the roster does without a second round trip."""
-        from routes.observatory import _MODEL_CHOICES
+        from routes.observatory import _model_choices
 
         index = store.read("bot_chats/index", {})
         rows = _room_rows(index)
@@ -138,5 +138,5 @@ def register(app):
             "sessions": rows,
             "running": sum(1 for r in rows if r["running"]),
             "failed": sum(1 for r in rows if r["last_error"] and not r["archived"]),
-            "model_choices": list(_MODEL_CHOICES),
+            "model_choices": _model_choices(),
         })

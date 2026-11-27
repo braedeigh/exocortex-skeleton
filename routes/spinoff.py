@@ -86,7 +86,7 @@ import store
 import worktrees
 from routes.observatory import (_BUILDER_TOOLS, _CONV_ID_RE, _DEFAULT_LANE,
                                 _HELPER_ROLES, _LANES,
-                                _MODEL_CHOICES, _chats_dir, _conv_lane,
+                                _model_choices, _chats_dir, _conv_lane,
                                 _lane_profile, _new_conv_id, _now,
                                 close_conversation)
 
@@ -413,9 +413,9 @@ def open_spinoff(slug, start=True, lane=None, model=None, branch=None,
         # Stewards adopt agents' work. main (or anything hand-made) is never
         # a thing this door stands a session on.
         return {"error": "only an agent/* branch can be adopted"}, 400
-    if model is not None and model not in _MODEL_CHOICES:
+    if model is not None and model not in _model_choices():
         return {"error": f"unknown model {model!r} "
-                         f"(choices: {', '.join(_MODEL_CHOICES)})"}, 400
+                         f"(choices: {', '.join(_model_choices())})"}, 400
     if stage is not None and stage not in STAGE_PROTOCOLS:
         return {"error": f"unknown stage {stage!r} "
                          f"(choices: {', '.join(STAGE_PROTOCOLS)})"}, 400

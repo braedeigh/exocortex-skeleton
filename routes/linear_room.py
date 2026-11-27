@@ -296,7 +296,7 @@ def register(app):
         """Every Linear session, archived included, newest first — plus the
         model choices, so the page's "+ New Linear session" sheet offers the
         same picker the roster does."""
-        from routes.observatory import _MODEL_CHOICES
+        from routes.observatory import _model_choices
 
         index = store.read("bot_chats/index", {})
         rows = _room_rows(index)
@@ -304,7 +304,7 @@ def register(app):
             "sessions": rows,
             "running": sum(1 for r in rows if r["running"]),
             "failed": sum(1 for r in rows if r["last_error"] and not r["archived"]),
-            "model_choices": list(_MODEL_CHOICES),
+            "model_choices": _model_choices(),
             # When each recent piece of Linear news happened, so the door can
             # count the ones she hasn't looked at yet.
             "news_times": [event["at"] for event in linear_feed.recent(limit=50, days=7)],
@@ -440,11 +440,11 @@ def register(app):
         is the session's `draft` and `autostart` makes the chat send it on
         open (ObservatoryPage), and the first send clears both. An open
         session already on this issue is handed back instead."""
-        from routes.observatory import (_MODEL_CHOICES, _chats_dir, _lane_profile,
+        from routes.observatory import (_model_choices, _chats_dir, _lane_profile,
                                         _new_conv_id, _now)
 
         model = str((request.json or {}).get("model") or "").strip()
-        if model and model not in _MODEL_CHOICES:
+        if model and model not in _model_choices():
             return jsonify({"error": f"unknown model {model!r}"}), 400
         try:
             issue = linear_api.issue(issue_id)

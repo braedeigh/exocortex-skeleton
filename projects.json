@@ -492,6 +492,7 @@
         "fairywall.py",
         "linear_api.py",
         "peermail.py",
+        "outside_models.py",
         "swarms.py",
         "swarm_helper.py",
         "helper_chat.py",
