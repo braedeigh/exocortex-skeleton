@@ -58,10 +58,20 @@ def main(argv):
     settings_path = settings_dir / "config.yaml"
     settings_path.write_text(json.dumps(settings, indent=2))
 
+    # Write this run onto the runtime map before handing the process over.
+    # execve replaces the process, so the exit hook `attach()` set up never
+    # fires; `stop()` flushes the sensor now instead. (A no-op when the
+    # sensor isn't running, e.g. when main() is called from a test.)
+    import runtime_sensor
+    runtime_sensor.stop()
     os.execve(binary,
               [binary, "--config", str(settings_path), "--host", host, "--port", str(port)],
               {**os.environ, **gateway_environment})
 
 
 if __name__ == "__main__":
+    # Put this run on the runtime map (runtime_sensor.py), same as the other
+    # standalone scripts.
+    import runtime_sensor
+    runtime_sensor.attach()
     sys.exit(main(sys.argv[1:]))
