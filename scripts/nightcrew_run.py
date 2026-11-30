@@ -71,7 +71,7 @@ Max subscription over OAuth and no API key is set anywhere, so the `cost_usd`
 figures recorded here and shown on the morning cards are the CLI's usage
 ESTIMATES at API-equivalent rates — not charges. The real ceiling is the
 subscription's usage window, which this run shares with her day. So a night
-first reads the gauge and skips itself when the window is 80% used
+first reads the gauge and skips itself when the weekly allowance is 80% used
 (dayread.allowance_says_skip), and a throttled turn stops the whole night (see
 looks_throttled) instead of spending the rest of the queue against the same
 wall. Cron starts the night at midnight (the real crontab, and

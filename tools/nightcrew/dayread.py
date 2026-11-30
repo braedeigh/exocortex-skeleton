@@ -41,31 +41,29 @@ from datetime import date, datetime, timedelta
 
 # --- the allowance gate -------------------------------------------------------
 
-# Skip the night when her subscription window is this full. The crew shares
-# the window with everything she does by day, and a night that spends the last
-# fifth of it leaves her throttled at breakfast. Both gauges count (the
-# 5-hour session window and the weekly one), and the fuller one decides.
+# Skip the night when her WEEKLY Claude allowance is this full. Only the week
+# counts (her call, 2026-11-29): the 5-hour session window refills before
+# morning, so a busy evening shouldn't cost a night — but a night that spends
+# the last fifth of the week leaves her throttled for days.
 ALLOWANCE_STOP_PERCENT = 80
 
 
 def allowance_says_skip(snapshot):
-    """(skip, why) for one reading of the subscription gauge.
+    """(skip, why) for one reading of the subscription gauge — the weekly
+    percentage alone decides.
 
     An empty or unreadable reading runs anyway: the night's own throttle stop
     (nightcrew_run.looks_throttled) is still the net under it, and a gauge
     that fails to read must not silently switch the crew off for good."""
     if not isinstance(snapshot, dict) or not snapshot:
         return False, "couldn't read the usage gauge — running anyway"
-    readings = {name: snapshot.get(key) for name, key in
-                (("session window", "session_pct"), ("week", "week_pct"))
-                if isinstance(snapshot.get(key), (int, float))}
-    if not readings:
-        return False, "the usage gauge had no percentages — running anyway"
-    name, percent = max(readings.items(), key=lambda item: item[1])
+    percent = snapshot.get("week_pct")
+    if not isinstance(percent, (int, float)):
+        return False, "the usage gauge had no weekly percentage — running anyway"
     if percent >= ALLOWANCE_STOP_PERCENT:
-        return True, (f"your Claude allowance is {percent}% used ({name}) — "
-                      f"skipping tonight so the day keeps its share")
-    return False, f"allowance {percent}% used ({name})"
+        return True, (f"your weekly Claude allowance is {percent}% used — "
+                      f"skipping tonight so the week keeps its share")
+    return False, f"weekly allowance {percent}% used"
 
 
 # --- the inputs ---------------------------------------------------------------

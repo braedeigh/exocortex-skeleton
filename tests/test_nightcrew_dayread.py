@@ -152,10 +152,12 @@ def test_a_nearly_spent_allowance_skips_the_night(data_dir, monkeypatch):
     assert store.read("night_runs.json", {"runs": []})["runs"] == []
 
 
-def test_an_unreadable_gauge_does_not_switch_the_crew_off():
+def test_only_the_weekly_gauge_can_skip_a_night():
+    """Her call: a full 5-hour window refills before morning and never skips;
+    the week at 80% does; an unreadable gauge never switches the crew off."""
     assert dayread.allowance_says_skip({})[0] is False
-    assert dayread.allowance_says_skip({"session_pct": 79})[0] is False
-    assert dayread.allowance_says_skip({"session_pct": 80})[0] is True
+    assert dayread.allowance_says_skip({"session_pct": 99, "week_pct": 40})[0] is False
+    assert dayread.allowance_says_skip({"session_pct": 10, "week_pct": 80})[0] is True
 
 
 def test_aliases_match_the_usage_page():
