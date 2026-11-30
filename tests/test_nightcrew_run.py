@@ -284,15 +284,16 @@ def test_brief_tells_the_worker_to_ask_instead_of_guessing():
 
 
 def test_brief_names_the_worktree_so_the_worker_can_self_check():
-    filled = nc.BRIEF.format(tab="today", text="x", worktree="/tmp/nightcrew-n1",
-                             branch="agent/n1")
+    filled = nc.brief_for({"id": "n1", "tab": "today", "text": "x"},
+                          "/tmp/nightcrew-n1", "agent/n1")
     assert "/tmp/nightcrew-n1" in filled
     assert "/opt/exocortex/skeleton" in filled  # named as forbidden
 
 
 def test_max_notes_is_a_small_number():
-    """This is the usage knob — it draws on the same rolling subscription
-    window as the 3 AM and 5 AM crons. A jump here should be deliberate."""
+    """This is the usage knob, and how much can ship live while she sleeps —
+    it draws on the same subscription window as her day. A jump here should
+    be deliberate."""
     assert 1 <= nc.MAX_NOTES <= 5
 
 
@@ -407,14 +408,15 @@ def test_a_failure_only_the_change_has_stays_red(monkeypatch):
     assert green is False
 
 
-def test_night_workers_are_born_ungated():
+def test_night_workers_are_walled_and_ungated():
     """The act-vs-ask gate raises cards nobody answers at midnight — the first
-    real night had workers denied plain grep. The conv entry must carry the
-    explicit act_gate:False override (which _conv_config honors over the
-    orchestra lane default); losing it re-starves the crew silently."""
+    real night had workers denied plain grep — so the conv entry carries the
+    explicit act_gate:False override. What makes that safe is the wall: the
+    turn's config must ask rr._spawn for it, or an ungated agent runs open."""
     import inspect
-    src = inspect.getsource(nc.run_agent)
+    src = inspect.getsource(nc.walled_turn)
     assert '"act_gate": False' in src
+    assert '"wall": True' in src and '"wall_kind": "worker"' in src
 
 
 # --- branch sweep -----------------------------------------------------------
@@ -543,3 +545,151 @@ def test_throttled_note_stays_queued_for_tomorrow(data_dir):
          "note_text": "fix the thing"},
     ]})
     assert nc.already_pending(ABC) is False
+
+
+# --- the day source ships what passes the guard ------------------------------
+# Against a REAL throwaway git repo standing in for the live checkout: the
+# refusals worth pinning (a dirty tree, what the branch diff touches, that the
+# revert undoes exactly the merge) are git's own behaviour, not mocks of it.
+
+import store  # noqa: E402
+from routes import nightcrew as doors  # noqa: E402
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch, data_dir):
+    """A tiny live checkout with an Observatory screen file and the agent
+    machinery file in it, wired in as SKELETON for both the script and the
+    doors. Go-live is stubbed: no npm build, no signal to a real server."""
+    repo = tmp_path / "live"
+    for rel in ("frontend/src/features/observatory/Composer.tsx", "routes/observatory.py", "a.txt"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("one\n")
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "night@test")
+    _git(repo, "config", "user.name", "night")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "seed")
+    monkeypatch.setattr(nc, "SKELETON", repo)
+    monkeypatch.setattr(doors, "SKELETON", repo)
+    monkeypatch.setattr(doors, "_start_go_live", lambda run_id: None)
+    return repo
+
+
+def _ready_run(repo, rel, run_id="r1", lines=1):
+    """A ready day run whose agent/ branch changes `rel` by `lines` lines."""
+    branch = f"agent/{run_id}"
+    _git(repo, "checkout", "-q", "-b", branch)
+    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rel).write_text("".join(f"line {n}\n" for n in range(lines)))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "nightcrew: change")
+    _git(repo, "checkout", "-q", "main")
+    run = {"id": run_id, "note_id": f"day-{run_id}", "status": "ready", "branch": branch,
+           "source": "day", "note_text": "make the send button bigger"}
+    with store.mutate("night_runs.json", {"runs": []}) as data:
+        data.setdefault("runs", []).append(run)
+    return run
+
+
+def _stored(run_id):
+    return next(r for r in store.read("night_runs.json", {})["runs"] if r["id"] == run_id)
+
+
+def test_a_small_observatory_change_ships_and_reverts_exactly(live):
+    """The Observatory's screen is hers to have changed live (2026-11-29), and
+    the undo is one door that takes back exactly that change."""
+    run = _ready_run(live, "frontend/src/features/observatory/Composer.tsx")
+    assert nc.ship(run) is True
+    stored = _stored("r1")
+    assert stored["status"] == "merged" and stored["auto"] is True
+    assert stored["merge_commit"] == _git(live, "rev-parse", "HEAD").stdout.strip()
+    assert "line 0" in (live / "frontend/src/features/observatory/Composer.tsx").read_text()
+
+    body, status = doors.revert_run("r1")
+    assert status == 200 and body["ok"]
+    assert (live / "frontend/src/features/observatory/Composer.tsx").read_text() == "one\n"
+    assert _stored("r1")["status"] == "reverted"
+
+
+def test_a_change_to_guarded_code_waits_for_her(live):
+    run = _ready_run(live, "routes/observatory.py")
+    assert nc.ship(run) is False
+    stored = _stored("r1")
+    assert stored["status"] == "ready" and "agent machinery" in stored["ship_held"]
+    assert (live / "routes/observatory.py").read_text() == "one\n"
+    # Her Merge tap still works on a held run.
+    assert doors.merge_run("r1")[0]["ok"] is True
+
+
+def test_a_big_change_waits_for_her(live):
+    run = _ready_run(live, "a.txt", lines=nc.MAX_SHIP_LINES + 10)
+    assert nc.ship(run) is False
+    assert "lines" in _stored("r1")["ship_held"]
+
+
+def test_a_dirty_checkout_holds_rather_than_fails(live):
+    run = _ready_run(live, "a.txt")
+    (live / "routes/observatory.py").write_text("her uncommitted work\n")
+    assert nc.ship(run) is False
+    stored = _stored("r1")
+    assert stored["status"] == "ready"
+    assert stored["ship_held"] == "your checkout had uncommitted changes"
+    assert (live / "routes/observatory.py").read_text() == "her uncommitted work\n"
+
+
+def test_a_day_night_ships_only_what_passed_and_reports_once(data_dir, monkeypatch):
+    """The whole night, with the agent work stubbed: a red change is never
+    shipped, the green one is, go-live runs ONCE for the night, and one push
+    says what happened and opens the /night page."""
+    store.write("scheduled_runs.json", {"runs": [{"id": "nightcrew", "enabled": True,
+                                                  "source": "day"}]})
+    monkeypatch.setattr(nc, "sweep_old_branches", lambda: None)
+    monkeypatch.setattr(nc.usage_ledger, "usage_snapshot", lambda: {})
+    monkeypatch.setattr(nc, "room_for_one_more", lambda: (True, "ok"))
+    rows = [{"id": "day-green", "tab": "day", "text": "green"},
+            {"id": "day-red", "tab": "day", "text": "red"}]
+    monkeypatch.setattr(nc, "plan_tonight", lambda day: (rows, 0.5, None))
+    monkeypatch.setattr(nc, "do_note", lambda note: {
+        "id": f"r-{note['id']}", "note_id": note["id"], "branch": f"agent/{note['id']}",
+        "status": "ready" if note["text"] == "green" else "failed", "cost_usd": 1.0})
+    shipped_calls, go_live_calls, pushes = [], [], []
+
+    def fake_ship(run):
+        shipped_calls.append(run["id"])
+        with store.mutate("night_runs.json", {"runs": []}) as data:
+            for r in data["runs"]:
+                if r["id"] == run["id"]:
+                    r["status"] = "merged"
+        return True
+    monkeypatch.setattr(nc, "ship", fake_ship)
+    monkeypatch.setattr(doors, "_go_live", lambda ids, reload_target=None: go_live_calls.append(ids))
+    from routes import push
+    monkeypatch.setattr(push, "_dispatch", lambda subs, title, body, suppress_presence, url:
+                        pushes.append((title, body, url)) or {})
+
+    assert nc.main() == 0
+    assert shipped_calls == ["r-day-green"]
+    assert go_live_calls == [["r-day-green"]]
+    assert pushes == [("1 change went live last night", "1 card to read", "/night")]
+    assert store.read("scheduled_runs.json", {})["runs"][0]["last_cost_usd"] == 2.5
+
+
+def test_a_quiet_night_sends_no_push():
+    assert nc.morning_words([]) is None
+
+
+def test_a_worker_refused_by_the_wall_says_how_to_fix_it(monkeypatch):
+    _stub(monkeypatch, touched=[])
+
+    def refused(*a):
+        raise nc.fairywall.NoWall("no token")
+    monkeypatch.setattr(nc, "run_agent", refused)
+    monkeypatch.setattr(nc.fairywall, "available", lambda: True)
+    run = nc.do_note({**NOTE, "source": "day", "source_cards": ["c1"]})
+    assert run["status"] == "failed" and "sandbox login token" in run["reason"]
+    assert run["source_cards"] == ["c1"]

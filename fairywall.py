@@ -30,6 +30,9 @@ turn of a session standing in `store.FAIRY_ROOM_DIR` is started through
 `command()`, with the tools in `TOOLS`, the settings from `settings()`, the
 environment from `environment()` and the words from `prompt()`. A turn there
 never starts without the wall: no bubblewrap, or no token, and it is refused.
+The night crew (scripts/nightcrew_run.py) runs its planner and its workers
+behind the same wall, each standing in its own folder under /tmp and told the
+worker's words (`prompt("worker")`), with the same token.
 
 **Its own login.** A walled agent can't use the shared login (the home folder
 is hidden), so it has a token of its own, kept in a file in the data folder
@@ -95,9 +98,27 @@ def charter_path():
                 or store.CONTENT_DIR.parent / "docs" / "fairy-charter.md")
 
 
-def prompt():
-    """The words added to a walled session's instructions on every turn: the
-    wall, then the owner's charter when she has written one."""
+# What a night-crew turn is told instead (scripts/nightcrew_run.py): it stands
+# in a throwaway copy of the app (or the planner's scratch folder), not in a
+# room of its own, so the Fairy room's words about notes, memory and outbox/
+# would mislead it.
+WORKER_PROMPT = """## The wall
+You are running inside a wall made by the operating system.
+- The folder you are standing in is a throwaway copy of the app (or, for the planner, a scratch folder). It is the only place you can write. A write anywhere else fails with "Read-only file system". That is the wall, not a bug; don't look for a way around it.
+- You can read the rest of the machine, but the home folder, the app's chat logs, the vault's git history and its key files are hidden on purpose.
+- Don't run git commands that write (commit, add, checkout, stash, merge, push): the script that started you does the committing after it checks your work, and the copy's git history is read-only anyway.
+- You have no web tools, no sub-agents and no way to message other agents or the owner.
+- /tmp outside your folder is scratch and is emptied when the turn ends.
+"""
+
+
+def prompt(kind="room"):
+    """The words added to a walled session's instructions on every turn.
+    `kind="room"` (the Fairy room): the wall, then the owner's charter when
+    she has written one. `kind="worker"` (a night-crew turn): the worker's
+    version of the wall, and no charter — the charter is for the room."""
+    if kind == "worker":
+        return WORKER_PROMPT
     try:
         charter = charter_path().read_text(encoding="utf-8").strip()
     except OSError:

@@ -168,3 +168,44 @@ def test_a_turn_in_the_room_starts_behind_the_wall(room, monkeypatch):
     # No hooks, no web tools, no outside services, and no door to the other agents.
     assert "--strict-mcp-config" in output and "peers.py" not in output
     assert "hooks" not in output and "WebFetch" in output.split("--settings")[1].split("--")[0]
+
+
+# --- The night crew: a worker walled into a git worktree under /tmp ------------
+
+def test_a_night_worktree_is_writable_and_its_checkout_is_not(place):
+    """The night crew (scripts/nightcrew_run.py) stands each worker in a git
+    worktree under /tmp, with the checkout's venv symlinked in. Behind the
+    wall the worktree must be writable even though the wall gives the command
+    an empty /tmp of its own, the checkout behind it must not be, git must
+    still read the worktree (its history lives in the checkout's .git), the
+    shared venv must still resolve, and a git commit must fail."""
+    checkout = place["vault"].parent / "checkout"
+    (checkout / "venv").mkdir(parents=True)
+    (checkout / "venv" / "marker").write_text("shared venv")
+    (checkout / "app.py").write_text("print('app')\n")
+    git = lambda *args: subprocess.run(["git", "-C", str(checkout), *args],  # noqa: E731
+                                       capture_output=True, text=True)
+    git("init", "-q", "-b", "main")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "add", "app.py")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "seed")
+    worktree = Path(tempfile.mkdtemp(prefix="nightcrew-test-", dir="/tmp")) / "wt"
+    try:
+        assert git("worktree", "add", "-q", str(worktree), "-b", "agent/t").returncode == 0
+        (worktree / "venv").symlink_to(checkout / "venv")
+        walled = fairywall.command(["sh", "-c",
+                                    "echo changed > app.py && echo wrote-worktree; "
+                                    f"echo x > {checkout}/app.py || echo refused-checkout; "
+                                    "git status --porcelain; cat venv/marker; "
+                                    "git -c user.email=t@t -c user.name=t commit -qam x "
+                                    "|| echo refused-commit"],
+                                   worktree, home=place["home"])
+        done = subprocess.run(walled, capture_output=True, text=True, timeout=30)
+        output = done.stdout + done.stderr
+        assert "wrote-worktree" in output and "refused-checkout" in output
+        assert "M app.py" in output and "shared venv" in output and "refused-commit" in output
+        assert (worktree / "app.py").read_text() == "changed\n"
+        assert (checkout / "app.py").read_text() == "print('app')\n"
+        assert git("log", "--oneline", "agent/t").stdout.count("\n") == 1
+    finally:
+        git("worktree", "remove", "--force", str(worktree))
+        shutil.rmtree(worktree.parent, ignore_errors=True)

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!--
+  night.html — the night crew's plain backup undo page (/night, routes/nightcrew.py).
+
+  What this is, in plain English: a list of the last two weeks of overnight
+  changes, newest first, with a Revert button on every change that went live.
+  It is deliberately plain — no React, no app bundle, one inline confirm — because the
+  crew may change the Observatory screen and ship it live, and a broken
+  Observatory must not be able to hide its own Revert buttons. Each Revert is a
+  plain form post through the same revert door the Observatory's button uses.
+
+  Touches: routes/nightcrew.py (night_page, night_page_revert, revert_run).
+  Styled like templates/login.html, the app's other server-rendered page.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0d1a">
+<title>Night crew — what changed</title>
+<style>
+:root {
+    --bg: #0d0d1a;
+    --card: rgba(26, 26, 46, 0.8);
+    --accent: #7c5cbf;
+    --text: #e0d0ff;
+    --text-muted: rgba(180, 160, 220, 0.75);
+    --border: #2a2a4a;
+    --good: #5fbf8a;
+    --bad: #e7746a;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 16px; line-height: 1.5; }
+main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 22px; margin-bottom: 4px; }
+.lead { color: var(--text-muted); font-size: 15px; margin-bottom: 20px; }
+.lead a, .message a { color: var(--text); }
+.message { padding: 12px 14px; border-radius: 10px; margin-bottom: 18px; border: 1px solid var(--good); }
+.message.bad { border-color: var(--bad); }
+.run { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+.head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--text-muted); margin-bottom: 6px; }
+.status { font-weight: 600; color: var(--text); }
+.status.merged { color: var(--good); }
+.status.failed { color: var(--bad); }
+.change { font-size: 17px; margin-bottom: 8px; white-space: pre-line; }
+.quote { border-left: 3px solid var(--accent); padding-left: 10px; margin: 6px 0; color: var(--text-muted); font-size: 15px; white-space: pre-line; }
+.detail { font-size: 14px; color: var(--text-muted); margin-top: 6px; }
+form { margin-top: 12px; }
+button { min-height: 44px; padding: 10px 20px; border: none; border-radius: 10px; background: var(--accent); color: white; font-size: 16px; font-weight: 600; cursor: pointer; }
+button:hover { opacity: 0.85; }
+.empty { color: var(--text-muted); }
+</style>
+</head>
+<body>
+<main>
+    <h1>What the night crew changed</h1>
+    <p class="lead">The last two weeks, newest first. Revert undoes exactly that one change and puts the site back live.
+        <a href="/observatory/nightcrew">Open the Observatory's night page</a></p>
+
+    {% if message %}<p class="message{% if failed %} bad{% endif %}">{{ message }}</p>{% endif %}
+
+    {% for run in runs %}
+    <section class="run">
+        <div class="head">
+            <span class="status {{ run.status }}">
+                {%- if run.status == 'merged' -%}{{ 'went live by itself' if run.auto else 'merged by you' }}
+                {%- elif run.status == 'ready' -%}waiting for your tap
+                {%- else -%}{{ run.status }}{%- endif -%}
+            </span>
+            <span>{{ (run.finished or '')[:16] | replace('T', ' ') }}</span>
+        </div>
+        <p class="change">{{ run.request or run.note_text }}</p>
+        {% for quote in run.quotes or [] %}
+        <p class="quote">“{{ quote.text }}”</p>
+        {% endfor %}
+        {% if run.diff_stat %}<p class="detail">{{ run.diff_stat }}</p>{% endif %}
+        {% if run.ship_held %}<p class="detail">Held back from going live: {{ run.ship_held }}</p>{% endif %}
+        {% if run.reason %}<p class="detail">{{ run.reason }}</p>{% endif %}
+        {% if run.live and run.status in ('merged', 'reverted') %}<p class="detail">Site: {{ run.live }}</p>{% endif %}
+        {% if run.status == 'merged' and run.merge_commit %}
+        <form method="POST" action="/night/{{ run.id }}/revert" onsubmit="return confirm('Undo this change on the live site?')">
+            <button type="submit">Revert</button>
+        </form>
+        {% endif %}
+    </section>
+    {% else %}
+    <p class="empty">Nothing in the last two weeks.</p>
+    {% endfor %}
+</main>
+</body>
+</html>

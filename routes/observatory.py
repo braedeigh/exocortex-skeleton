@@ -733,8 +733,10 @@ def _build_cmd(config, resume_sid):
     # can't reach the other agents or file a question, since both write
     # outside its folder. It also starts with no outside services attached,
     # whatever the account or the machine has set up.
+    # `wall_kind` picks which words: the Fairy room's by default, the night
+    # crew's worker version when scripts/nightcrew_run.py asks for it.
     if config.get("wall"):
-        cmd += ["--append-system-prompt", fairywall.prompt(),
+        cmd += ["--append-system-prompt", fairywall.prompt(config.get("wall_kind", "room")),
                 "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
     elif config.get("conv_id"):
         cmd += ["--append-system-prompt",

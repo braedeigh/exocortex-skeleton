@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
-"""nightcrew_run.py — the overnight fix crew. One dev note per branch.
+"""nightcrew_run.py — the overnight fix crew. One change per branch.
 
-Plain English: while she sleeps, this works the dev-note backlog. It attempts
-notes she has green-lit (the moon tap). Its own initiative is a three-rung
-ladder (see pick_mode): off / picks / full. The current rung is PICKS — each
-night it PROPOSES up to five notes as "picked" cards (the newest
-never-answered gate-passers from the last week, tools/nightcrew/nominate.py)
-and works none of them; she judges
-the picks in the morning (would-want / not-this, with a why), so the picking
-policy is tuned on real judgments before any tokens act on it. Her own moons
-still run as always. For each note it works, it makes a throwaway copy of the
-repo, lets a Claude agent fix that one note in the copy, runs the whole test
-suite itself, commits to a branch if everything passes, and throws the copy
-away. In the morning the Observatory's third lane shows her one card per
-attempt. Nothing merges. She merges.
+Plain English: while she sleeps, this builds small changes to her app. Where
+the work comes from is the `source` on the Night crew row in
+scheduled_runs.json:
+
+  "day"   — THE CURRENT SHAPE (her approval, 2026-11-29). It reads what she
+            wrote in her journal yesterday plus which pages she actually used
+            (tools/nightcrew/dayread.py), and one planner agent proposes at
+            most two small app changes she asked for or complained about, each
+            quoting her card. Each change is built, tested by this script, and
+            — if a deterministic ship guard passes — MERGED AND MADE LIVE BY
+            ITSELF, with a one-tap Revert on the morning card and on the plain
+            backup page at /night. One push in the morning says what changed.
+  "notes" — (absent) the original shape: her dev notes. It attempts notes she
+            green-lit (the moon tap), and its own initiative is the ladder in
+            pick_mode (off / picks / full). Nothing merges; she merges. Kept,
+            switched off, not deleted.
+
+For each change it works, it makes a throwaway copy of the repo, lets a Claude
+agent make that one change in the copy — behind the operating system's wall
+(fairywall.py), so it can write nowhere else — runs the whole test suite
+itself, commits to a branch if everything passes, and throws the copy away. In
+the morning the Observatory's third lane shows her one card per attempt.
 
 WHEN A NOTE ISN'T OBVIOUS, THE CREW ASKS INSTEAD OF GUESSING. A worker that
 finds the note ambiguous changes nothing and ends with a QUESTIONS: block —
@@ -33,21 +42,22 @@ backlog.
     (Placeholders as in deploy/crontab.template.txt: the skeleton checkout
     and the private data vault of whichever install this is.)
 
-WHY THE LIVE CHECKOUT IS NEVER TOUCHED. The other two Observatory rooms are
-defined by whether she's watching: Personal just acts, Orchestra stops and asks
-before anything irreversible. This crew can do neither — she's asleep, so it
+WHY THE WORKER NEVER TOUCHES THE LIVE CHECKOUT. She's asleep, so a worker
 cannot ask, and an agent that cannot ask must be structurally unable to do the
 thing worth asking about. So every attempt happens in a git worktree under
-/tmp on its own `agent/<note-id>` branch. The worker never pushes, never
-merges, never restarts the service, and never sees /opt/exocortex/skeleton.
-The blast radius of a bad night is some junk branches and some usage.
+/tmp on its own `agent/<id>` branch, and the agent runs behind the wall: the
+worktree is the only place it can write. It never pushes, never merges, never
+restarts the service. Only THIS script reaches the live checkout, and only
+through the one merge door in routes/nightcrew.py, after its own tests and the
+ship guard (SHIP_GUARD) both pass.
 
 WHY THIS SCRIPT RUNS THE TESTS, NOT THE AGENT. An agent reporting its own smoke
 is the failure this design can least afford, because she doesn't read code and
 can't catch a false green. So the agent's claims are ignored entirely: after
-its turn ends, THIS script runs pytest, vitest and tsc in the worktree and the
-literal output it captures is the only evidence that reaches the morning card.
-A worker that says "done!" and a worker that says nothing are scored the same.
+its turn ends, THIS script runs the build, pytest and vitest in the worktree
+and the literal output it captures is the only evidence that reaches the
+morning card. A worker that says "done!" and a worker that says nothing are
+scored the same.
 
 WHY IT'S SERIAL. The box is 3.7 GB with no swap, and gunicorn serving her
 exocortex lives on it. A worker's real peak isn't the ~400 MB agent — it's the
@@ -60,16 +70,19 @@ WHAT ACTUALLY LIMITS A NIGHT. Not money: this box authenticates with a Claude
 Max subscription over OAuth and no API key is set anywhere, so the `cost_usd`
 figures recorded here and shown on the morning cards are the CLI's usage
 ESTIMATES at API-equivalent rates — not charges. The real ceiling is the
-subscription's rolling usage window, which this run shares with the 3 AM keeper
-rollover and Morning Spark. The night runs 3:30–5 AM (her call, 2026-08-11):
-cron starts it at 3:30, LAST_START_HOUR refuses to begin a new note at or after
-5, and a note already in flight finishes rather than being killed. Morning Spark
-moved to 6 AM in the same change so an overrun still lands clear of it. That's
-also why a throttled turn stops the whole night (see looks_throttled) instead of
-spending the rest of the queue against the same wall.
+subscription's usage window, which this run shares with her day. So a night
+first reads the gauge and skips itself when the window is 80% used
+(dayread.allowance_says_skip), and a throttled turn stops the whole night (see
+looks_throttled) instead of spending the rest of the queue against the same
+wall. Cron starts the night at midnight (the real crontab, and
+deploy/crontab.template.txt); LAST_START_HOUR refuses to begin a new change at
+or after 5 AM, and one already in flight finishes rather than being killed.
 
-Touches: tools/nightcrew/triage.py (what's allowed), tools/nightcrew/nominate.py
-(what it picks for itself), routes/nightcrew.py (the morning surface),
+Touches: tools/nightcrew/dayread.py (what it reads from her day),
+tools/nightcrew/triage.py and nominate.py (the dev-note source),
+routes/nightcrew.py (the merge/revert doors, go-live, the morning surface and
+the /night backup page), fairywall.py (the wall), routes/push.py (the morning
+push), scripts/usage_ledger.py (the allowance gauge),
 routes/devnotes.py (editing a note clears its questions), routes/observatory.py
 (the headless-turn machinery, shared with scripts/spark_morning.py),
 night_runs.json in the data dir (the records).
@@ -81,7 +94,10 @@ maximum fleet without killing my [gunicorn]" — then "I want it to find things
 to queue for itself. Starting with the oldest ones until we're caught up ...
 ask me to clarify on ones that aren't totally completely obvious. And then
 they'll run again later when I have time to look through and amend them. And
-then it moves onto a next one until I do."
+then it moves onto a next one until I do." — and then, for the day source: "an
+auto bot in my exocortex that builds things based on my feedback that I just
+let run hog wild ... It would update me daily about what changed or have some
+dashboard I could check."
 """
 import json
 import os
@@ -95,29 +111,33 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import devnote_judgments                        # noqa: E402
+import fairywall                                # noqa: E402
+import sqlstore                                 # noqa: E402
 import store                                    # noqa: E402
+from routes import nightcrew as doors           # noqa: E402
 from routes import observatory as rr            # noqa: E402
+from tools.nightcrew import dayread             # noqa: E402
 from tools.nightcrew import nominate            # noqa: E402
 from tools.nightcrew import shots                # noqa: E402
 from tools.nightcrew import triage              # noqa: E402
+from scripts import usage_ledger                # noqa: E402
 
 SKELETON = Path(__file__).resolve().parents[1]
 ORIGIN = "nightcrew"
 RUN_ID = "nightcrew"
 WORKTREE_ROOT = Path("/tmp")
 
-# How many notes to attempt per night. This is the usage knob: at roughly
-# $1.50-$3 of API-equivalent usage an attempt, 3 adds about $5-9 equivalent on
-# top of the ~$6-9 the 3 AM and 6 AM crons already draw from the same rolling
-# window. Raise it only after a few nights of real data.
-MAX_NOTES = 3
+# How many changes to attempt per night — the usage knob, and how much can
+# ship live while she sleeps. Two is her starting number (2026-11-29); she
+# raises it after a week of real nights. At roughly $1.50-$3 of API-equivalent
+# usage an attempt, plus the planner's turn, a night draws about $4-7
+# equivalent from the subscription window.
+MAX_NOTES = 2
 
-# The window she set (2026-08-11): cron starts the night at 3:30 AM and no NEW
-# note begins at or after 5. A note already running is allowed to FINISH —
-# killing a worker mid-verify would leave a half-built worktree and no card to
-# show for it, which is worse than running late. Morning Spark moved 5 AM → 6 AM
-# in the same change, so an overrunning note still lands clear of the job she
-# actually meets at breakfast.
+# No NEW change begins at or after 5 AM. Cron starts the night at midnight;
+# the hour check matters when a night runs long. A change already running is
+# allowed to FINISH — killing a worker mid-verify would leave a half-built
+# worktree and no card to show for it, which is worse than running late.
 LAST_START_HOUR = 5
 
 # Memory guard, mirroring scripts/research_dispatcher.py's numbers so the two
@@ -132,6 +152,8 @@ NEED_MB = 900        # an agent (~400) plus its verify step (~500) at peak
 BRANCH_TTL_DAYS = 14
 
 TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "TodoWrite"]
+# The planner only reads and writes its one file: no Bash, no edits.
+PLANNER_TOOLS = ["Read", "Grep", "Glob", "Write"]
 
 # Shapes a throttled turn's error takes. This matters more than it looks: the
 # subscription's usage window — not money — is the real ceiling on a night, and
@@ -262,6 +284,17 @@ def pick_mode():
     return "off"
 
 
+def work_source():
+    """Where tonight's work comes from, read off `source` on the Night crew
+    row: "day" (her journal and usage — tools/nightcrew/dayread.py — with
+    auto-ship) or "notes" (absent: her dev notes, nothing ships by itself).
+    The dev-note path is switched off by this, not deleted."""
+    for r in store.read("scheduled_runs.json", {"runs": []}).get("runs", []):
+        if isinstance(r, dict) and r.get("id") == RUN_ID:
+            return "day" if r.get("source") == "day" else "notes"
+    return "notes"
+
+
 # Proposals per night in "picks" mode. More generous than MAX_NOTES because a
 # pick costs no tokens — it's a card, not an agent turn — and the tuning week
 # wants a real stream of judgments to learn from.
@@ -323,7 +356,7 @@ def self_queue(tabs, need):
 
 BRIEF = """You are a night-crew worker. You fix exactly ONE small thing, then stop.
 
-THE NOTE (from her dev notes, {tab} tab — this is the whole ask, verbatim):
+THE NOTE ({origin}):
 
     {text}
 
@@ -349,6 +382,9 @@ HARD LIMITS
   This script commits for you after it verifies your work.
 - Do NOT run systemctl, sudo, npm install, or anything that touches services.
 - Do NOT edit CLAUDE.md, README.md, dev_todo.md, or anything under docs/.
+- Leave alone: her data layer (store.py, sqlstore.py, migrations), login and
+  auth, the agent machinery (routes/observatory.py and friends), and the night
+  crew's own code. A change touching those is held back from going live.
 - Stay inside the files the note is actually about. If the fix needs changes
   across more than about three files, that means the note is bigger than it
   looked: STOP, change nothing further, and say exactly what you found.
@@ -371,6 +407,20 @@ DO NOT claim your work passes. This script runs the full test suite itself
 after you finish, and its output is the only evidence that counts. Just make
 the change well and end your turn.
 """
+
+
+# What the brief says about where the note came from. A dev note is her own
+# words, whole; a day request is the planner's sentence with her words quoted
+# under it, and the quote is what the worker must stay inside.
+ORIGIN_NOTES = "from her dev notes, {tab} tab — this is the whole ask, verbatim"
+ORIGIN_DAY = ("a change drawn from what she wrote in her journal yesterday. The "
+              "first line is the ask; her own words are quoted under it — stay "
+              "inside what she actually said")
+
+
+def brief_for(note, worktree, branch):
+    origin = ORIGIN_DAY if note.get("source") == "day" else ORIGIN_NOTES.format(tab=note["tab"])
+    return BRIEF.format(origin=origin, text=note["text"], worktree=worktree, branch=branch)
 
 
 # --- worktree lifecycle -----------------------------------------------------
@@ -578,16 +628,21 @@ def commit(worktree, note):
 
 # --- the agent turn ---------------------------------------------------------
 
-def run_agent(note, worktree, branch):
-    """One headless Claude turn, cwd'd into the worktree.
+def walled_turn(title, brief, room, tools):
+    """One headless Claude turn behind the wall, standing in `room`.
 
     Reuses the observatory's own turn machinery (the same path
     scripts/spark_morning.py takes), so the attempt shows up as a session she
     can open and read — which is the "go see what it did" half of the ask.
+    `wall=True` makes rr._spawn wrap the command in fairywall: `room` is the
+    only writable folder, the home folder and the chat logs are hidden, there
+    are no web tools, no hooks and no outside services, and the login is the
+    wall's own token. With no token or no bubblewrap it raises
+    fairywall.NoWall and nothing runs open.
+
     Returns (conv_id, cost_usd, last_text, error). `error` is whatever
     _run_turn recorded on the conversation entry — the only way to tell a
-    throttled turn from a turn that simply chose to change nothing.
-    """
+    throttled turn from a turn that simply chose to change nothing."""
     rr._chats_dir()
     with store.mutate("bot_chats/index", {}) as index:
         conv_id = rr._new_conv_id(index)
@@ -598,42 +653,52 @@ def run_agent(note, worktree, branch):
             # PERSONAL lane ("her, talking, in real time") for a run that is
             # precisely the opposite. Orchestra is the unattended room.
             "lane": "orchestra",
-            # But Orchestra's act-vs-ask gate is OFF for this crew: the gate
-            # raises an Approve/Deny card and waits, and at midnight nobody
-            # answers — the first real night (2026-08-05) had workers denied
-            # plain grep and limping through read-only. This crew's safety is
-            # structural instead: cwd is a throwaway worktree, the brief
-            # forbids git-writes/services, this script does the committing,
-            # and nothing merges without her. (_conv_config honors an explicit
-            # per-session override over the lane default.)
+            # Orchestra's act-vs-ask gate is OFF for this crew: the gate raises
+            # an Approve/Deny card and waits, and at midnight nobody answers.
+            # This crew's safety is structural instead: the wall makes the
+            # room the only writable place, this script does the committing,
+            # and only the ship guard decides what goes live.
             "act_gate": False,
             "started": now(), "last_at": now(),
             "claude_session_id": None,
-            "title": f"night · {note['text'][:40]}",
+            "title": title,
             "cost_usd": 0.0,
             "journal": False,            # build work, never her diary
-            "cwd": str(worktree),
+            "cwd": str(room),
             "running": True,
         }
 
-    brief = BRIEF.format(tab=note["tab"], text=note["text"],
-                         worktree=worktree, branch=branch)
     log_path = rr._chats_dir() / f"{conv_id}.jsonl"
     with open(log_path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "user", "text": brief,
                              "ts": now(), "journaled": False}) + "\n")
 
-    # conv_id rides along so the spawned process carries EXOCORTEX_CONV_ID in
-    # its environment. Without it, procmem.py can't attribute this turn's
-    # memory to the card it's sitting behind — and a card silently showing
-    # nothing reads as "using no memory", which is a lie.
-    bot = dict(rr._bot("keeper") or {}, allowed_tools=TOOLS, conv_id=conv_id)
-    proc, stderr_f = rr._spawn(bot, brief, None, cwd_override=str(worktree))
+    # A clean config, not the Keeper bot's: that one stands in the vault and
+    # journals. conv_id rides along so the spawned process carries
+    # EXOCORTEX_CONV_ID, which procmem.py uses to attribute this turn's memory
+    # to its card.
+    config = {"wall": True, "wall_kind": "worker", "cwd": str(room),
+              "allowed_tools": list(tools), "conv_id": conv_id}
+    try:
+        proc, stderr_f = rr._spawn(config, brief, None, cwd_override=str(room))
+    except Exception:
+        # Refused before it started (no wall, no token): don't leave the
+        # session reading as forever-busy on the roster.
+        with store.mutate("bot_chats/index", {}) as index:
+            if isinstance(index.get(conv_id), dict):
+                index[conv_id]["running"] = False
+        raise
     rr._run_turn(proc, stderr_f, conv_id, log_path, None, queue.Queue())
 
     entry = store.read("bot_chats/index", {}).get(conv_id, {})
     return (conv_id, entry.get("cost_usd") or 0.0,
             last_assistant_text(log_path), entry.get("last_error"))
+
+
+def run_agent(note, worktree, branch):
+    """The worker's turn: one change, standing in its worktree."""
+    return walled_turn(f"night · {(note.get('request') or note['text'])[:40]}",
+                       brief_for(note, worktree, branch), worktree, TOOLS)
 
 
 # --- records ----------------------------------------------------------------
@@ -669,23 +734,30 @@ def already_pending(note):
     return False
 
 
-def status_to_registry(status, spent):
+def status_to_registry(status, spent, detail=None):
     with store.mutate("scheduled_runs.json", {"runs": []}) as data:
         runs = data.setdefault("runs", [])
         entry = next((r for r in runs if isinstance(r, dict) and r.get("id") == RUN_ID), None)
         if entry is None:
             entry = {"id": RUN_ID, "name": "Night crew",
-                     "description": "Fixes green-lit dev notes overnight on their own "
-                                    "branches. Nothing merges without her.",
+                     "description": "Reads what she wrote about the app yesterday and "
+                                    "which pages she used, builds up to two small "
+                                    "changes on their own branches, tests them, and "
+                                    "ships the ones the guard passes live. One-tap "
+                                    "Revert on each, also at /night.",
                      "enabled": True}
             runs.append(entry)
         # Overwritten every run, not just at creation, so the Automations page
         # can never keep showing a schedule this script no longer runs on.
-        entry["schedule"] = "30 3 * * *"
-        entry["schedule_human"] = "Nightly, 3:30–5 AM"
+        entry["schedule"] = "0 0 * * *"
+        entry["schedule_human"] = "Nightly from midnight (no new change after 5 AM)"
         entry["last_run"] = now()
         entry["last_status"] = status
         entry["last_cost_usd"] = round(spent, 4)
+        if detail:
+            entry["last_detail"] = detail
+        else:
+            entry.pop("last_detail", None)
 
 
 # --- one note ---------------------------------------------------------------
@@ -699,6 +771,13 @@ def do_note(note):
     base = {"id": f"r-{datetime.now():%m%d-%H%M}-{note['id'][:8]}",
             "note_id": note["id"], "tab": note["tab"],
             "note_text": note["text"], "finished": now()}
+    # A day request carries where it came from onto its card: the planner's
+    # sentence, the card ids, and her words quoted from those cards — the
+    # morning card and the /night page show them, and the ids are what stop
+    # the same words being built twice (dayread.cards_already_worked).
+    for key in ("source", "request", "source_cards", "quotes"):
+        if note.get(key):
+            base[key] = note[key]
     worktree = None
     try:
         worktree, branch = make_worktree(note["id"])
@@ -775,12 +854,225 @@ def do_note(note):
                               "branch (likely the screenshot step failed to restore "
                               "it) — nothing merged"}
         return {**base, "status": "ready"}
+    except fairywall.NoWall as e:
+        return {**base, "status": "failed", "reason": wall_reason(e)}
     except Exception as e:
         return {**base, "status": "failed",
                 "reason": f"the run itself broke: {type(e).__name__}: {e}"}
     finally:
         if worktree:
             drop_worktree(worktree)
+
+
+def wall_reason(error):
+    """The card's sentence for a turn the wall refused to start."""
+    if not fairywall.available():
+        return ("needs the sandbox (bubblewrap) installed — nothing ran. "
+                "Install it with `sudo apt install bubblewrap`.")
+    return ("needs the sandbox login token — nothing ran. In a terminal, run "
+            "`claude setup-token`, then `./venv/bin/python3 scripts/fairy_token.py` "
+            "in the app folder and paste the token there.")
+
+
+# --- the day source: plan tonight from her yesterday --------------------------
+
+def plan_tonight(day):
+    """Read her day, run the planner behind the wall, and return
+    (queue rows, planner cost, a card for the morning or None).
+
+    The planner gets her live cards from `day` and the usage summary in its
+    brief, writes requests.json into a scratch folder under /tmp, and this
+    function keeps only what dayread.validate_requests accepts, minus anything
+    built from the same cards before. The card comes back only when planning
+    itself went wrong (no wall, a failed or throttled turn) — a night that
+    simply found nothing to build leaves no card and sends no push."""
+    conn = sqlstore.open_db()
+    try:
+        cards = dayread.her_cards(conn, day)
+        summary = dayread.usage_summary(conn, day)
+    finally:
+        conn.close()
+    if not cards:
+        log(f"no cards of hers from {day} — nothing to plan")
+        return [], 0.0, None
+
+    card_base = {"id": f"r-{datetime.now():%m%d-%H%M}-planner", "note_id": "planner",
+                 "tab": "day", "source": "day", "finished": now(),
+                 "note_text": f"Planning tonight's changes from {day}"}
+    room = WORKTREE_ROOT / f"nightcrew-plan-{datetime.now():%Y%m%d-%H%M%S}"
+    room.mkdir(parents=True, exist_ok=True)
+    try:
+        brief = dayread.planner_brief(day, cards, summary, room, SKELETON)
+        conv_id, cost, _last, error = walled_turn(f"night · planning from {day}",
+                                                  brief, room, PLANNER_TOOLS)
+        items = dayread.read_requests(room / dayread.REQUESTS_FILE, log=log)
+    except fairywall.NoWall as e:
+        return [], 0.0, {**card_base, "status": "failed", "reason": wall_reason(e)}
+    finally:
+        shutil.rmtree(room, ignore_errors=True)
+
+    card_base.update({"conv_id": conv_id, "cost_usd": round(cost, 4)})
+    if error and looks_throttled(error):
+        return [], cost, {**card_base, "status": "parked", "throttled": True,
+                          "reason": "hit your Claude usage limit — nothing was planned tonight"}
+    if error:
+        return [], cost, {**card_base, "status": "failed",
+                          "reason": f"the planner's turn failed: {str(error)[:200]}"}
+
+    valid = dayread.validate_requests(items, [c["id"] for c in cards], log=log)
+    worked = dayread.cards_already_worked(store.read("night_runs.json", {"runs": []}).get("runs", []))
+    by_id = {c["id"]: c for c in cards}
+    rows = []
+    for request in valid:
+        if set(request["cards"]) & worked:
+            log(f"request dropped: its cards were already built from — {request['change'][:60]}")
+            continue
+        rows.append(dayread.as_queue_row(request, by_id))
+    log(f"planner read {len(cards)} card(s), proposed {len(items)}, kept {len(rows)}")
+    return rows, cost, None
+
+
+# --- the ship guard: what may go live without her ---------------------------
+
+# A change ships live by itself only when it is SMALL and stays out of the
+# places where a mistake costs more than a broken page. Everything else stays
+# `ready` with a `ship_held` reason, and her Merge tap still works on it.
+# Paths are matched as shell-style patterns against the repo-relative path
+# (`*` crosses folders). The Observatory's own React files are deliberately
+# NOT here — she asked for it to change that screen (2026-11-29); the /night
+# backup page is the undo that survives a broken Observatory.
+MAX_SHIP_FILES = 3
+MAX_SHIP_LINES = 150
+SHIP_GUARD = (
+    ("her data layer", ("store.py", "sqlstore.py", "*migrat*", "tools/stream/*")),
+    ("login and auth", ("proxy_auth.py", "routes/claude_auth.py", "templates/login.html",
+                        "config.py", "server.py", "public_config.py")),
+    ("the agent machinery", ("routes/observatory.py", "scripts/turn_host.py",
+                             "scripts/run_detached.py", "lanes.py", "fairywall.py",
+                             "tests/test_fairywall.py")),
+    ("the night crew's own code", ("scripts/nightcrew_run.py", "routes/nightcrew.py",
+                                   "tools/nightcrew/*", "templates/night.html",
+                                   "frontend/src/features/observatory/NightCrew*",
+                                   "tests/test_nightcrew*")),
+    ("project rules, docs, deploy or dependencies", ("*CLAUDE.md", "docs/*", "deploy/*",
+                                                     "requirements*.txt", "frontend/package.json",
+                                                     "frontend/package-lock.json")),
+)
+
+
+def branch_diff(branch):
+    """[(path, lines added, lines removed)] for what `branch` would bring into
+    the live checkout. Binary files count as 0 lines; renames are split into
+    their two paths so a guarded file can't hide behind a rename."""
+    r = subprocess.run(["git", "-C", str(SKELETON), "diff", "--numstat", "--no-renames",
+                        f"HEAD...{branch}"], capture_output=True, text=True)
+    rows = []
+    for line in (r.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            added, removed, path = parts
+            rows.append((path, int(added) if added.isdigit() else 0,
+                         int(removed) if removed.isdigit() else 0))
+    return rows
+
+
+def ship_guard(rows):
+    """"" when the change may ship by itself, else one plain sentence saying
+    why it waits for her."""
+    from fnmatch import fnmatch
+    if not rows:
+        return "the branch has no changes to ship"
+    for path, _added, _removed in rows:
+        for label, patterns in SHIP_GUARD:
+            if any(fnmatch(path, pattern) for pattern in patterns):
+                return f"it touches {path} ({label}), which never goes live by itself"
+    if len(rows) > MAX_SHIP_FILES:
+        return f"it changes {len(rows)} files — more than {MAX_SHIP_FILES} waits for you"
+    lines = sum(added + removed for _path, added, removed in rows)
+    if lines > MAX_SHIP_LINES:
+        return f"it changes {lines} lines — more than {MAX_SHIP_LINES} waits for you"
+    return ""
+
+
+def hold(run_id, why):
+    """Leave a ready run for her tap, saying why it didn't ship."""
+    with store.mutate("night_runs.json", {"runs": []}) as data:
+        for r in data.get("runs", []) or []:
+            if isinstance(r, dict) and r.get("id") == run_id:
+                r["ship_held"] = why
+
+
+def ship(run):
+    """Merge one ready run into the live checkout through the shared merge
+    door, if the ship guard allows. True when it merged. A refusal — guard,
+    dirty checkout, conflict — leaves it `ready` with `ship_held`."""
+    why = ship_guard(branch_diff(run["branch"]))
+    if not why:
+        body, _status = doors.merge_run(run["id"], auto=True)
+        if body.get("ok"):
+            log(f"[{run['note_id']}] shipped — merged {run['branch']}")
+            return True
+        why = ("your checkout had uncommitted changes" if body.get("dirty")
+               else body.get("error") or "the merge door refused it")
+    log(f"[{run['note_id']}] held for her tap — {why}")
+    hold(run["id"], why)
+    return False
+
+
+# --- the morning push ---------------------------------------------------------
+
+def morning_words(runs):
+    """(title, body) for the one push a night sends, or None for a night with
+    no cards. Counts by what each card asks of her: went live (undo is one
+    tap), held (wants her tap), didn't land (just to read)."""
+    if not runs:
+        return None
+    live = sum(1 for r in runs if r.get("status") == "merged")
+    held = sum(1 for r in runs if r.get("status") == "ready")
+    other = len(runs) - live - held
+
+    def plural(n, word):
+        return f"{n} {word}{'' if n == 1 else 's'}"
+    parts = []
+    if live:
+        parts.append(f"{plural(live, 'change')} went live last night")
+    if held:
+        parts.append(f"{plural(held, 'change')} held for your tap")
+    if other:
+        parts.append(f"{plural(other, 'card')} to read")
+    title = parts[0][0].upper() + parts[0][1:]
+    body = " · ".join(parts[1:]) or ("Tap to see it — each has a Revert button."
+                                     if live else "Tap to see.")
+    return title, body
+
+
+def send_morning_push(run_ids):
+    """One push, to every subscribed device, opening the /night page. Never
+    fails the night: a push that can't send is logged and forgotten."""
+    runs = [r for r in store.read("night_runs.json", {"runs": []}).get("runs", [])
+            if isinstance(r, dict) and r.get("id") in set(run_ids)]
+    words = morning_words(runs)
+    if not words:
+        return
+    try:
+        from routes import push
+        subs = store.read("push_subscriptions.json", {"subs": []}).get("subs", []) or []
+        counts = push._dispatch(subs, words[0], words[1], suppress_presence=False, url="/night")
+        log(f"morning push: {words[0]} — {counts}")
+    except Exception as e:
+        log(f"morning push failed: {type(e).__name__}: {e}")
+
+
+def room_for_one_more():
+    """(ok, why) — the hour and memory gates, checked before every turn."""
+    if datetime.now().hour >= LAST_START_HOUR:
+        return False, (f"past {LAST_START_HOUR} AM — remaining work stays queued "
+                       f"for tomorrow rather than crowding the morning")
+    avail = mem_available_mb()
+    if avail < FLOOR_MB + NEED_MB:
+        return False, (f"{avail}MB available, need {FLOOR_MB + NEED_MB}MB "
+                       f"to run one more without crowding gunicorn")
+    return True, f"{avail}MB free"
 
 
 def main():
@@ -792,43 +1084,58 @@ def main():
         return 0
 
     sweep_old_branches()
+    source = work_source()
+    spent, done, night_ids, shipped = 0.0, 0, [], []
 
-    tabs = store.read("dev_notes.json", {"tabs": {}}).get("tabs", {})
-    eligible = triage.triage(tabs)["eligible"]
-    queued = [n for n in eligible if not already_pending(n)]
-    log(f"{len(eligible)} eligible, {len(queued)} not already waiting on her")
+    if source == "day":
+        # Tonight's work from her yesterday: the allowance gate first, then
+        # the planner. A planning failure still leaves her one card.
+        skip, why = dayread.allowance_says_skip(usage_ledger.usage_snapshot())
+        log(why)
+        if skip:
+            status_to_registry("skipped", 0.0, why)
+            return 0
+        ok, why = room_for_one_more()
+        if not ok:
+            log(f"stopping before planning: {why}")
+            status_to_registry("ok", 0.0, why)
+            return 0
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        queued, planner_cost, planner_card = plan_tonight(yesterday)
+        spent += planner_cost
+        if planner_card:
+            record(planner_card)
+            night_ids.append(planner_card["id"])
+            log(f"planner: {planner_card['status']} — {planner_card['reason']}")
+    else:
+        tabs = store.read("dev_notes.json", {"tabs": {}}).get("tabs", {})
+        eligible = triage.triage(tabs)["eligible"]
+        queued = [n for n in eligible if not already_pending(n)]
+        log(f"{len(eligible)} eligible, {len(queued)} not already waiting on her")
 
-    # The crew's own initiative, by rung (see pick_mode):
-    #   "picks" — write proposal cards only; her moons below still run, but
-    #             nothing the crew picked is worked tonight.
-    #   "full"  — top the night up to MAX_NOTES with nominate.py's picks, each
-    #             approved on the note itself with `by: "crew"` so the record
-    #             shows the crew lit it, not her (devnote_judgments.py). Her
-    #             taps go first; they're fresher intent.
-    mode = pick_mode()
-    if mode == "picks":
-        n = record_picks(tabs)
-        log(f"pick-only mode: proposed {n} note(s), worked none of them")
-    elif mode == "full":
-        queued += self_queue(tabs, MAX_NOTES - len(queued))
+        # The crew's own initiative over dev notes, by rung (see pick_mode):
+        #   "picks" — write proposal cards only; her moons below still run, but
+        #             nothing the crew picked is worked tonight.
+        #   "full"  — top the night up to MAX_NOTES with nominate.py's picks,
+        #             each approved on the note itself with `by: "crew"`.
+        mode = pick_mode()
+        if mode == "picks":
+            n = record_picks(tabs)
+            log(f"pick-only mode: proposed {n} note(s), worked none of them")
+        elif mode == "full":
+            queued += self_queue(tabs, MAX_NOTES - len(queued))
 
-    spent, done = 0.0, 0
     for note in queued[:MAX_NOTES]:
-        # The window closes before the note does: checked before every note, the
-        # same shape as the memory gate below, because a night that starts in
-        # the window can run out of it.
-        if datetime.now().hour >= LAST_START_HOUR:
-            log(f"stopping: past {LAST_START_HOUR} AM — remaining notes stay queued "
-                f"for tomorrow rather than crowding the morning")
+        # The window and the memory gate, checked before every change: a night
+        # that starts with room can run out of it.
+        ok, why = room_for_one_more()
+        if not ok:
+            log(f"stopping: {why}")
             break
-        avail = mem_available_mb()
-        if avail < FLOOR_MB + NEED_MB:
-            log(f"stopping: {avail}MB available, need {FLOOR_MB + NEED_MB}MB "
-                f"to run one more without crowding gunicorn")
-            break
-        log(f"[{note['id']}] starting ({avail}MB free) — {note['text'][:60]}")
+        log(f"[{note['id']}] starting ({why}) — {note['text'][:60]}")
         run = do_note(note)
         record(run)
+        night_ids.append(run["id"])
         spent += run.get("cost_usd") or 0
         done += 1
         if run.get("throttled"):
@@ -837,8 +1144,19 @@ def main():
             break
         log(f"[{note['id']}] {run['status']}  ${run.get('cost_usd', 0):.2f}"
             + (f"  — {run['reason']}" if run.get("reason") else ""))
+        # The day source ships what passes; the dev-note source never does.
+        if source == "day" and run["status"] == "ready" and ship(run):
+            shipped.append(run["id"])
 
-    log(f"night done: {done} attempted, ${spent:.2f}")
+    # Go live once for the whole night, synchronously — a background thread
+    # would die with this script. The reload signal goes to the service's
+    # gunicorn master, found through systemd (this script's own parent is cron).
+    if shipped:
+        doors._go_live(shipped, reload_target=doors.service_master_pid)
+    if source == "day":
+        send_morning_push(night_ids)
+
+    log(f"night done: {done} attempted, {len(shipped)} shipped, ${spent:.2f}")
     status_to_registry("ok", spent)
     return 0
 

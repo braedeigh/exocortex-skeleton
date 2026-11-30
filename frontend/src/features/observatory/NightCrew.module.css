@@ -223,6 +223,19 @@
   color: var(--text-secondary);
 }
 
+/* Her journal words under a day change's title, quoted the way the /night
+   page quotes them: an accent rule on the left, her words a size up from the
+   grey reason lines so they read as the point of the card. */
+.quote {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--accent);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-line;
+}
+
 /* The worker's QUESTIONS: block, verbatim. Accent-tinted where .reason is
    grey, because this card asks something of her; pre-line keeps the question
    list's line breaks. */

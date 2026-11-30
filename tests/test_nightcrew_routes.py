@@ -580,3 +580,41 @@ def test_a_stale_running_flag_cannot_hold_the_reload_hostage(data_dir):
 def test_a_live_turn_is_counted(data_dir):
     _running_conv()
     assert nightcrew._live_turn_count() == 1
+
+
+# --- the /night backup undo page ----------------------------------------------
+# Server-rendered so it survives a broken React app: it must show a merged
+# run's Revert form, and that form must undo the change through the same door.
+
+@pytest.fixture
+def page_client(data_dir):
+    from pathlib import Path
+    app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / "templates"))
+    nightcrew.register(app)
+    app.config["TESTING"] = True
+    return app.test_client()
+
+
+def test_the_backup_page_lists_a_live_change_and_its_revert_undoes_it(page_client, repo, go_live_calls):
+    _seed_run(source="day", request="Make the send button bigger",
+              quotes=[{"card": "c1", "text": "the send button is too small"}])
+    sha = nightcrew.merge_run("r1", auto=True)[0] and _git(repo, "rev-parse", "HEAD").stdout.strip()
+    page = page_client.get("/night").get_data(as_text=True)
+    assert "Make the send button bigger" in page and "the send button is too small" in page
+    assert 'action="/night/r1/revert"' in page and "went live by itself" in page
+
+    done = page_client.post("/night/r1/revert")
+    assert done.status_code == 302 and "Reverted" in done.headers["Location"].replace("+", " ")
+    assert not (repo / "b.txt").exists()
+    assert go_live_calls == ["r1"]
+    run = store.read("night_runs.json", {})["runs"][0]
+    assert run["status"] == "reverted" and run["merge_commit"] == sha
+
+
+def test_the_backup_page_says_why_a_revert_was_refused(page_client, repo, go_live_calls):
+    _seed_run(status="ready")
+    done = page_client.post("/night/r1/revert")
+    assert "bad=1" in done.headers["Location"]
+    assert go_live_calls == []
+    follow = page_client.get(done.headers["Location"]).get_data(as_text=True)
+    assert "only a merged run can revert" in follow

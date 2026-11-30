@@ -1,13 +1,18 @@
 """Night crew — the overnight fix queue and the morning review surface.
 
-Plain English: overnight, agents pick up dev notes she has green-lit, fix each
-one in a throwaway git worktree on its own branch, run the tests, and stop.
-Nothing merges and nothing touches the live checkout. In the morning this
+Plain English: overnight, agents build small changes — from what she wrote in
+her journal yesterday (the "day" source) or from dev notes she green-lit —
+each in a throwaway git worktree on its own branch, and the overnight script
+runs the tests itself. A day change that passes a ship guard is merged and made
+live by the script, through the same merge door her tap uses (merge_run);
+everything else waits for her. In the morning this
 endpoint hands the Observatory's third lane one card per attempt, so the whole
 night is a short stack of finished things waiting for a yes or a no. A yes
 (merge) goes live by itself — frontend build + a sudo-free gunicorn reload —
 and a merged card grows a revert tap that undoes exactly that merge and goes
 live again, so trying a change on the real site is a safe way to review it.
+The same undo lives on a plain server-rendered page at /night
+(templates/night.html), which works even when the React app doesn't.
 
 Two files back it, both in the vault:
   - dev_notes.json  — her notes; an `approved` judgment is the green light (lock 1).
@@ -24,7 +29,8 @@ Eligibility is NOT decided here. It lives in tools/nightcrew/triage.py so it
 can be unit-tested away from HTTP, and because the rule that matters (a filter
 checks facts, it never judges) is easier to hold in one small pure module.
 
-Touches: tools/nightcrew/triage.py, store.py, frontend NightCrewLane.tsx.
+Touches: tools/nightcrew/triage.py, store.py, frontend NightCrewLane.tsx,
+templates/night.html, scripts/nightcrew_run.py (calls merge_run, _go_live).
 
 Prompt that produced this: "automate the easy tasks and make like a checklist
 of things it has done for me so I can go see what it did ... these fixes run at
@@ -39,7 +45,9 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from flask import jsonify, request, send_file
+from urllib.parse import urlencode
+
+from flask import jsonify, redirect, render_template, request, send_file
 
 import devnote_judgments
 import store
@@ -52,12 +60,14 @@ SKELETON = Path(__file__).resolve().parents[1]
 TERMINAL = ("ready", "failed", "parked")
 
 
-def _set_live(run_id, value):
-    """One line of go-live status on the run record ("building the
-    frontend…", "live", "stuck: …") — the card reads it verbatim."""
+def _set_live(run_ids, value):
+    """One line of go-live status on the run record(s) ("building the
+    frontend…", "live", "stuck: …") — the card reads it verbatim. Takes one
+    run id or a list: the night crew makes a whole night live in one go."""
+    ids = {run_ids} if isinstance(run_ids, str) else set(run_ids)
     with store.mutate("night_runs.json", {"runs": []}) as data:
         for r in data.get("runs", []) or []:
-            if isinstance(r, dict) and r.get("id") == run_id:
+            if isinstance(r, dict) and r.get("id") in ids:
                 r["live"] = value
 
 
@@ -108,7 +118,25 @@ def _wait_for_quiet(run_id, sleep_fn=time.sleep, now_fn=time.monotonic):
         sleep_fn(_QUIET_POLL_SEC)
 
 
-def _go_live(run_id):
+def service_master_pid():
+    """The running site's gunicorn master, found through systemd — for a
+    caller that isn't a gunicorn worker (scripts/nightcrew_run.py runs from
+    cron, so its own parent is a shell). None unless the process systemd
+    names really is gunicorn: signalling the wrong process is worse than not
+    reloading."""
+    import config
+    try:
+        pid = int(subprocess.run(["systemctl", "show", config.SERVICE_NAME, "-p", "MainPID",
+                                  "--value"], capture_output=True, text=True,
+                                 timeout=10).stdout.strip() or 0)
+        if pid > 1 and b"gunicorn" in Path(f"/proc/{pid}/cmdline").read_bytes():
+            return pid
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _go_live(run_id, reload_target=None):
     """Make the checkout that just changed (merge or revert) BE the running
     site: rebuild the frontend, then signal gunicorn's master to reload.
 
@@ -118,6 +146,11 @@ def _go_live(run_id):
     master (this worker's parent process) gracefully re-imports the Python
     code into fresh workers. No systemctl, no root. The healthcheck timer
     (deploy/exocortex-healthcheck.*) is the net under the reload.
+
+    `reload_target` says whose master to signal: by default this worker's
+    parent (a merge tapped in the app), or a function returning a pid —
+    service_master_pid for the night crew's cron script, where None means
+    "couldn't find the site to reload" and the card says so.
 
     Runs in a background thread (_start_go_live): the build takes ~30s and
     the merge response shouldn't hang on it. Progress lands on the run
@@ -143,10 +176,16 @@ def _go_live(run_id):
                           "mid-turn and reloading now would cut its reply off. "
                           "The change goes live on the next reload or restart.")
         return
+    if reload_target is not None:
+        master = reload_target()
+        if not master:
+            _set_live(run_id, "stuck: built, but the running site's server couldn't be "
+                              "found to reload — restart the service to finish going live")
+            return
     try:
-        # This worker's parent IS the gunicorn master. PID 1 would mean
-        # there's no master over us (a dev run) — nothing to reload.
-        ppid = os.getppid()
+        # By default this worker's parent IS the gunicorn master. PID 1 would
+        # mean there's no master over us (a dev run) — nothing to reload.
+        ppid = master if reload_target is not None else os.getppid()
         if ppid > 1:
             os.kill(ppid, signal.SIGHUP)
     except OSError as e:
@@ -174,6 +213,133 @@ def _runs():
 
 def _notes():
     return store.read("dev_notes.json", {"tabs": {}}).get("tabs", {})
+
+
+# --- the two doors: merge a night branch in, revert one back out -----------
+# Plain functions, not routes, so every caller goes through the same refusals:
+# the lane's Merge/Revert taps, the night crew's auto-ship
+# (scripts/nightcrew_run.py), and the /night backup page. Each returns
+# (body, http status). Neither starts go-live — the caller does, because a
+# web tap and a cron script reload the site differently.
+
+def _tracked_changes():
+    """Uncommitted changes to tracked files in the live checkout.
+
+    Tracked modifications only (-uno): those are what a merge or revert would
+    tangle with. An untracked scratch file can't corrupt either — git aborts
+    by itself if one would be overwritten — and letting one block the door
+    would freeze the whole lane behind any stray draft in the checkout."""
+    return subprocess.run(["git", "-C", str(SKELETON), "status", "--porcelain",
+                           "--untracked-files=no"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def merge_run(run_id, auto=False):
+    """Merge one `ready` run's agent/ branch into the live checkout.
+
+    Refuses on anything it isn't sure about: only a ready run (a failed
+    branch is kept for reading, never for merging); only a clean --no-ff
+    merge, aborting on a conflict, because resolving one is a conversation,
+    not a tap; and never under uncommitted tracked work, so her changes and
+    the crew's stay separable (the refusal carries `dirty: True`, which the
+    night crew turns into "held", not "failed"). On success the run is marked
+    merged with its merge commit's sha, which is what lets revert_run undo
+    exactly this change. `auto` records that nobody tapped it."""
+    run = next((r for r in _runs() if r.get("id") == run_id), None)
+    if run is None:
+        return {"ok": False, "error": "no such run"}, 404
+    if run.get("status") != "ready":
+        return {"ok": False, "error": f"only a ready run can merge (this one is "
+                                      f"{run.get('status')})"}, 409
+    branch = run.get("branch")
+    if not branch or not branch.startswith("agent/"):
+        return {"ok": False, "error": "run has no agent/ branch"}, 409
+    if _tracked_changes():
+        return {"ok": False, "dirty": True,
+                "error": "you have uncommitted changes — commit or stash "
+                         "them first so the crew's work stays separable"}, 409
+
+    merged = subprocess.run(
+        ["git", "-C", str(SKELETON), "merge", "--no-ff", "-m",
+         f"merge nightcrew {branch}: {(run.get('request') or run.get('note_text', ''))[:60]}",
+         branch],
+        capture_output=True, text=True)
+    if merged.returncode != 0:
+        subprocess.run(["git", "-C", str(SKELETON), "merge", "--abort"], capture_output=True)
+        return {"ok": False, "error": "wouldn't merge cleanly — aborted, nothing changed",
+                "detail": (merged.stdout or merged.stderr).strip()[:400]}, 409
+
+    # Record the merge on the run, with the sha the revert door needs.
+    sha = subprocess.run(["git", "-C", str(SKELETON), "rev-parse", "HEAD"],
+                         capture_output=True, text=True).stdout.strip()
+    with store.mutate("night_runs.json", {"runs": []}) as data:
+        for r in data.get("runs", []) or []:
+            if isinstance(r, dict) and r.get("id") == run_id:
+                r["status"] = "merged"
+                r["merged_at"] = _now()
+                r.pop("ship_held", None)
+                if auto:
+                    r["auto"] = True
+                if sha:
+                    r["merge_commit"] = sha
+    return {"ok": True, "branch": branch,
+            "note": "merged — going live now (frontend build + reload); "
+                    "give it ~30 seconds"}, 200
+
+
+def revert_run(run_id):
+    """Undo one merged run in the live checkout: `git revert -m 1` of exactly
+    its recorded merge commit. Same refusal discipline as merge_run — only a
+    `merged` run that recorded its merge commit (reverting by guesswork is
+    the sure-footedness this door must not fake), never under uncommitted
+    tracked work, and a conflicted revert aborts with nothing changed. The
+    branch itself is untouched: the work survives for another look."""
+    run = next((r for r in _runs() if r.get("id") == run_id), None)
+    if run is None:
+        return {"ok": False, "error": "no such run"}, 404
+    if run.get("status") != "merged":
+        return {"ok": False, "error": f"only a merged run can revert (this one is "
+                                      f"{run.get('status')})"}, 409
+    sha = run.get("merge_commit")
+    if not sha:
+        return {"ok": False, "error": "this run predates revert support — its merge "
+                                      "commit wasn't recorded, so undo it by hand"}, 409
+    if _tracked_changes():
+        return {"ok": False, "dirty": True,
+                "error": "you have uncommitted changes — commit or stash "
+                         "them first so the undo stays separable"}, 409
+
+    # -m 1 names the mainline parent: "undo what the merge brought in,
+    # keep everything that was already on main".
+    reverted = subprocess.run(
+        ["git", "-C", str(SKELETON), "revert", "--no-edit", "-m", "1", sha],
+        capture_output=True, text=True)
+    if reverted.returncode != 0:
+        subprocess.run(["git", "-C", str(SKELETON), "revert", "--abort"], capture_output=True)
+        return {"ok": False, "error": "wouldn't revert cleanly — aborted, nothing changed",
+                "detail": (reverted.stdout or reverted.stderr).strip()[:400]}, 409
+
+    with store.mutate("night_runs.json", {"runs": []}) as data:
+        for r in data.get("runs", []) or []:
+            if isinstance(r, dict) and r.get("id") == run_id:
+                r["status"] = "reverted"
+                r["reverted_at"] = _now()
+    return {"ok": True, "note": "reverted — going live now; the branch is still "
+                                "there if you want another look"}, 200
+
+
+# How far back the /night backup page reaches.
+BACKUP_DAYS = 14
+
+
+def _backup_runs():
+    """The night crew's runs from the last BACKUP_DAYS, newest first, for the
+    /night page. Pick proposals are left out — they were never built."""
+    since = (datetime.now() - timedelta(days=BACKUP_DAYS)).isoformat(timespec="seconds")
+    runs = [r for r in _runs() if r.get("status") != "picked"
+            and (r.get("finished") or "") >= since]
+    runs.sort(key=lambda r: r.get("finished") or "", reverse=True)
+    return runs
 
 
 def register(app):
@@ -292,138 +458,32 @@ def register(app):
 
     @app.route("/api/nightcrew/runs/<run_id>/merge", methods=["POST"])
     def nightcrew_merge(run_id):
-        """Her tap — the ONE place a night branch reaches the live checkout.
-
-        Everything upstream of this is deliberately incapable of touching the
-        real tree, which is what makes an unattended crew safe. So this is the
-        single guarded door, and it refuses on anything it isn't sure about:
-
-          - only a run she can actually see, in `ready` (a failed branch is
-            kept for reading, never for merging)
-          - only a fast-forward or a clean --no-ff merge; a conflict aborts and
-            reports, because resolving one is a conversation, not a tap
-          - a dirty working tree blocks it. She keeps uncommitted work on main;
-            merging under it would tangle her changes with the crew's and
-            she'd have no clean way to tell them apart.
-
-        A merge that lands GOES LIVE by itself (_start_go_live: frontend
-        build + gunicorn reload). It used to stop at "merged locally" and
-        leave rebuild/restart as her manual act — which quietly meant
-        "merged" wasn't "live" until she remembered, the one gap guaranteed
-        to confuse at 6 AM. Approve now means approve. The merge commit's
-        sha is recorded so /revert can undo exactly this change later.
+        """Her Merge tap. The work is merge_run — the one door through which
+        a night branch reaches the live checkout, shared with the night
+        crew's auto-ship and refusing on anything it isn't sure about (see
+        its note). A merge that lands GOES LIVE by itself (_start_go_live:
+        frontend build + gunicorn reload), so approve means approve.
         [prompt: "if I approve it … that merges to the production server" /
         "Build the things worth doing"]
         """
-        run = next((r for r in _runs() if r.get("id") == run_id), None)
-        if run is None:
-            return jsonify({"ok": False, "error": "no such run"}), 404
-        if run.get("status") != "ready":
-            return jsonify({"ok": False,
-                            "error": f"only a ready run can merge (this one is "
-                                     f"{run.get('status')})"}), 409
-        branch = run.get("branch")
-        if not branch or not branch.startswith("agent/"):
-            return jsonify({"ok": False, "error": "run has no agent/ branch"}), 409
-
-        # Tracked modifications only (-uno): those are what a merge would tangle
-        # with. An untracked scratch file can't corrupt a merge — git aborts by
-        # itself if one would be overwritten — and letting one block the door
-        # would freeze the whole lane behind any stray draft in the checkout.
-        dirty = subprocess.run(["git", "-C", str(SKELETON), "status", "--porcelain",
-                                "--untracked-files=no"],
-                               capture_output=True, text=True).stdout.strip()
-        if dirty:
-            return jsonify({"ok": False,
-                            "error": "you have uncommitted changes — commit or stash "
-                                     "them first so the crew's work stays separable"}), 409
-
-        merged = subprocess.run(
-            ["git", "-C", str(SKELETON), "merge", "--no-ff", "-m",
-             f"merge nightcrew {branch}: {run.get('note_text', '')[:60]}", branch],
-            capture_output=True, text=True)
-        if merged.returncode != 0:
-            subprocess.run(["git", "-C", str(SKELETON), "merge", "--abort"],
-                           capture_output=True)
-            return jsonify({"ok": False,
-                            "error": "wouldn't merge cleanly — aborted, nothing changed",
-                            "detail": (merged.stdout or merged.stderr).strip()[:400]}), 409
-
-        sha = subprocess.run(["git", "-C", str(SKELETON), "rev-parse", "HEAD"],
-                             capture_output=True, text=True).stdout.strip()
-        with store.mutate("night_runs.json", {"runs": []}) as data:
-            for r in data.get("runs", []) or []:
-                if isinstance(r, dict) and r.get("id") == run_id:
-                    r["status"] = "merged"
-                    r["merged_at"] = _now()
-                    if sha:
-                        r["merge_commit"] = sha
-        _start_go_live(run_id)
-        return jsonify({"ok": True, "branch": branch,
-                        "note": "merged — going live now (frontend build + "
-                                "reload); give it ~30 seconds"})
+        body, status = merge_run(run_id)
+        if body.get("ok"):
+            _start_go_live(run_id)
+        return jsonify(body), status
 
     @app.route("/api/nightcrew/runs/<run_id>/revert", methods=["POST"])
     def nightcrew_revert(run_id):
-        """The regret tap — undo of one merged run, and the thing that makes
-        "merge it and just use production" a safe way to review: she's the
-        only user, so trying a change live costs nothing once backing out is
-        one tap. Same refusal discipline as the merge door:
-
-          - only a `merged` run that recorded its merge commit (older records
-            without one don't offer the button — reverting by guesswork is
-            exactly the kind of sure-footedness this door must not fake)
-          - a dirty tree blocks it, a conflicted revert aborts with nothing
-            changed — resolving either is a conversation, not a tap.
-
-        A revert that lands goes live the same way a merge does. The branch
-        itself is untouched — the work survives for another look; only its
-        landing on main is undone.
+        """Her Revert tap — undo of one merged run through revert_run (the
+        same door the /night backup page uses), then live again the same way
+        a merge goes live. Trying a change on the real site is a safe way to
+        review it because backing out is one tap.
         [prompt: "a Revert button on merged cards" / "Build the things
         worth doing"]
         """
-        run = next((r for r in _runs() if r.get("id") == run_id), None)
-        if run is None:
-            return jsonify({"ok": False, "error": "no such run"}), 404
-        if run.get("status") != "merged":
-            return jsonify({"ok": False,
-                            "error": f"only a merged run can revert (this one is "
-                                     f"{run.get('status')})"}), 409
-        sha = run.get("merge_commit")
-        if not sha:
-            return jsonify({"ok": False,
-                            "error": "this run predates revert support — its merge "
-                                     "commit wasn't recorded, so undo it by hand"}), 409
-
-        dirty = subprocess.run(["git", "-C", str(SKELETON), "status", "--porcelain",
-                                "--untracked-files=no"],
-                               capture_output=True, text=True).stdout.strip()
-        if dirty:
-            return jsonify({"ok": False,
-                            "error": "you have uncommitted changes — commit or stash "
-                                     "them first so the undo stays separable"}), 409
-
-        # -m 1 names the mainline parent: "undo what the merge brought in,
-        # keep everything that was already on main".
-        reverted = subprocess.run(
-            ["git", "-C", str(SKELETON), "revert", "--no-edit", "-m", "1", sha],
-            capture_output=True, text=True)
-        if reverted.returncode != 0:
-            subprocess.run(["git", "-C", str(SKELETON), "revert", "--abort"],
-                           capture_output=True)
-            return jsonify({"ok": False,
-                            "error": "wouldn't revert cleanly — aborted, nothing changed",
-                            "detail": (reverted.stdout or reverted.stderr).strip()[:400]}), 409
-
-        with store.mutate("night_runs.json", {"runs": []}) as data:
-            for r in data.get("runs", []) or []:
-                if isinstance(r, dict) and r.get("id") == run_id:
-                    r["status"] = "reverted"
-                    r["reverted_at"] = _now()
-        _start_go_live(run_id)
-        return jsonify({"ok": True,
-                        "note": "reverted — going live now; the branch is still "
-                                "there if you want another look"})
+        body, status = revert_run(run_id)
+        if body.get("ok"):
+            _start_go_live(run_id)
+        return jsonify(body), status
 
     @app.route("/api/nightcrew/runs/<run_id>/feedback", methods=["POST"])
     def nightcrew_feedback(run_id):
@@ -518,3 +578,28 @@ def register(app):
                     hit = True
         return (jsonify({"ok": True}) if hit
                 else (jsonify({"ok": False, "error": "no such run"}), 404))
+
+    @app.route("/night")
+    def night_page():
+        """The plain backup undo page: the last BACKUP_DAYS of crew runs, each
+        merged one with a Revert button. Server-rendered (templates/night.html)
+        and free of the React app on purpose — the crew may change the
+        Observatory screen and ship it live, and a broken Observatory must not
+        be able to hide its own Revert buttons. Behind the normal login gate,
+        like every page that isn't public."""
+        return render_template("night.html", runs=_backup_runs(),
+                               message=request.args.get("msg"),
+                               failed=request.args.get("bad") == "1")
+
+    @app.route("/night/<run_id>/revert", methods=["POST"])
+    def night_page_revert(run_id):
+        """The backup page's Revert: a plain form post through revert_run,
+        then back to the page with the result in words. Post-redirect-get, so
+        a refresh can't send the revert twice."""
+        body, _status = revert_run(run_id)
+        if body.get("ok"):
+            _start_go_live(run_id)
+            return redirect("/night?" + urlencode({"msg": "Reverted — going live again "
+                                                          "in about 30 seconds."}))
+        return redirect("/night?" + urlencode({"msg": body.get("error", "couldn't revert"),
+                                               "bad": "1"}))

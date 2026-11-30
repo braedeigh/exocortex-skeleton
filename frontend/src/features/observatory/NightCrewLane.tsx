@@ -100,6 +100,18 @@ export interface NightRun {
   conv_id?: string;
   dismissed?: boolean;
 
+  /* --- the day source (scripts/nightcrew_run.py, tools/nightcrew/dayread.py)
+     A change drawn from what she wrote in her journal yesterday. `request` is
+     the planner's sentence; `quotes` are her own words, copied from the cards
+     by the script — never the agent's retelling. */
+  request?: string;
+  quotes?: { card: string; text: string }[];
+  /** Merged by the night crew itself, not by her tap. */
+  auto?: boolean;
+  /** Why a ready day change didn't go live by itself (the ship guard, or her
+   * checkout had uncommitted work). Her Merge tap still works. */
+  ship_held?: string;
+
   /* --- the room holds more than the night crew now ------------------------
      A daytime session's branch sits in exactly the state everything here is
      in: finished, waiting on her. `source` is what lets ONE card shape serve
@@ -308,8 +320,14 @@ function Card({
       </p>
 
       {/* Her own words are the title — she recognises the note before she
-          recognises anything we'd write about it. */}
-      <p className={styles.noteText}>{run.note_text}</p>
+          recognises anything we'd write about it. A day change has no note:
+          its title is the change, and her journal words sit right under it. */}
+      <p className={styles.noteText}>{run.request || run.note_text}</p>
+      {run.quotes?.map((q) => (
+        <blockquote key={q.card} className={styles.quote}>
+          &ldquo;{q.text}&rdquo;
+        </blockquote>
+      ))}
 
       {/* The work speaking for itself, from the evidence fields alone —
           see workVoice. Under her title: voice changed, layout kept. */}
@@ -343,6 +361,12 @@ function Card({
       {/* A failed or parked run owes her one plain sentence about what beat it.
           Anything less and the card is a shrug she has to go investigate. */}
       {run.reason && <p className={styles.reason}>{run.reason}</p>}
+
+      {/* A ready day change the guard kept back says why — otherwise "ready"
+          after an auto-shipping night reads as the crew forgetting it. */}
+      {run.status === 'ready' && run.ship_held && (
+        <p className={styles.reason}>Held back from going live: {run.ship_held}</p>
+      )}
 
       {/* A picked card owes her the WHY of the pick — the policy is what her
           feedback is aimed at, so it has to be visible to be judged. */}
@@ -486,7 +510,9 @@ function Card({
         {run.status === 'ready' && isBranch && run.branch && (
           <code className={styles.branchName}>{run.branch}</code>
         )}
-        {run.status === 'merged' && <span className={styles.merged}>merged</span>}
+        {run.status === 'merged' && (
+          <span className={styles.merged}>{run.auto ? 'went live by itself' : 'merged'}</span>
+        )}
         {/* The regret tap — only for merges that recorded their commit.
             Undoes exactly that merge and goes live again; the branch
             survives for another look. */}
@@ -580,7 +606,18 @@ const GROUPS: {
   defaultOpen: boolean;
   /** Warms the header when it isn't empty: this pile is waiting on her. */
   wants?: boolean;
+  /** Narrows a pile inside its statuses (the first pile that takes a card
+   * keeps it, so a narrower pile goes before a broader one). */
+  match?: (run: NightRun) => boolean;
 }[] = [
+  {
+    key: 'auto',
+    heading: 'Went live on its own',
+    statuses: ['merged'],
+    match: (run) => Boolean(run.auto),
+    blurb: 'Changes the crew shipped while you slept. Each Revert undoes exactly that one. The same list, with no app needed, is at /night.',
+    defaultOpen: true,
+  },
   {
     key: 'ready',
     heading: 'Ready for you',
@@ -693,9 +730,17 @@ export function NightCrewLane({
   spendUsd: number;
 } & CardHandlers) {
   const live = runs.filter((r) => !r.dismissed);
+  // Each card lands in the first pile that takes it, so an auto-merged card
+  // sits under "Went live on its own" and not again under "Done".
+  const placed = new Set<string>();
   const piles = GROUPS.map((group) => ({
     group,
-    runs: live.filter((r) => group.statuses.includes(r.status)),
+    runs: live.filter((r) => {
+      if (placed.has(r.id) || !group.statuses.includes(r.status)) return false;
+      if (group.match && !group.match(r)) return false;
+      placed.add(r.id);
+      return true;
+    }),
   })).filter((p) => p.runs.length > 0);
 
   const ready = live.filter((r) => r.status === 'ready').length;
