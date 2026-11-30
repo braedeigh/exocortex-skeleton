@@ -1504,7 +1504,10 @@ def test_live_touches_merge_for_a_running_session(terrain_client, tmp_path, monk
     store.write("bot_chats/footprints", {"conv-live": {"files": {
         str(skeleton / "app.py"): {"writes": 1, "reads": 0,
                                    "last": "2026-01-01T00:00:00Z"}}}})
-    # ...but the log has since gained a Write on a brand-new file
+    # ...but the log has since gained a Write on a brand-new file. The file is
+    # on disk, uncommitted — Terrain leaves a touched path off the map when it
+    # is neither in git nor on disk.
+    (skeleton / "fresh.py").write_text("x")
     events = [
         {"type": "user", "text": "go", "ts": "2026-01-01T00:00:00"},
         {"type": "assistant", "message": {"content": [
