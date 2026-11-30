@@ -95,6 +95,7 @@
     "import scripts/todo_push_dispatcher.py -> runtime_sensor.py",
     "import scripts/update_cards.py -> runtime_sensor.py",
     "import scripts/update_todos.py -> runtime_sensor.py",
+    "import tools/nightcrew/dayread.py -> journalcards.py",
     "page journal -> /observatory",
     "page journal -> /observatory/session",
     "table estimatestore.py -> claim_sources",
