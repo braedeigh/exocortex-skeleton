@@ -1,0 +1,56 @@
+/* The notebook cards at the top of the Personal room (NotebookCard.tsx). A
+   calm, solid card: it never breathes or glows, because a notebook is never
+   running or waiting — it's a place, not a session. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--accent) 6%, var(--card-bg));
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.card:hover {
+  border-color: var(--accent);
+}
+
+.icon {
+  font-size: var(--font-size-xl);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  font-weight: 600;
+  font-size: var(--font-size-base);
+}
+
+.when {
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+
+.chevron {
+  font-size: var(--font-size-xl);
+  color: var(--text-muted);
+}

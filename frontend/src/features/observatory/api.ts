@@ -229,6 +229,9 @@ export interface SessionMeta {
   started?: string;
   /** false = a non-diary session: logs to its own jsonl, never mints cards. */
   journal?: boolean;
+  /** The notebook this chat saves her messages to (docs/notebooks.md), or
+   * absent. A notebook chat never mints journal cards. */
+  notebook?: string;
   /** Pinned sessions sort first (the Keeper session lives at the top). */
   pinned?: boolean;
   /** The row id of the brief this session was spun off on (briefstore.py).
@@ -719,6 +722,9 @@ export function updateConversation(
      * back to the lane default — that's the difference between a choice she
      * made and a value it merely inherited. */
     act_gate?: boolean | null;
+    /** The notebook switch: a notebook's slug saves every on-the-record
+     * message there; `null` turns it off. An unknown slug is refused (400). */
+    notebook?: string | null;
   },
 ): Promise<{ ok: true; conversation: SessionMeta }> {
   return api.post(`/api/observatory/conversation/${encodeURIComponent(id)}/settings`, patch);

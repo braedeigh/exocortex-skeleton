@@ -490,6 +490,7 @@ export function RosterPage() {
       model: draft.model,
       lane: draft.lane,
       act_gate: draft.actGate,
+      notebook: draft.notebook,
     })
       .then(() => {
         setEditTarget(null);
@@ -818,6 +819,7 @@ export function RosterPage() {
         lane={toLane(editTarget?.lane)}
         editable
         initialActGate={editTarget?.act_gate_set ?? null}
+        initialNotebook={editTarget?.notebook ?? null}
         modelChoices={modelChoices}
         onClose={() => setEditTarget(null)}
         onSave={onEdit}

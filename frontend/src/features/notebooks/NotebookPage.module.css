@@ -1,0 +1,195 @@
+/* The notebook page (NotebookPage.tsx): one column of entries, a typing box
+   at the foot. Entries borrow the journal entry card's look (EntryCard.module.css)
+   so a notebook reads like the journal it's modelled on. */
+
+.page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-3) var(--space-8);
+  color: var(--text);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+
+.title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--font-size-xl);
+  min-width: 10ch;
+}
+
+.blurb {
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+}
+
+.empty {
+  color: var(--text-muted);
+}
+
+.entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.entry {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--accent) 5%, var(--card-bg));
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  scroll-margin-top: var(--space-6);
+}
+
+/* A context line: muted and dashed, plainly not anyone's words. */
+.context {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+/* A session's words she kept: set back a little so her own words lead. */
+.kept {
+  background: color-mix(in srgb, var(--text-muted) 6%, var(--card-bg));
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: var(--tap-target);
+}
+
+.who {
+  font-weight: 700;
+  font-size: var(--font-size-sm);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.who_B {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.who_K {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  font-style: italic;
+}
+
+.who_S {
+  color: var(--text-secondary);
+  border: 1px dashed var(--border);
+}
+
+.time,
+.label,
+.edited {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.edited {
+  font-style: italic;
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* The pencil and "+ note": a full thumb's height, never faint. */
+.action {
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--card-bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--font-size-md);
+  cursor: pointer;
+}
+
+.replyChip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: var(--space-1) 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: var(--font-size-md);
+  text-decoration: none;
+}
+
+/* Her words exactly as typed: line breaks and spaces kept, nothing rendered. */
+.body {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-base);
+  line-height: 1.55;
+}
+
+.editBox {
+  margin-top: var(--space-2);
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.lockNote,
+.confirm {
+  margin: var(--space-2) 0;
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+
+.buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* The typing box stays in reach at the foot of the screen while scrolling. */
+.composer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  background: var(--bg);
+}
+
+.notice,
+.error {
+  font-size: var(--font-size-md);
+  color: var(--text-secondary);
+}

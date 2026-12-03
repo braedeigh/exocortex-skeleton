@@ -3,6 +3,7 @@ import { Sheet } from '../../ui';
 import { isStandalone, standaloneAllows } from '../../shell/standalone';
 import { isRoom, laneBlurb, laneLabel, type Lane } from './api';
 import { useRooms } from './roomsApi';
+import { useNotebooks } from '../notebooks/api';
 import styles from './RosterPage.module.css';
 
 /** Display names for the model aliases the server offers. Anything not
@@ -26,6 +27,8 @@ export interface SessionDraft {
   model: string;
   lane: Lane;
   actGate: boolean | null;
+  /** The notebook switch (edit only): a notebook's slug, or null for off. */
+  notebook: string | null;
 }
 
 /**
@@ -67,6 +70,7 @@ export function SessionDialog({
   lane,
   editable = false,
   initialActGate = null,
+  initialNotebook = null,
   modelChoices = [],
   onClose,
   onSave,
@@ -84,6 +88,8 @@ export function SessionDialog({
   editable?: boolean;
   /** null = following the lane default. */
   initialActGate?: boolean | null;
+  /** The chat's notebook (docs/notebooks.md), or null. Edit mode only. */
+  initialNotebook?: string | null;
   modelChoices?: string[];
   onClose: () => void;
   /** Return the request's promise and the sheet holds its button until that
@@ -97,6 +103,9 @@ export function SessionDialog({
   // gate below ("can she save", "what does the room blurb say") is one check.
   const [pickedLane, setPickedLane] = useState<Lane | ''>(lane ?? '');
   const [actGate, setActGate] = useState<boolean | null>(initialActGate);
+  const [notebook, setNotebook] = useState<string | null>(initialNotebook);
+  // The notebooks a chat can save to — only asked for when editing.
+  const notebooks = useNotebooks(open && editable).data?.notebooks ?? [];
 
   useEffect(() => {
     if (open) {
@@ -105,6 +114,7 @@ export function SessionDialog({
       setModel(initialModel);
       setPickedLane(lane ?? '');
       setActGate(initialActGate);
+      setNotebook(initialNotebook);
     }
     // Re-seed when the sheet opens, not as parent state refreshes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -128,7 +138,7 @@ export function SessionDialog({
   const [saving, setSaving] = useState(false);
   const save = () => {
     if (!ready || savingRef.current) return;
-    const pending = onSave({ name: name.trim(), journal, model, lane: pickedLane, actGate });
+    const pending = onSave({ name: name.trim(), journal, model, lane: pickedLane, actGate, notebook });
     if (!(pending instanceof Promise)) return;
     savingRef.current = true;
     setSaving(true);
@@ -304,6 +314,34 @@ export function SessionDialog({
                 Off by default — only the Keeper session writes to the diary. Turn
                 on deliberately, and rarely.
               </span>
+            </span>
+          </label>
+        ) : null}
+
+        {/* The notebook switch: every message she sends here on the record is
+            saved to that notebook, word for word (docs/notebooks.md). Only
+            when editing a chat, and only when a notebook exists. */}
+        {editable && !desktop && (notebooks.length > 0 || notebook) ? (
+          <label className={styles.dialogField}>
+            Save to a notebook
+            <select
+              className={styles.dialogSelect}
+              value={notebook ?? ''}
+              onChange={(e) => setNotebook(e.target.value || null)}
+            >
+              <option value="">No notebook</option>
+              {notebooks.map((n) => (
+                <option key={n.slug} value={n.slug}>
+                  {n.name}
+                </option>
+              ))}
+              {notebook && !notebooks.some((n) => n.slug === notebook) ? (
+                <option value={notebook}>{notebook}</option>
+              ) : null}
+            </select>
+            <span className={styles.dialogFieldDesc}>
+              Every message you send here on the record is saved to the notebook as you typed it,
+              and never to the journal.
             </span>
           </label>
         ) : null}

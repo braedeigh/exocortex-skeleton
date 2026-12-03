@@ -8,6 +8,7 @@ import { SwarmCard } from './SwarmCard';
 import { RoomMap } from './RoomMap';
 import { shownSwarms, useClosedSwarmsShown, useRoomView, useSwarms } from './swarmApi';
 import { DoneDrawer } from './DoneDrawer';
+import { NotebookCards } from '../notebooks/NotebookCard';
 import {
   foldsIntoDone,
   orderRoom,
@@ -99,6 +100,10 @@ import styles from './SessionLane.module.css';
  * room (DoneDrawer.tsx), shut by default, with "Done · 3" and any unread
  * closing reports on its line. A done session still asking stays out in the
  * room (roomOrder.foldsIntoDone). The Keeper's slot and a bare card never fold.
+ *
+ * NOTEBOOKS STAND AT THE TOP OF PERSONAL. Each notebook (her notes kept word
+ * for word, docs/notebooks.md) gets a card above the Personal room's sessions
+ * (notebooks/NotebookCard.tsx). Not a session: it never closes, idles or folds.
  */
 
 export function SessionLane({
@@ -353,6 +358,9 @@ export function SessionLane({
     <section className={sectionClass} aria-label={heading}>
       {head}
       {keeper || bare ? null : <p className={styles.blurb}>{blurb}</p>}
+
+      {/* The notebooks, above everything else in Personal (NotebookCard.tsx). */}
+      {laneKey === 'personal' && folding ? <NotebookCards /> : null}
 
       {hasRoomMap ? (
         <RoomMap

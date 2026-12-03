@@ -11,6 +11,7 @@ import { ConversationApprovals } from '../approvals/ConversationApprovals';
 import { ChatApprovalCard } from './ChatApprovalCard';
 import { QuestionsBlock, QuestionsCard, QuestionsChip, QuestionsFloating, type QuestionsFloat } from './QuestionsCard';
 import { CloseSourcePrompt, PlanSessionLink, SpinoffOffer } from './SpinoffOffer';
+import { NotebookLine } from '../notebooks/NotebookLine';
 import { setTerrainBackdropOn, useTerrainBackdropOn } from '../terrain/backdropPref';
 import { createSession, getConversation, getSessions, isOutOfMemory, journalOutput, noteSessionOpened, journalRestore, openOptions, openQuestions, stopConversation, streamSend, useSessionRoster } from './api';
 import { MemoryPrompt } from '../runqueue/MemoryPrompt';
@@ -190,6 +191,8 @@ export function ObservatoryPage({
   const [sessionArchived, setSessionArchived] = useState(false);
   // Whether this session was spun off on a brief: it then gets a "brief" button.
   const [sessionHasBrief, setSessionHasBrief] = useState(false);
+  // The notebook this chat saves her messages to (docs/notebooks.md), or null.
+  const [sessionNotebook, setSessionNotebook] = useState<string | null>(null);
   /** On a build session: the planning session its plan was agreed in. */
   const [sessionPlannedIn, setSessionPlannedIn] = useState<string | null>(null);
   // Explicit journal state of this session (null until meta loads). Nothing
@@ -418,6 +421,7 @@ export function ObservatoryPage({
         setSessionPinned(data.meta?.pinned === true);
         setSessionArchived(Boolean(data.meta?.archived));
         setSessionHasBrief(typeof data.meta?.spinoff_brief === 'number');
+        setSessionNotebook(typeof data.meta?.notebook === 'string' && data.meta.notebook ? data.meta.notebook : null);
         setSessionPlannedIn(data.meta?.planned_in ?? null);
         setSessionSpend(data.meta?.tokens ? formatSessionTokens(data.meta.tokens) : null);
         setSessionSummary(data.meta?.summary ?? null);
@@ -933,6 +937,8 @@ export function ObservatoryPage({
           {convId && cameFrom && cameFrom !== convId ? <CloseSourcePrompt convId={convId} from={cameFrom} /> : null}
           {/* A build session links back to the planning session it came from. */}
           {convId && sessionPlannedIn ? <PlanSessionLink plannedIn={sessionPlannedIn} /> : null}
+          {/* A notebook chat says where her words are being kept (NotebookLine.tsx). */}
+          {convId && sessionNotebook ? <NotebookLine slug={sessionNotebook} /> : null}
           {firstShown > 0 ? (
             <button
               type="button"
@@ -1306,7 +1312,9 @@ export function ObservatoryPage({
           >
             &#9660;&#9660;
           </button>
-          {sessionJournal === true ? (
+          {/* Off the record pauses whatever keeps her words: the journal, or
+              in a notebook chat the notebook. */}
+          {sessionJournal === true || sessionNotebook ? (
             <button
               type="button"
               className={[styles.toolBtn, offRecord ? styles.toolBtnPaused : ''].filter(Boolean).join(' ')}

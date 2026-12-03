@@ -1,0 +1,20 @@
+/* The "saving to <notebook>" strip at the top of a notebook chat
+   (NotebookLine.tsx): quiet, but a full thumb-sized target. */
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 40px;
+  margin-bottom: var(--space-3);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card-bg));
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--font-size-md);
+  cursor: pointer;
+  text-align: left;
+}
