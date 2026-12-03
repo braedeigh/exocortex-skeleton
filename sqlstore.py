@@ -42,9 +42,9 @@ import time
 
 import store
 import tablelog
-from tools.stream import journaldb
+from tools.stream import journaldb, notebookdb
 
-_SCHEMA_VERSION = 61
+_SCHEMA_VERSION = 62
 
 
 def _db_path():
@@ -242,6 +242,8 @@ _EXPECTED_TABLES = (
     # The build log: what's planned, built, or decided against (rung 56).
     "build_items",
     "build_notes",
+    # Notebooks: notes kept word for word, outside the journal (rung 62).
+    "notebooks", "notebook_entries", "notebook_entry_edits",
 )
 
 
@@ -3477,6 +3479,16 @@ def _run_ladder(conn):
         _card_fts_triggers(conn)
         conn.execute("DELETE FROM cards_fts")
         conn.execute("INSERT INTO cards_fts (card_id, body) SELECT id, body FROM cards")
+    if version < 62:
+        # Notebooks (docs/notebooks.md): notes the owner keeps word for word,
+        # the way the journal keeps her day, but in their own tables so they
+        # never show up in the journal. The tables and their 24-hour lock
+        # triggers come from tools/stream/notebookdb.py, which shares the
+        # journal's lock rule.
+        #
+        # Prompt: "make my notes kinda work the same as the journal" — in
+        # their own section.
+        notebookdb.create_schema(conn)
     if version < _SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 

@@ -4482,5 +4482,122 @@
         "holds": "One tag."
       }
     }
+  },
+  "notebooks": {
+    "holds": "One row per notebook — a place the owner keeps notes about one thing, word for word, outside the journal. Each names the markdown file in the vault its entries are drawn into.",
+    "source": "Made once per notebook with `notebookdb.py define` (or the import script that moved an older notes file in). See docs/notebooks.md.",
+    "kind": "record",
+    "time_column": "created_at",
+    "columns": {
+      "slug": {
+        "holds": "The notebook's short name, used in links and on a chat's notebook switch. The key."
+      },
+      "name": {
+        "holds": "The name shown on its card and page."
+      },
+      "out_file": {
+        "holds": "The markdown file its entries are drawn into after every write, relative to the vault folder."
+      },
+      "header": {
+        "holds": "The fixed text at the top of that file, above the entries."
+      },
+      "kept_intro": {
+        "holds": "The bracketed line that introduces a session's words she chose to keep, in the file. Empty uses the default wording."
+      },
+      "kept_reply": {
+        "holds": "The bracketed line before her own words answering a kept session reply. Empty uses the default wording."
+      },
+      "created_at": {
+        "holds": "When the notebook was made."
+      }
+    }
+  },
+  "notebook_entries": {
+    "holds": "Every note kept in a notebook, exactly as typed, with when it was said. Like journal cards: editable or deletable for 24 hours after it was saved, then frozen by triggers.",
+    "source": "Written by the notebook engine (tools/stream/notebookdb.py): a notebook chat's messages as she sends them, the notebook page's typing box, a highlighted span she keeps, and the one-time import of an older notes file. See docs/notebooks.md.",
+    "kind": "record",
+    "time_column": "said_at",
+    "columns": {
+      "id": {
+        "holds": "The entry's readable id: day, hour and minute, then a letter for who said it (b, k, s) and a counter if the minute is taken. Never reused."
+      },
+      "notebook": {
+        "holds": "Which notebook. Points at notebooks.slug."
+      },
+      "who": {
+        "holds": "Whose words they are.",
+        "values": {
+          "B": "the owner's own words",
+          "K": "a session's words she chose to keep",
+          "S": "context — a bracketed note about the entries around it, not anyone's words"
+        }
+      },
+      "said_at": {
+        "holds": "When it was said, local time."
+      },
+      "body": {
+        "holds": "The words, exactly as typed."
+      },
+      "label": {
+        "holds": "A short note on what it's about, shown in brackets after the time. Usually empty."
+      },
+      "fingerprint": {
+        "holds": "A hash of who said it, when, and the words — a change that went around the rules no longer matches."
+      },
+      "door": {
+        "holds": "How it came in.",
+        "values": {
+          "chat": "sent in a chat with the notebook switch on",
+          "web": "typed in the notebook page's box",
+          "highlight": "highlighted in a chat and kept",
+          "import": "moved in from the older notes file",
+          "cli": "the command line"
+        }
+      },
+      "session": {
+        "holds": "The chat it was said in, when it came from one."
+      },
+      "reply_to": {
+        "holds": "The entry this one answers: her words with a kept session reply, or a later note on an older entry. Points at notebook_entries.id."
+      },
+      "seq": {
+        "holds": "The order entries were saved in, for entries said in the same second."
+      },
+      "saved_at": {
+        "holds": "When the row was written. The 24-hour lock runs from here, and it never changes. Imported entries carry the time they were said, so they are locked."
+      },
+      "deleted_at": {
+        "holds": "When it was deleted (inside its 24 hours). The row stays, hidden."
+      },
+      "deleted_by": {
+        "holds": "Who deleted it."
+      }
+    }
+  },
+  "notebook_entry_edits": {
+    "holds": "Every edit made to a notebook entry's words, with the text before and after. Append-only: a trigger refuses any change or delete.",
+    "source": "Written by the notebook engine (tools/stream/notebookdb.py): a notebook chat's messages as she sends them, the notebook page's typing box, a highlighted span she keeps, and the one-time import of an older notes file. See docs/notebooks.md.",
+    "kind": "record",
+    "time_column": "edited_at",
+    "columns": {
+      "id": {
+        "holds": "A running number."
+      },
+      "entry_id": {
+        "holds": "Which entry was edited. Points at notebook_entries.id."
+      },
+      "edited_at": {
+        "holds": "When the edit was made."
+      },
+      "by": {
+        "holds": "Who made it (the notebook page, the command line)."
+      },
+      "before": {
+        "holds": "The words before the edit."
+      },
+      "after": {
+        "holds": "The words after it."
+      }
+    }
   }
 }

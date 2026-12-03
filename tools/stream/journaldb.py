@@ -56,6 +56,42 @@ from typing import Dict, List, Optional
 LOCK_WINDOW = "-1 day"
 _LOCKED = f"old.saved_at < datetime('now', 'localtime', '{LOCK_WINDOW}')"
 
+
+def lock_triggers(table: str, columns: str, noun: str) -> List[str]:
+    """The 24-hour rule as three triggers on `table`, which must have a
+    `saved_at` column: an UPDATE of any of `columns` or a DELETE is refused
+    once the row is more than a day old, and saved_at itself never changes.
+    Shared by the journal's cards and the notebooks' entries, so the rule has
+    one text. The refusal reads '<noun> is locked: saved more than 24 hours ago'."""
+    refusal = f"{noun} is locked: saved more than 24 hours ago"
+    return [
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_locked_update
+        BEFORE UPDATE OF {columns} ON {table}
+        WHEN {_LOCKED}
+        BEGIN SELECT RAISE(ABORT, '{refusal}'); END""",
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_saved_at_fixed
+        BEFORE UPDATE OF saved_at ON {table}
+        WHEN new.saved_at IS NOT old.saved_at
+        BEGIN SELECT RAISE(ABORT, 'saved_at never changes'); END""",
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_locked_delete
+        BEFORE DELETE ON {table}
+        WHEN {_LOCKED}
+        BEGIN SELECT RAISE(ABORT, '{refusal}'); END""",
+    ]
+
+
+def append_only_triggers(table: str) -> List[str]:
+    """Two triggers that refuse every UPDATE and DELETE on `table`: rows go
+    in and never change. Shared by card_edits and notebook_entry_edits."""
+    return [
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_append_only_update
+        BEFORE UPDATE ON {table}
+        BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END""",
+        f"""CREATE TRIGGER IF NOT EXISTS {table}_append_only_delete
+        BEFORE DELETE ON {table}
+        BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END""",
+    ]
+
 SCHEMA = [
     # One row per utterance. The id is the readable one the files had
     # (`2026-11-15.2315b`: day . HHMM + speaker letter + optional counter).
@@ -165,27 +201,12 @@ SCHEMA = [
     # The 24-hour lock. Changing what was said (words, speaker, time, kind,
     # id), or deleting — hiding via deleted_at or removing the row — is
     # refused once the row is more than a day old. One clock for everyone.
-    f"""CREATE TRIGGER IF NOT EXISTS cards_locked_update
-        BEFORE UPDATE OF id, who, said_at, day, kind, body, fingerprint, deleted_at ON cards
-        WHEN {_LOCKED}
-        BEGIN SELECT RAISE(ABORT, 'card is locked: saved more than 24 hours ago'); END""",
-    # The lock's own clock never moves.
-    """CREATE TRIGGER IF NOT EXISTS cards_saved_at_fixed
-        BEFORE UPDATE OF saved_at ON cards
-        WHEN new.saved_at IS NOT old.saved_at
-        BEGIN SELECT RAISE(ABORT, 'saved_at never changes'); END""",
-    f"""CREATE TRIGGER IF NOT EXISTS cards_locked_delete
-        BEFORE DELETE ON cards
-        WHEN {_LOCKED}
-        BEGIN SELECT RAISE(ABORT, 'card is locked: saved more than 24 hours ago'); END""",
+    # The lock's own clock (saved_at) never moves. Built by lock_triggers(),
+    # which the notebooks (tools/stream/notebookdb.py) share.
+    *lock_triggers("cards", "id, who, said_at, day, kind, body, fingerprint, deleted_at", "card"),
 
     # Append-only tables refuse change outright.
-    """CREATE TRIGGER IF NOT EXISTS card_edits_append_only_update
-        BEFORE UPDATE ON card_edits
-        BEGIN SELECT RAISE(ABORT, 'card_edits is append-only'); END""",
-    """CREATE TRIGGER IF NOT EXISTS card_edits_append_only_delete
-        BEFORE DELETE ON card_edits
-        BEGIN SELECT RAISE(ABORT, 'card_edits is append-only'); END""",
+    *append_only_triggers("card_edits"),
     """CREATE TRIGGER IF NOT EXISTS card_links_never_change
         BEFORE UPDATE ON card_links
         BEGIN SELECT RAISE(ABORT, 'a card link is never changed'); END""",

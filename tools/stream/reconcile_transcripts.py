@@ -79,6 +79,7 @@ from typing import Dict, List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import keeper_capture  # noqa: E402 — reuse SYNTHETIC_PREFIXES, the per-entry mode
 import stream          # noqa: E402   fence (_entry_mode), and the whole-file scan
+import notebookdb      # noqa: E402 — the notebooks' holding file, drained here too
                         #              (_scan_transcript_mode) for bootstrap.
 
 # Root resolution is lazy (via stream.stream_root(), never cached at import), same
@@ -159,6 +160,12 @@ def main() -> int:
         stream.drain_holding()
     except Exception as e:
         _log_failure("", f"holding-file drain failed: {e!r}")
+    # The same for notebook entries waiting in their own holding file
+    # (tools/stream/notebookdb.py, docs/notebooks.md).
+    try:
+        notebookdb.drain(stream.stream_root())
+    except Exception as e:
+        _log_failure("", f"notebook holding-file drain failed: {e!r}")
     try:
         _run()
     except Exception as e:

@@ -15,6 +15,10 @@ hours … cards can be deleted only within the past 24 hours, and this should be
 reflected in the UI" · "i can add notes to old cards that go on my new daily
 log … 'reply to' or 'linked to' a certain one".
 
+**Notebooks** — notes kept word for word like cards, but in their own tables and
+never in the journal — share this design's 24-hour rule, fingerprint, holding
+file and hourly export. Their design of record is [`notebooks.md`](notebooks.md).
+
 ## Why
 
 Today the card files (`CONTENT_DIR/_system/data/cards/<id>.md`) are the truth
