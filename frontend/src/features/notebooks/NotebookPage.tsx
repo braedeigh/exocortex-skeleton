@@ -199,13 +199,15 @@ function EntryRow({ slug, entry, onChanged }: { slug: string; entry: NotebookEnt
   return (
     <li className={rowClass} id={`entry-${entry.id}`}>
       <div className={styles.meta}>
-        <span className={[styles.who, styles[`who_${entry.who}`]].join(' ')}>{WHO_LABEL[entry.who]}</span>
-        <span className={styles.time}>
-          {entryDate(entry.ts)} · {entryClock(entry.ts)}
+        {/* Who, when and the label wrap among themselves; the button keeps its place. */}
+        <span className={styles.metaText}>
+          <span className={[styles.who, styles[`who_${entry.who}`]].join(' ')}>{WHO_LABEL[entry.who]}</span>
+          <span className={styles.time}>
+            {entryDate(entry.ts)} · {entryClock(entry.ts)}
+          </span>
+          {entry.label ? <span className={styles.label}>({entry.label})</span> : null}
+          {entry.edited ? <span className={styles.edited}>edited</span> : null}
         </span>
-        {entry.label ? <span className={styles.label}>({entry.label})</span> : null}
-        {entry.edited ? <span className={styles.edited}>edited</span> : null}
-        <span className={styles.spacer} />
         {mode === 'read' && entry.editable ? (
           <button
             type="button"
@@ -219,7 +221,8 @@ function EntryRow({ slug, entry, onChanged }: { slug: string; entry: NotebookEnt
             ✎
           </button>
         ) : null}
-        {mode === 'read' && !entry.editable ? (
+        {/* A context line is nobody's words, so it takes no later note. */}
+        {mode === 'read' && !entry.editable && entry.who !== 'S' ? (
           <button
             type="button"
             className={styles.action}
