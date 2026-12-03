@@ -63,7 +63,7 @@ import sqlstore
 import store
 import toolcallstore
 import worktrees
-from routes import terminal
+from routes import notebooks, terminal
 from routes.kitchen.shared import _mem_available_mb, MIN_SPAWN_MB
 from scripts.extract_footprints import harvest_conversation
 
@@ -675,6 +675,46 @@ def _new_conv_id(index):
 
 def _now():
     return datetime.now().isoformat(timespec="seconds")
+
+
+def new_session(title, lane, journal=False, model=None, front=None, brief_path=None,
+                notebook=None):
+    """Write a new session's index entry in a lane and return its id. The one
+    place a session is born: the create route below and a notebook's "talk it
+    through" (routes/notebooks.py) both come here, so the two can't drift.
+    `act_gate`/`guard_docs` are left absent so the lane keeps driving them;
+    an omitted model follows the CLI default; `notebook` turns the
+    notebook switch on (docs/notebooks.md)."""
+    profile = _lane_profile(lane)
+    _chats_dir()
+    with store.mutate("bot_chats/index", {}) as index:
+        conv_id = _new_conv_id(index)
+        index[conv_id] = {"bot": "keeper", "started": _now(), "last_at": _now(),
+                          "claude_session_id": None, "cost_usd": 0.0,
+                          "title": title or "New session", "journal": journal,
+                          "lane": lane, "cwd": profile["cwd"],
+                          "allowed_tools": list(profile["allowed_tools"])}
+        if model:
+            index[conv_id]["model"] = model
+        if front:
+            index[conv_id]["front"] = front
+        # Only written for a seeded front session — a bare create must
+        # leave the field absent so persona sessions keep owning it.
+        if brief_path:
+            index[conv_id]["system_prompt_file"] = brief_path
+        if notebook:
+            index[conv_id]["notebook"] = notebook
+    return conv_id
+
+
+def _conv_notebook(entry):
+    """The notebook a conversation saves her messages to, or None. A
+    notebook chat saves every on-the-record message as a notebook entry and
+    never mints journal cards: notebook wins over the journal switch
+    (docs/notebooks.md)."""
+    if isinstance(entry, dict) and isinstance(entry.get("notebook"), str) and entry["notebook"]:
+        return entry["notebook"]
+    return None
 
 
 def _build_cmd(config, resume_sid):
@@ -1406,11 +1446,19 @@ def _deliver_lines(conv_id, log_path, rows, conv_journals, after_step=None):
     or mid-turn when its echo shows it was read (`after_step` = the steps the
     turn had taken by then)."""
     text = peermail.compose(rows)
+    notebook = _conv_notebook(store.read("bot_chats/index", {}).get(conv_id))
     for r in rows:
         if r["kind"] == "B":
             journaled = False
             slash = r["text"].lstrip().startswith("/")
-            if r["record"] and conv_journals and not slash:
+            if r["record"] and notebook and not slash:
+                # A notebook chat keeps her message in the notebook instead
+                # (docs/notebooks.md); the breadcrumb keeps the journal's
+                # fallback doors from minting it as a card.
+                journaled = bool(notebooks.capture(notebook, r["text"], session=conv_id))
+                if conv_journals:
+                    terminal._note_off_record(r["text"])
+            elif r["record"] and conv_journals and not slash:
                 journaled = bool(terminal._capture_journal(r["text"], r["text"]))
             elif conv_journals and not slash:
                 terminal._note_off_record(r["text"])
@@ -4086,22 +4134,8 @@ def register(app):
             import swarms
             if not isinstance(swarm_id, int) or swarm_id not in swarms.sync():
                 return jsonify({"error": f"unknown swarm {swarm_id!r}"}), 400
-        _chats_dir()
-        with store.mutate("bot_chats/index", {}) as index:
-            conv_id = _new_conv_id(index)
-            index[conv_id] = {"bot": "keeper", "started": _now(), "last_at": _now(),
-                              "claude_session_id": None, "cost_usd": 0.0,
-                              "title": title or "New session", "journal": journal,
-                              "lane": lane, "cwd": profile["cwd"],
-                              "allowed_tools": list(profile["allowed_tools"])}
-            if model:
-                index[conv_id]["model"] = model
-            if front:
-                index[conv_id]["front"] = front
-            # Only written for a seeded front session — a bare create must
-            # leave the field absent so persona sessions keep owning it.
-            if brief_path:
-                index[conv_id]["system_prompt_file"] = brief_path
+        conv_id = new_session(title, lane, journal=journal, model=model, front=front,
+                              brief_path=brief_path)
         # Join the swarm and tell the session where it woke up. It's a member
         # before it has messaged anyone (swarms.join), and a seed file (added
         # to a front brief when there is one) names the swarm, its summary and
@@ -4156,7 +4190,7 @@ def register(app):
     @app.route("/api/observatory/conversation/<conv_id>/settings", methods=["POST"])
     @app.route("/api/bots/conversation/<conv_id>/settings", methods=["POST"])
     def bot_conv_settings(conv_id):
-        """Rename, flip a session's journal switch, and/or pin its model.
+        """Rename, flip a session's journal or notebook switch, and/or pin its model.
         Pinning (the sort kind) is data-only for now (set at import/migration)
         — the pinned Keeper session stays the one diary door.
 
@@ -4184,6 +4218,14 @@ def register(app):
             lane = (data.get("lane") or "").strip()
             if not lanes.known(lane):
                 return jsonify({"error": f"unknown lane {lane!r}"}), 400
+        # `notebook`: a notebook's slug turns the notebook switch on (every
+        # on-the-record message saved there, docs/notebooks.md); "" / null
+        # turns it off. An unknown slug is refused, not saved.
+        notebook = None
+        if "notebook" in data:
+            notebook = (data.get("notebook") or "").strip()
+            if notebook and not notebooks.known(notebook):
+                return jsonify({"error": f"unknown notebook {notebook!r}"}), 400
         _chats_dir()
         with store.mutate("bot_chats/index", {}) as index:
             entry = index.get(conv_id)
@@ -4193,6 +4235,11 @@ def register(app):
                 entry["title"] = title
             if "journal" in data:
                 entry["journal"] = data.get("journal") is True
+            if "notebook" in data:
+                if notebook:
+                    entry["notebook"] = notebook
+                else:
+                    entry.pop("notebook", None)
             if "model" in data:
                 # "" / null drops the field — back to inheriting the default.
                 if model:
@@ -4238,9 +4285,16 @@ def register(app):
         text = (data.get("text") or "").strip()
         if not text:
             return jsonify({"error": "empty text"}), 400
-        if not isinstance(store.read("bot_chats/index", {}).get(conv_id), dict):
+        entry = store.read("bot_chats/index", {}).get(conv_id)
+        if not isinstance(entry, dict):
             return jsonify({"error": "not found"}), 404
-        if not terminal._capture_journal(text, text, who="K", session=conv_id):
+        # In a notebook chat the reply is kept in the notebook, as a session's
+        # words she chose to keep (docs/notebooks.md), not in the journal.
+        notebook = _conv_notebook(entry)
+        if notebook:
+            if not notebooks.capture(notebook, text, who="K", session=conv_id, door="highlight"):
+                return jsonify({"error": "notebook save failed"}), 502
+        elif not terminal._capture_journal(text, text, who="K", session=conv_id):
             return jsonify({"error": "journal mint failed"}), 502
         with open(_chats_dir() / f"{conv_id}.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps({"type": "journal-mark", "text": text,
@@ -4293,8 +4347,31 @@ def register(app):
         end = data.get("end")
         if not all(isinstance(v, int) for v in (turn, start, end)):
             return jsonify({"error": "turn, start and end must be integers"}), 400
-        if not isinstance(store.read("bot_chats/index", {}).get(conv_id), dict):
+        entry = store.read("bot_chats/index", {}).get(conv_id)
+        if not isinstance(entry, dict):
             return jsonify({"error": "not found"}), 404
+
+        # In a notebook chat the span and her note go to the notebook instead:
+        # the span in the voice that said it, her note as a B entry answering
+        # it (docs/notebooks.md). Same two-entry shape as the journal's.
+        notebook = _conv_notebook(entry)
+        if notebook:
+            quote_card = notebooks.capture(notebook, quote, who=who, session=conv_id,
+                                           door="highlight")
+            if not quote_card:
+                return jsonify({"error": "notebook save failed"}), 502
+            note_card = None
+            if note:
+                note_card = notebooks.capture(notebook, note, who="B", session=conv_id,
+                                              reply_to=quote_card, door="highlight")
+            with open(_chats_dir() / f"{conv_id}.jsonl", "a", encoding="utf-8") as log:
+                log.write(json.dumps({
+                    "type": "journal-highlight", "turn": turn, "start": start,
+                    "end": end, "quote": quote, "note": note,
+                    "card": quote_card, "notebook": notebook, "ts": _now(),
+                }) + "\n")
+            return jsonify({"ok": True, "card": quote_card, "note_card": note_card,
+                            "notebook": notebook})
 
         quote_card = terminal._capture_journal(quote, quote, who=who, session=conv_id)
         if not quote_card:
@@ -4402,10 +4479,18 @@ def register(app):
                 sent = datetime.fromisoformat(hers[place].get("ts") or "")
             except ValueError:
                 return jsonify({"error": "that message has no send time"}), 409
-            card = terminal._capture_journal(
-                text, text, ts=sent.strftime("%Y-%m-%d %H:%M:%S"))
-            if not card:
-                return jsonify({"error": "journal mint failed"}), 502
+            # A notebook chat puts it back in the notebook, at its send time.
+            notebook = _conv_notebook(store.read("bot_chats/index", {}).get(conv_id))
+            if notebook:
+                card = notebooks.capture(notebook, text, session=conv_id,
+                                         said_at=sent.strftime("%Y-%m-%d %H:%M:%S"))
+                if not card:
+                    return jsonify({"error": "notebook save failed"}), 502
+            else:
+                card = terminal._capture_journal(
+                    text, text, ts=sent.strftime("%Y-%m-%d %H:%M:%S"))
+                if not card:
+                    return jsonify({"error": "journal mint failed"}), 502
             log.write(json.dumps({"type": "journal-restore", "user": place,
                                   "card": card, "ts": _now()}) + "\n")
         return jsonify({"ok": True, "card": card, "user": place})
@@ -5098,6 +5183,7 @@ def begin_turn(conv_id, text, record=True, decision=None, operator=False,
         # carries journal:true) — everything else logs to its own jsonl
         # only. Conversation-only now: no bot-level factor.
         conv_journals = entry.get("journal") is True
+        conv_notebook = _conv_notebook(entry)
         config = _conv_config(entry)
         config["conv_id"] = conv_id   # so the turn's env carries EXOCORTEX_CONV_ID (_spawn)
         # Hand a spun-off session its hidden instructions from the database.
@@ -5166,9 +5252,20 @@ def begin_turn(conv_id, text, record=True, decision=None, operator=False,
         # lands in Claude Code's transcript, so it gets the off-record
         # breadcrumb too, or the fallback capture doors would re-mint it a
         # minute later as if she'd typed it.
-        if conv_journals:
+        # A notebook chat keeps no system reminders: the notebook holds her
+        # words, and notebook wins over the journal switch.
+        if conv_journals and not conv_notebook:
             journaled = bool(terminal._capture_journal(
                 system.get("journal") or text, text, who="S"))
+        if conv_journals:
+            terminal._note_off_record(text)
+    elif record and conv_notebook and not text.lstrip().startswith("/"):
+        # A notebook chat: her message is saved to the notebook, word for
+        # word, before the model runs — and never as a journal card
+        # (docs/notebooks.md). The breadcrumb stops the journal's fallback
+        # doors minting it in a chat that also has the journal switch on.
+        journaled = bool(notebooks.capture(conv_notebook, text, session=conv_id))
+        if conv_journals:
             terminal._note_off_record(text)
     elif record and conv_journals and not text.lstrip().startswith("/"):
         # bool(), not the card id it returns: this goes into the session log

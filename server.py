@@ -27,7 +27,7 @@ from routes import (
     kitchen, habits, todos, places, health, inventory, money,
     media, reminders, food_test, terminal, settings,
     devnotes, ideas, ecosystem, keeper, pending, triage, helpers, decisions,
-    entities, threads, person, shell, cards, journal_search, journal_days, chat_search, photos, archivals, research,
+    entities, threads, person, shell, cards, notebooks, journal_search, journal_days, chat_search, photos, archivals, research,
     research_search, research_sources, research_import, research_text,
     annotations, spa, fronts, tags, profile, usage, streaks, spinoff,
     observatory, swarms, swarm_demo, terrain, terrain_builds, terrain_map, terrain_mirror, terrain_tables, automations, nightcrew, push, claude_auth, run_queue,
@@ -1185,6 +1185,7 @@ entities.register(app)
 threads.register(app)
 person.register(app)
 cards.register(app)
+notebooks.register(app)
 journal_search.register(app)
 journal_days.register(app)
 chat_search.register(app)

@@ -98,7 +98,8 @@
         "coming_up.py",
         "media.py",
         "ideas.py",
-        "ear.py"
+        "ear.py",
+        "notebooks.py"
       ],
       "frontend": [
         "journal",
@@ -147,7 +148,10 @@
         "cards_fts_idx",
         "cards_fts_content",
         "cards_fts_docsize",
-        "cards_fts_config"
+        "cards_fts_config",
+        "notebooks",
+        "notebook_entries",
+        "notebook_entry_edits"
       ],
       "collections": [
         "recordings",
