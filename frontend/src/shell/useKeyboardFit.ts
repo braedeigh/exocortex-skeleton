@@ -17,7 +17,8 @@
  * it is then the only thing keeping her box in view.
  *
  * Also sets `data-keyboard` on <html> while the fit is applied, for styles
- * that only apply then (the Observatory composer drops its home-indicator
+ * that only apply then (the top tabs hide, keeping only the status-bar band,
+ * shell/TopTabs.module.css; the Observatory composer drops its home-indicator
  * padding; the scroll lock reads it too). Bottom popups add the same variable
  * to their `bottom:` so they ride above the keyboard (Sudo, Approvals, Toast,
  * Sheet, NotesPill).

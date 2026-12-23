@@ -362,3 +362,21 @@
 .appStrip {
   padding-top: env(safe-area-inset-top, 0px);
 }
+
+/* Tabs step aside while she types. With the phone keyboard up
+ * (shell/useKeyboardFit.ts sets data-keyboard on <html>) every tab row hides
+ * its buttons, and the page below takes their room for the conversation and
+ * the message box. The rows themselves stay, holding only their status-bar
+ * padding, so the indigo band under the clock is still there and nothing
+ * slides under the frosted status bar. They come back the moment the
+ * keyboard goes. Instant, not animated: it lands in the same beat as the
+ * keyboard fit, so the page settles once rather than twice.
+ * The dashboard's second row has no status-bar padding to keep, so it hides
+ * whole.
+ *
+ * Prompt: "I want the tabs at the top to scroll away when I go to type". */
+:root[data-keyboard] .dashBar > *,
+:root[data-keyboard] .appStrip > *,
+:root[data-keyboard] .strip:not(.appStrip) {
+  display: none;
+}
