@@ -27,6 +27,9 @@
  *                         in today; curled up asleep when it hasn't
  *   the crickets          night only: one per night-crew cricket switched on
  *   the mushrooms         one per thing set down in the shed; they glow at night
+ *   the grazer            a rare visitor on a timetable worked out from the
+ *                         date and hour: it walks across, and the patch it
+ *                         grazed lies flat, then grows back taller and greener
  *   the light             a soft glow that follows the pointer or finger and
  *                         goes out when it leaves
  *
@@ -45,7 +48,7 @@ import { useMemo, useRef, type PointerEvent } from 'react';
 import { lerpColor, localTimeInputs, sunTimesFromDay } from '../../theme';
 import type { FairyCast } from './api';
 import { FairyForm } from './FairyForm';
-import { BOARD, GLASS, LIGHT_AT, PLAIN_HUE, groundY, growth, placeFairies, ringBeads, signature, skyAt, wakeOf } from './fairyLife';
+import { BOARD, GLASS, GRAZER_CROSSING_MINUTES, LIGHT_AT, PLAIN_HUE, grazerAt, regrowth, groundY, growth, placeFairies, ringBeads, signature, skyAt, wakeOf } from './fairyLife';
 import styles from './ClearingGlass.module.css';
 
 interface Props {
@@ -212,6 +215,20 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still,
     .sort((a, b) => Math.hypot(a.x - mastTop.x, a.y - mastTop.y) - Math.hypot(b.x - mastTop.x, b.y - mastTop.y))
     .slice(0, 3);
   const wormOut = cast.ground.cards_today > 0;
+  // The grazer: whether it is crossing now, or has left a patch behind.
+  const grazer = useMemo(() => grazerAt(now), [now]);
+  // Its road: along the top of the soil, edge to edge. Kept per visit, with
+  // how far in it already was when the page first saw it, so the walk
+  // carries on from the right place and is not restarted every minute.
+  const grazerWalk = useMemo(() => {
+    if (!grazer?.crossing) return null;
+    let road = '';
+    for (let x = 70; x <= 930; x += 43) road += `${road ? ' L' : 'M'}${x},${groundY(x).toFixed(1)}`;
+    return { road, startedSecondsAgo: grazer.crossing.seconds };
+    // Only a new visit makes a new walk.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [grazer?.visit, Boolean(grazer?.crossing)]);
+  const patch = grazer?.patch ?? null;
   const toPercent = (value: number) => `${(((flipped ? BOARD - value : value) + 20) / (BOARD + 40)) * 100}%`;
 
   return (
@@ -346,9 +363,45 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still,
           ))}
           <g>
             {grass.map((blade, index) => (
-              <path key={index} d={`M${blade.x},${groundY(blade.x) + 2} q${blade.bend / 2},${-blade.height / 2} ${blade.bend},${-blade.height}`} className={styles.blade} />
+              (() => {
+                // Inside a grazed patch the grass is flat, then tall and bright, then ordinary.
+                const grazed = patch !== null && Math.abs(blade.x - patch.x) < 46;
+                const height = blade.height * (grazed ? regrowth(patch.age) : 1);
+                const lush = grazed && patch.age > 0.3;
+                return (
+                  <path key={index} d={`M${blade.x},${groundY(blade.x) + 2} q${blade.bend / 2},${-height / 2} ${blade.bend},${-height}`} className={`${styles.blade} ${lush ? styles.bladeLush : ''}`} />
+                );
+              })()
             ))}
           </g>
+
+          {/* What the grazer left: a pat that fades as the patch takes it up. */}
+          {patch ? (
+            <ellipse cx={patch.x} cy={groundY(patch.x) + 1} rx={13} ry={4.5} fill="#2a1d14" opacity={Math.max(0, 0.9 - patch.age * 1.6)} />
+          ) : null}
+
+          {/* The grazer, walking its road across the top of the soil. */}
+          {grazerWalk && grazer?.crossing ? (
+            <g key={grazer.visit}>
+              {still ? null : (
+                <animateMotion dur={`${GRAZER_CROSSING_MINUTES * 60}s`} begin={`${-grazerWalk.startedSecondsAgo}s`} fill="freeze" path={grazerWalk.road} />
+              )}
+              <g transform={still ? `translate(${70 + 860 * grazer.crossing.progress},${groundY(70 + 860 * grazer.crossing.progress)})` : undefined}>
+                <g className={styles.grazerLegsA}>
+                  <path d="M-20,-30 L-23,0 M14,-30 L11,0" className={styles.grazerLeg} />
+                </g>
+                <g className={styles.grazerLegsB}>
+                  <path d="M-13,-30 L-10,0 M21,-30 L24,0" className={styles.grazerLeg} />
+                </g>
+                <ellipse cx={0} cy={-40} rx={29} ry={14} className={styles.grazerBody} />
+                <path d="M22,-46 Q34,-62 38,-70 L46,-66 Q42,-52 30,-36 Z" className={styles.grazerBody} />
+                <path d="M36,-72 Q44,-80 54,-70 Q58,-64 50,-62 L40,-62 Z" className={styles.grazerBody} />
+                <path d="M40,-76 Q36,-94 46,-100 M40,-86 L32,-92 M44,-76 Q46,-90 56,-94" className={styles.grazerHorn} />
+                <path d="M-28,-44 Q-36,-40 -34,-30" className={styles.grazerHorn} />
+                <circle cx={48} cy={-68} r={1.8} fill="#f4ecd8" />
+              </g>
+            </g>
+          ) : null}
 
           {/* The waterweed out of the water at the pond's edge: a clump of
               jointed stems, like a cactus that hangs from a branch. Scenery. */}

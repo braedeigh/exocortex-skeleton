@@ -185,6 +185,11 @@ function Legend() {
             by the thistle are the things set down in the shed, one each; they glow after dark.
           </li>
           <li>
+            <b>The grazer</b> is a rare visitor on a timetable nobody set, worked out from the date and the hour
+            (about one hour in three). It walks across in four minutes. For an hour and a half after, the patch it
+            grazed lies flat, then grows back taller and greener, then settles.
+          </li>
+          <li>
             <b>Roots up</b> turns the glass over. A soft <b>light</b> follows your finger and goes out when you lift
             it.
           </li>

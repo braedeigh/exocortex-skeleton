@@ -139,6 +139,50 @@
   stroke-linecap: round;
 }
 
+.bladeLush {
+  stroke: #7fd66a;
+}
+
+/* --- the grazer --- */
+.grazerBody {
+  fill: #6f5b4a;
+}
+
+.grazerLeg,
+.grazerHorn {
+  fill: none;
+  stroke: #5a493b;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.grazerHorn {
+  stroke-width: 2.4;
+  stroke: #cdbfa4;
+}
+
+/* Two pairs of legs swinging opposite ways: a walk. */
+.grazerLegsA,
+.grazerLegsB {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: stride 1.1s ease-in-out infinite;
+}
+
+.grazerLegsB {
+  animation-delay: -0.55s;
+}
+
+@keyframes stride {
+  0%,
+  100% {
+    transform: rotate(7deg);
+  }
+  50% {
+    transform: rotate(-7deg);
+  }
+}
+
 .pebble {
   fill: #4a372e;
   opacity: 0.55;

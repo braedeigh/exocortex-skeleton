@@ -9,6 +9,7 @@
  *   the hour, and today's sunrise      ->  where the sun sits, how dark the sky is
  *   which of the last 28 days          ->  which bead on the rim
  *   which drawing a fairy has          ->  where in the scene it lives
+ *   the date and the hour              ->  whether the grazer is passing through
  *
  * Used by ClearingGlass.tsx, FairyForm.tsx and FairiesPage.tsx.
  * Tests: fairyLife.test.ts.
@@ -248,3 +249,64 @@ export const LIGHT_AT: Record<string, { x: number; y: number }> = {
 
 /** The default colour for a fairy whose dressing names none. */
 export const PLAIN_HUE = '#d9d2ff';
+
+/** How long the grazer takes to cross, and how long its patch takes to recover. */
+export const GRAZER_CROSSING_MINUTES = 4;
+export const GRAZER_PATCH_MINUTES = 90;
+/** Where it may stop to graze: open grass, clear of the pond and the fairies' homes. */
+const GRAZING_SPOTS = [470, 548, 655, 705, 765, 880];
+
+export interface Grazer {
+  /** Set while it is walking across: how far along, 0 (left edge) to 1, and
+   * how many seconds into the walk. */
+  crossing: { progress: number; seconds: number } | null;
+  /** Set after it has gone: where it grazed, and how far the patch has
+   * recovered, 0 (just trampled) to 1 (grown back). */
+  patch: { x: number; age: number } | null;
+  /** Which visit this is, so the drawing can tell one from the next. */
+  visit: string;
+}
+
+/**
+ * Whether the grazer is passing through, from the clock alone.
+ *
+ * A rare visitor on a fixed timetable nobody set: about one hour in three
+ * has a visit, at a minute worked out from the date and the hour, so every
+ * device shows the same visit and a reload lands in the middle of it rather
+ * than starting it over. If a new visit starts while an old patch is still
+ * recovering, the new one is the one shown. It walks across in four minutes; for the hour and a
+ * half after, the patch it grazed is first flat, then grows back taller and
+ * greener than the grass around it, then settles.
+ */
+export function grazerAt(now: Date): Grazer | null {
+  for (let back = 0; back <= 2; back++) {
+    const hourStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() - back);
+    const stamp = hourStart.getFullYear() * 1000000 + (hourStart.getMonth() + 1) * 10000 + hourStart.getDate() * 100 + hourStart.getHours();
+    const hash = Math.imul(stamp, 2654435761) >>> 0;
+    if ((hash >>> 8) % 3 !== 0) continue;
+    const start = hourStart.getTime() + ((hash >>> 12) % 52) * 60000;
+    const minutes = (now.getTime() - start) / 60000;
+    if (minutes < 0) continue;
+    const visit = String(stamp);
+    if (minutes < GRAZER_CROSSING_MINUTES) {
+      return { crossing: { progress: minutes / GRAZER_CROSSING_MINUTES, seconds: minutes * 60 }, patch: null, visit };
+    }
+    const sinceLeft = minutes - GRAZER_CROSSING_MINUTES;
+    if (sinceLeft < GRAZER_PATCH_MINUTES) {
+      const x = GRAZING_SPOTS[(hash >>> 20) % GRAZING_SPOTS.length];
+      return { crossing: null, patch: { x, age: sinceLeft / GRAZER_PATCH_MINUTES }, visit };
+    }
+  }
+  return null;
+}
+
+/**
+ * How tall the grass stands in a grazed patch, against ordinary grass (1).
+ * Flat at first (0.3), then past its old height to half as tall again at
+ * the two-thirds mark, then back down to ordinary as the patch closes.
+ */
+export function regrowth(age: number): number {
+  if (age < 0.12) return 0.3;
+  if (age < 0.66) return 0.3 + (1.5 - 0.3) * ((age - 0.12) / 0.54);
+  return 1.5 - 0.5 * ((age - 0.66) / 0.34);
+}

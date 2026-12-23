@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GLASS, ago, groundY, growth, placeFairies, ringBeads, signature, skyAt, wakeOf } from './fairyLife';
+import { GLASS, GRAZER_CROSSING_MINUTES, GRAZER_PATCH_MINUTES, ago, grazerAt, groundY, growth, placeFairies, regrowth, ringBeads, signature, skyAt, wakeOf } from './fairyLife';
 
 /** The drawing is only honest if these rules hold, because the page's legend
  * states them in words. */
@@ -102,5 +102,41 @@ describe('where everyone lives', () => {
   it('gives a fairy the same flash rhythm every time', () => {
     expect(signature('ember')).toEqual(signature('ember'));
     expect(signature('ember').seconds).toBeGreaterThanOrEqual(3.4);
+  });
+});
+
+describe('the grazer keeps a timetable', () => {
+  // Walk one whole week a minute at a time, the way the page's clock does.
+  const minutes = Array.from({ length: 7 * 24 * 60 }, (_, index) => new Date(2026, 5, 1, 0, index));
+  const seen = minutes.map((minute) => grazerAt(minute));
+
+  it('is a rare visitor: across the meadow only a small part of the week', () => {
+    const crossing = seen.filter((grazer) => grazer?.crossing).length;
+    expect(crossing).toBeGreaterThan(60);
+    expect(crossing).toBeLessThan(minutes.length * 0.05);
+  });
+
+  it('walks one way without jumping, then leaves a patch that ages and closes', () => {
+    const first = seen.findIndex((grazer) => grazer?.crossing);
+    const walk = seen.slice(first, first + GRAZER_CROSSING_MINUTES).map((grazer) => grazer?.crossing?.progress);
+    expect(walk).toEqual([0, 0.25, 0.5, 0.75]);
+    const after = seen.slice(first + GRAZER_CROSSING_MINUTES, first + GRAZER_CROSSING_MINUTES + 30);
+    const ages = after.map((grazer) => grazer?.patch?.age ?? -1);
+    expect(ages[0]).toBe(0);
+    expect(ages).toEqual([...ages].sort((a, b) => a - b));
+    expect(new Set(after.map((grazer) => grazer?.patch?.x)).size).toBe(1);
+    // A patch never outlasts its time: by then it has closed, or a newer visit has taken over.
+    const later = seen[first + GRAZER_CROSSING_MINUTES + GRAZER_PATCH_MINUTES];
+    expect(later === null || later.visit !== seen[first]?.visit).toBe(true);
+  });
+
+  it('shows the same visit to everyone asking at the same moment', () => {
+    expect(grazerAt(new Date(2026, 5, 3, 14, 20))).toEqual(grazerAt(new Date(2026, 5, 3, 14, 20)));
+  });
+
+  it('leaves grass flat, then taller than before, then ordinary again', () => {
+    expect(regrowth(0)).toBeCloseTo(0.3);
+    expect(regrowth(0.66)).toBeCloseTo(1.5);
+    expect(regrowth(1)).toBeCloseTo(1);
   });
 });
