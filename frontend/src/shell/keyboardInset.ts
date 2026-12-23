@@ -9,19 +9,19 @@
  * nothing has to slide.
  *
  * Two readings of "how much the visible part lost", and the larger wins:
- * - against the page's layout height (`innerHeight`), which iOS has long kept
- *   the same while the keyboard is up;
  * - against a baseline: the visible height last seen with no text box focused
- *   (useKeyboardFit.ts keeps it). This one doesn't depend on `innerHeight`
- *   holding still. The first reading came out 0 on her phone in the
- *   installed app (the box ended up behind the keyboard), so which numbers
- *   iOS actually moves there is still being measured (KeyboardReadout.tsx).
+ *   (useKeyboardFit.ts keeps it). This is the one that is right on her phone.
+ *   Measured there in the installed app with an on-screen readout: visible
+ *   height 956 with no keyboard, 568 with it up, so the keyboard (with its
+ *   form bar) took 388; the app then ended at 568, flush on the form bar.
+ * - against the page's layout height (`innerHeight`). On her phone that reads
+ *   894, short by the 62px status-bar inset (index.css explains the quirk),
+ *   while the visible height is not short — so this reading comes out 62px
+ *   too small there and loses the max. It stays as a fallback for a browser
+ *   where no baseline was seen yet.
  *
- * The visual height is never used as the app's height directly. In the
- * installed iOS app `innerHeight` reads short by the status-bar inset
- * (index.css explains that quirk); a difference only says how much the
- * keyboard took, so index.css keeps adding the inset back as it does with no
- * keyboard.
+ * The visual height is never used as the app's height directly: index.css
+ * keeps its own height rule and only takes the keyboard's height off it.
  *
  * Prompt: "I'm also having this issue with new iPhone update where things are
  * frosted at the top a little" — the keyboard slid the page under the status

@@ -23,18 +23,11 @@
  * Sheet, NotesPill).
  *
  * Mounted once per window, in routes/__root.tsx WindowRoot, beside
- * useDocScrollLock.ts. `keyboardReading()` hands the last numbers to the
- * temporary on-screen readout (KeyboardReadout.tsx).
+ * useDocScrollLock.ts.
  */
 import { useEffect } from 'react';
 import { keyboardInsetPx } from './keyboardInset';
 import { keyboardMayHoldViewport } from './useDocScrollLock';
-
-/** The last numbers the fit worked from, for the temporary readout. */
-const reading = { baseline: 0, inset: 0 };
-export function keyboardReading(): { baseline: number; inset: number } {
-  return reading;
-}
 
 export function useKeyboardFit() {
   useEffect(() => {
@@ -59,8 +52,6 @@ export function useKeyboardFit() {
             scale: viewport.scale,
           })
         : 0;
-      reading.baseline = baseline;
-      reading.inset = inset;
       if (inset !== lastInset) {
         lastInset = inset;
         root.style.setProperty('--keyboard-inset', `${inset}px`);

@@ -7,16 +7,18 @@ import { describe, expect, it } from 'vitest';
 import { keyboardInsetPx } from './keyboardInset';
 
 describe('keyboardInsetPx', () => {
-  it('finds the keyboard on her phone whether or not iOS also shrinks the layout height', () => {
-    // Her phone in the installed app: innerHeight 894 (short by the 62px top
-    // inset), visible height 894 with no box focused, about 560 with the
-    // keyboard up — so the keyboard took 334.
-    const layoutHolds = keyboardInsetPx({ layoutHeight: 894, visualHeight: 560, baselineHeight: 894, scale: 1 });
-    const layoutShrinksToo = keyboardInsetPx({ layoutHeight: 560, visualHeight: 560, baselineHeight: 894, scale: 1 });
-    expect([layoutHolds, layoutShrinksToo]).toEqual([334, 334]);
-    // index.css: html height = layout + top inset - keyboard. It must end at
-    // the keyboard's top edge, which sits at screen height - keyboard height.
-    expect(894 + 62 - layoutHolds).toBe(956 - 334);
+  it('ends the app exactly at the top of the keyboard, on the numbers measured on her phone', () => {
+    // Her phone in the installed app, read off an on-screen readout:
+    // innerHeight 894 (short by the 62px top inset), visible height 956 with
+    // no box focused and 568 with the keyboard up.
+    const inset = keyboardInsetPx({ layoutHeight: 894, visualHeight: 568, baselineHeight: 956, scale: 1 });
+    expect(inset).toBe(388);
+    // index.css: html height = layout + top inset - keyboard. It must equal
+    // the visible height, so the message box sits right on the keyboard.
+    expect(894 + 62 - inset).toBe(568);
+    // And if iOS shrank the layout height along with the keyboard, the
+    // baseline still finds the same keyboard.
+    expect(keyboardInsetPx({ layoutHeight: 568, visualHeight: 568, baselineHeight: 956, scale: 1 })).toBe(388);
   });
 
   it('leaves the app full height with no keyboard, a toolbar wobble, or a pinch-zoom', () => {
