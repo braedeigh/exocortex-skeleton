@@ -1,7 +1,11 @@
 /**
  * FairiesPage.tsx — the page at /fairies: the glass, and what it is showing.
  *
- * Three parts:
+ * It opens on the host fairy (HostFairy.tsx): the app itself, given a body,
+ * holding the glass in her lap. Tapping her goes into the meadow; "Out"
+ * comes back to her.
+ *
+ * Inside the meadow, three parts:
  *
  *   the glass      ClearingGlass.tsx, the living drawing
  *   the card       tap a fairy and its card opens under the glass: what it
@@ -31,6 +35,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getFairyCast, type Fairy } from './api';
 import { ClearingGlass } from './ClearingGlass';
+import { HostFairy, hostMood } from './HostFairy';
 import { PLAIN_HUE, ago, wakeOf } from './fairyLife';
 import styles from './FairiesPage.module.css';
 
@@ -141,6 +146,11 @@ function Legend() {
       {open ? (
         <ul className={styles.legend}>
           <li>
+            <b>The host fairy</b> outside is the app itself: her eyes are open while any agent has used a tool in the
+            last fifteen minutes, her wings are brighter on a busier day, and her crown has one light per fairy, as
+            bright as that fairy is awake.
+          </li>
+          <li>
             <b>Glow</b> is how recently a fairy was called: here now (last twenty minutes, with an opening ring), awake
             (today), drowsy (this week), dozing (this month), asleep (longer). An asleep fairy holds still and loses
             colour.
@@ -216,6 +226,8 @@ export function FairiesPage() {
   const now = useMinuteClock();
   const still = useStill();
   const [selected, setSelected] = useState<string | null>(null);
+  // Which side of the glass we are on: out with the host fairy, or in the meadow.
+  const [inside, setInside] = useState(false);
   const [display, setDisplay] = useState(() => new URLSearchParams(window.location.search).get('display') === '1');
   const stage = useRef<HTMLDivElement>(null);
   // Roots up: the glass turned over. Remembered on this device.
@@ -266,20 +278,27 @@ export function FairiesPage() {
   }
 
   const glass = (
-    <ClearingGlass cast={cast} now={now} selected={selected} onSelect={setSelected} showNames={!display || selected !== null} still={still} flipped={flipped} />
+    <ClearingGlass cast={cast} now={now} selected={selected} onSelect={setSelected} showNames={inside && (!display || selected !== null)} still={still} flipped={flipped} />
   );
+  const mood = hostMood(cast.ground);
+  const host = <HostFairy cast={cast} glass={glass} onEnter={() => setInside(true)} still={still} />;
 
   if (display) {
     return (
       <div className={styles.display} ref={stage}>
-        <div className={styles.displayGlass}>{glass}</div>
-        {chosen ? (
+        {inside ? <div className={`${styles.displayGlass} ${styles.arrive}`}>{glass}</div> : <div className={styles.displayHost}>{host}</div>}
+        {inside ? (
+          <button type="button" className={styles.displayOut} onClick={() => { setInside(false); setSelected(null); }} aria-label="Back out to the host fairy">
+            ‹
+          </button>
+        ) : null}
+        {inside && chosen ? (
           <p className={styles.displayCaption}>
             <b>{chosen.name}</b> · {wakeOf(chosen.hours_ago, chosen.retired).words}
             {chosen.hours_ago !== null ? ` · called ${ago(chosen.hours_ago)}` : ''}
           </p>
         ) : null}
-        <button type="button" className={styles.displayFlip} onClick={flip} aria-pressed={flipped} aria-label="Turn the glass over, roots up">
+        <button type="button" className={styles.displayFlip} hidden={!inside} onClick={flip} aria-pressed={flipped} aria-label="Turn the glass over, roots up">
           ⇅
         </button>
         <button type="button" className={styles.displayClose} onClick={() => setDisplay(false)} aria-label="Leave display mode">
@@ -289,9 +308,30 @@ export function FairiesPage() {
     );
   }
 
+  // Out with the host fairy: her, a line on how she is, and the way in.
+  if (!inside) {
+    return (
+      <div className={styles.page}>
+        <header className={styles.head}>
+          <h1 className={styles.title}>{cast.host.name}</h1>
+          <button type="button" className={styles.button} onClick={enterDisplay}>
+            Display
+          </button>
+        </header>
+        <div className={styles.hostWrap}>{host}</div>
+        <p className={styles.hostWords}>
+          {mood.words}. <span className={styles.hostHint}>Tap her to go into {cast.title}.</span>
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className={styles.page}>
       <header className={styles.head}>
+        <button type="button" className={styles.button} onClick={() => { setInside(false); setSelected(null); }} aria-label="Back out to the host fairy">
+          ‹ Out
+        </button>
         <h1 className={styles.title}>{cast.title}</h1>
         <div className={styles.headButtons}>
           <button type="button" className={styles.button} onClick={flip} aria-pressed={flipped}>
@@ -302,7 +342,7 @@ export function FairiesPage() {
           </button>
         </div>
       </header>
-      <div className={styles.glassWrap}>{glass}</div>
+      <div className={`${styles.glassWrap} ${styles.arrive}`}>{glass}</div>
       {chosen ? <FairyCard fairy={chosen} onClose={() => setSelected(null)} /> : null}
       <section className={styles.card}>
         <ul className={styles.roll}>

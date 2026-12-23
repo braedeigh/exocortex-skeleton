@@ -192,7 +192,8 @@ def shed_count(shed=None):
 
 def _ground(now):
     """What the ground under the cast is doing: journal cards written today,
-    tool calls made today by every agent, how many night-crew crickets are
+    tool calls made today by every agent, minutes since the last one, how many
+    night-crew crickets are
     switched on, and how many things lie in the shed. Small counts the drawing
     turns into ripples, the machine's pulse, crickets and mushrooms."""
     today = now.strftime("%Y-%m-%d")
@@ -201,9 +202,13 @@ def _ground(now):
         cards = conn.execute(
             "SELECT COUNT(*) FROM cards WHERE day = ? AND deleted_at IS NULL", (today,)).fetchone()[0]
         calls = conn.execute("SELECT COUNT(*) FROM tool_calls WHERE day = ?", (today,)).fetchone()[0]
+        newest = _parse(conn.execute("SELECT MAX(at) FROM tool_calls").fetchone()[0])
     finally:
         conn.close()
-    return {"cards_today": cards, "calls_today": calls,
+    # How long since any agent last used a tool: the host fairy's eyes are
+    # open while this is small. None when no call has ever been recorded.
+    idle = round(max(0.0, (now - newest).total_seconds() / 60), 1) if newest else None
+    return {"cards_today": cards, "calls_today": calls, "idle_minutes": idle,
             "crickets_on": crickets_on(), "shed_count": shed_count()}
 
 
@@ -270,6 +275,10 @@ def cast(now=None, commands_dir=None):
         })
     return {
         "title": dressing.get("title") or "Fairies",
+        # The one fairy who holds the whole glass: the app itself, embodied.
+        # The owner may name her in the dressing file; until then she goes by
+        # the app's name.
+        "host": {"name": (dressing.get("host") or {}).get("name") or config.APP_NAME},
         "now": now.strftime("%Y-%m-%dT%H:%M:%S"),
         "ring": ring,
         "ground": _ground(now),

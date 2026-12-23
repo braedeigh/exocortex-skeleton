@@ -67,6 +67,7 @@ def test_only_persona_files_join_the_cast_and_an_undressed_one_is_a_plain_light(
     assert cast["ember"]["form"] == "wisp" and cast["ember"]["visits"] == 0
     assert cast["ember"]["hours_ago"] is None
     assert answer["title"] == "Fairies"
+    assert answer["host"]["name"] == config.APP_NAME and answer["ground"]["idle_minutes"] is None
 
 
 def test_a_typed_command_and_the_call_it_sets_off_are_one_visit(commands, monkeypatch):
@@ -83,6 +84,8 @@ def test_a_typed_command_and_the_call_it_sets_off_are_one_visit(commands, monkey
     assert cast["ember"]["hours_ago"] == 2.0
     assert cast["ember"]["last_conv"] == {"id": "c2", "title": "Second sitting"}
     assert cast["ember"]["days"][-1] == 2 and sum(cast["ember"]["days"]) == 2
+    # The newest tool call of any kind was two hours before "now".
+    assert answer["ground"]["idle_minutes"] == 120.0
     assert answer["ring"][-1] == 2
 
 

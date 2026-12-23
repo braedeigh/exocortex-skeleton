@@ -40,8 +40,18 @@ export interface FairyCast {
   /** Calls per day across the cast, same 28 days. */
   ring: number[];
   /** Small counts about the ground: today's journal cards and tool calls,
-   * night-crew crickets switched on, things set down in the shed. */
-  ground: { cards_today: number; calls_today: number; crickets_on: number; shed_count: number };
+   * minutes since the last tool call, night-crew crickets switched on,
+   * things set down in the shed. */
+  ground: {
+    cards_today: number;
+    calls_today: number;
+    /** Minutes since any agent last used a tool. Null = never. */
+    idle_minutes: number | null;
+    crickets_on: number;
+    shed_count: number;
+  };
+  /** The one fairy who holds the whole glass: the app itself, embodied. */
+  host: { name: string };
   fairies: Fairy[];
 }
 
