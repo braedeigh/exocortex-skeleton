@@ -36,7 +36,7 @@ import { useComposerGrip } from '../../ui/ComposerGrip';
 
 /** Kept clear above the box when it grows to fill the screen: the page
  * header, the composer's toolbar row, and a sliver of the conversation. */
-const SCREEN_RESERVE_PX = 150;
+const SCREEN_RESERVE_PX = 130;
 
 export function useComposerBox() {
   const inputRef = useRef<HTMLTextAreaElement>(null);

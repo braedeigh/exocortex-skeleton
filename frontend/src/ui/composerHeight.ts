@@ -20,25 +20,33 @@ export const PEEK_PX = 96;
 /** The smallest she can drag it to: one comfortable row. */
 export const MIN_DRAG_PX = 44;
 
-/** Past this height the box has clearly grown, and the grip appears. */
+/** Past this much text the box has clearly grown, and the grip appears.
+ * Below it the grip is gone and any dragged size is forgotten. */
 export const GRIP_SHOWS_AT_PX = 100;
 
 /**
- * The screen's room for the box: from its bottom edge up to the top of what
- * she can see, less `reservePx` kept clear for the page header and controls
- * above it. `visibleTop`/`visibleBottom` are the visible area's edges (the
- * phone's keyboard is already excluded from it). Never below `floorPx`, so a
- * tiny landscape screen still gets a usable box.
+ * The screen's room for the box, from distances alone: the smaller of how far
+ * its bottom edge sits below the top of the page (keyboard down — the whole
+ * page is on screen), and the visible height less whatever sits below the
+ * box (keyboard up — the browser keeps the box at the bottom of what's
+ * visible). Less `reservePx` kept clear for the page header and controls.
+ * Never below `floorPx`, so a tiny screen still gets a usable box.
+ *
+ * Every input is a distance between two edges or a height, never a position
+ * against the screen, on purpose: with the keyboard open iOS slides the page
+ * up, and the positions it reports for the page and for the visible screen
+ * disagree about where "top" is. Mixing them read the room as nearly nothing
+ * and pinned the box at the floor, about five lines. (useFloatRoom.ts in the
+ * Observatory hit the same trap and measures the same way.)
  */
 export function screenCap(
-  boxBottom: number,
-  visibleTop: number,
-  visibleBottom: number,
+  edges: { pageTop: number; pageBottom: number; boxBottom: number; visibleHeight: number },
   reservePx: number,
   floorPx = 132,
 ): number {
-  const bottom = Math.min(boxBottom, visibleBottom);
-  return Math.max(floorPx, Math.round(bottom - visibleTop - reservePx));
+  const belowBox = edges.pageBottom - edges.boxBottom;
+  const room = Math.min(edges.boxBottom - edges.pageTop, edges.visibleHeight - belowBox);
+  return Math.max(floorPx, Math.round(room - reservePx));
 }
 
 /** The box's height: its text's height, held under the cap. */

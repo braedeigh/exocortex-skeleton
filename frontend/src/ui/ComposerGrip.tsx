@@ -57,19 +57,29 @@ export function useComposerGrip(
   const dragRef = useRef<{ startY: number; startHeight: number; contentPx: number; screenPx: number; moved: boolean } | null>(null);
   const [shown, setShown] = useState(false);
 
-  // Measure the screen's room above the box. The visual viewport is the
-  // part she can actually see, so the phone keyboard is already left out.
+  // Measure the screen's room above the box, from the page's edges, the
+  // box's bottom edge and the visible height (the visual viewport is the part
+  // she can actually see, so the phone keyboard is already left out). See
+  // screenCap for why only distances are used.
   const measureScreen = useCallback((el: HTMLTextAreaElement): number => {
-    const viewport = window.visualViewport;
-    const visibleTop = viewport ? viewport.offsetTop : 0;
-    const visibleBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
-    return screenCap(el.getBoundingClientRect().bottom, visibleTop, visibleBottom, reservePx);
+    const page = document.documentElement.getBoundingClientRect();
+    return screenCap(
+      {
+        pageTop: page.top,
+        pageBottom: page.bottom,
+        boxBottom: el.getBoundingClientRect().bottom,
+        visibleHeight: window.visualViewport?.height ?? window.innerHeight,
+      },
+      reservePx,
+    );
   }, [reservePx]);
 
-  // Show the grip only once the box has grown or she has a size of her own —
-  // a one-line box doesn't need a handle.
-  const syncShown = useCallback((heightPx: number) => {
-    const next = heightPx >= GRIP_SHOWS_AT_PX || userCapRef.current !== null;
+  // Show the grip only once there's enough text to need it. It goes by the
+  // text, not the box, so emptying the box (or cutting it to a line or two)
+  // takes the grip away — and forgets her dragged size with it.
+  const syncShown = useCallback((contentPx: number) => {
+    const next = contentPx >= GRIP_SHOWS_AT_PX;
+    if (!next) userCapRef.current = null;
     setShown((was) => (was === next ? was : next));
   }, []);
 
@@ -78,9 +88,8 @@ export function useComposerGrip(
       const el = textareaRef.current;
       if (!el) return contentPx;
       const cap = userCapRef.current ?? measureScreen(el);
-      const height = composerHeight(contentPx, cap);
-      syncShown(height);
-      return height;
+      syncShown(contentPx);
+      return composerHeight(contentPx, cap);
     },
     [textareaRef, measureScreen, syncShown],
   );

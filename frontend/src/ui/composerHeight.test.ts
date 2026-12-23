@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { composerHeight, dragCap, MIN_DRAG_PX, PEEK_PX, screenCap, tapCap } from './composerHeight';
 
-// A phone: 800px visible, keyboard already excluded, box bottom at 780.
-const screen = screenCap(780, 0, 800, 150);
+// A phone, keyboard down: page 0–800, the box ends 20px above its bottom.
+const screen = screenCap({ pageTop: 0, pageBottom: 800, boxBottom: 780, visibleHeight: 800 }, 150);
 
 describe('a compose box that fills the screen and can be dragged shorter', () => {
   it('grows with the text until it reaches the screen, then stops', () => {
@@ -10,11 +10,15 @@ describe('a compose box that fills the screen and can be dragged shorter', () =>
     expect(composerHeight(2000, screen)).toBe(630);
   });
 
-  it('measures the room against the keyboard, not the box hidden under it', () => {
-    // Keyboard up: only the top 400px are visible, the box bottom is below it.
-    expect(screenCap(780, 0, 400, 150)).toBe(250);
+  it('still fills the screen with the keyboard up, when iOS slides the page', () => {
+    // Keyboard up: 400px visible. iOS has slid the page up by 380, so every
+    // position shifted — the room is the visible height less what's below the
+    // box, not a mix of the two positions (which read nearly nothing).
+    const slid = screenCap({ pageTop: -380, pageBottom: 420, boxBottom: 400, visibleHeight: 400 }, 150);
+    expect(slid).toBe(230);
+    expect(composerHeight(2000, slid)).toBe(230);
     // A tiny screen still gets a usable box.
-    expect(screenCap(200, 0, 200, 150)).toBe(132);
+    expect(screenCap({ pageTop: 0, pageBottom: 200, boxBottom: 200, visibleHeight: 200 }, 150)).toBe(132);
   });
 
   it('lets her drag it down to read behind it, within one row and the screen', () => {
