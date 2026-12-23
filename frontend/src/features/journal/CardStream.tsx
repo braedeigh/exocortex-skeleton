@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../ui';
+import { ComposerGrip, useComposerGrip } from '../../ui/ComposerGrip';
 import type { MarkedTodo } from '../../api/endpoints';
 import { fmtTime } from '../todos/todoHelpers';
 import type { EntityMatcher } from './entityHighlight';
@@ -99,29 +100,40 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * scroller while she's reading higher up and settles into normal flow at
  * the true bottom of the day. Textarea + Save sit side by side; the
  * textarea starts at the Save button's height and auto-grows with the
- * draft. Saving clears the draft but leaves the composer mounted.
+ * draft, up to the screen's room above it; once it has grown, a grip on top
+ * lets her drag it shorter to read the day behind it (ui/ComposerGrip.tsx).
+ * Saving clears the draft but leaves the composer mounted.
  */
 function BottomComposer({ saving, onSave, onActiveChange }: BottomComposerProps) {
   const [draft, setDraft] = useState('');
   const [focused, setFocused] = useState(false);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const wasActive = useRef(false);
+  const [fitTick, setFitTick] = useState(0);
+  // Refit when the keyboard opens or closes: the room changed, not the text.
+  const refit = useCallback(() => setFitTick((n) => n + 1), []);
+  // 110px stays clear above a full-screen box: the journal header and a
+  // sliver of the day.
+  const grip = useComposerGrip(taRef, { reservePx: 110, extraPx: 2, refit });
 
   useEffect(() => {
     if (!taRef.current) return;
     const ta = taRef.current;
     const sc = scrollParent(ta);
     const wasAtBottom = sc ? sc.scrollHeight - sc.scrollTop - sc.clientHeight < 4 : false;
+    // An emptied box (just saved) forgets her dragged size.
+    if (!draft) grip.release();
     ta.style.height = 'auto';
     // Floor at the Save button's height (--tap-target, 44px) so the empty
     // row reads as one compact line; +2 covers the top/bottom borders that
-    // scrollHeight doesn't include.
-    ta.style.height = `${Math.max(44, ta.scrollHeight + 2)}px`;
+    // scrollHeight doesn't include. The grip's cap holds it under the
+    // screen's room, or under her dragged size.
+    ta.style.height = `${Math.max(44, grip.fit(ta.scrollHeight + 2))}px`;
     // At the end of the day, growth pushes the cards up — stay glued to the
     // bottom. Mid-page, the sticky dock is already pinned to the viewport's
     // bottom edge, so no compensation is needed there.
     if (wasAtBottom && sc) sc.scrollTop = sc.scrollHeight;
-  }, [draft]);
+  }, [draft, fitTick, grip.fit, grip.release]);
 
   const active = focused || draft.trim().length > 0;
   useEffect(() => {
@@ -137,6 +149,7 @@ function BottomComposer({ saving, onSave, onActiveChange }: BottomComposerProps)
 
   return (
     <div className={styles.dock}>
+      <ComposerGrip grip={grip} />
       <div className={styles.composerRow}>
         <textarea
           ref={taRef}

@@ -1,0 +1,173 @@
+/**
+ * ComposerGrip.tsx — lets a compose box grow to fill the screen as she types,
+ * and gives her a grip bar on top of it to drag it shorter (to read what's
+ * behind it) or tap to fold it to a peek and back. Shared by the Observatory
+ * composer (features/observatory/useComposerBox.ts + ObservatoryPage.tsx) and
+ * the journal's bottom composer (features/journal/CardStream.tsx). The math
+ * lives in composerHeight.ts; this file holds the measuring and the pointer
+ * handling.
+ *
+ * How a composer uses it:
+ *   const grip = useComposerGrip(textareaRef, { reservePx, refit });
+ *   …in its autosize: el.style.height = `${grip.fit(contentPx)}px`
+ *   …when the box is emptied: grip.release()
+ *   …render <ComposerGrip grip={grip} /> just above the textarea.
+ *
+ * The grip writes the textarea's height itself while she drags, so a
+ * composer that caches its last-written height must compare against
+ * el.style.height instead of its own cache.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import { composerHeight, dragCap, GRIP_SHOWS_AT_PX, screenCap, tapCap } from './composerHeight';
+import styles from './ComposerGrip.module.css';
+
+interface GripOptions {
+  /** Room kept clear above the box for the page header and controls. */
+  reservePx: number;
+  /** Added to scrollHeight to get the box's full height (its borders, when
+   * the box is border-box sized). */
+  extraPx?: number;
+  /** Re-measure the box — called when the visible screen changes size (the
+   * phone keyboard opening or closing, a rotation). */
+  refit?: () => void;
+}
+
+export interface Grip {
+  /** The height the box should be for this much content, cap applied. */
+  fit: (contentPx: number) => number;
+  /** Forget her dragged size — the box is empty again. */
+  release: () => void;
+  shown: boolean;
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => void;
+}
+
+/** A drag shorter than this is a tap. */
+const TAP_SLOP_PX = 6;
+
+export function useComposerGrip(
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+  { reservePx, extraPx = 0, refit }: GripOptions,
+): Grip {
+  // Her dragged cap, or null to follow the screen. A ref, not state: the
+  // composer reads it on every keystroke and nothing re-renders off it.
+  const userCapRef = useRef<number | null>(null);
+  const dragRef = useRef<{ startY: number; startHeight: number; contentPx: number; screenPx: number; moved: boolean } | null>(null);
+  const [shown, setShown] = useState(false);
+
+  // Measure the screen's room above the box. The visual viewport is the
+  // part she can actually see, so the phone keyboard is already left out.
+  const measureScreen = useCallback((el: HTMLTextAreaElement): number => {
+    const viewport = window.visualViewport;
+    const visibleTop = viewport ? viewport.offsetTop : 0;
+    const visibleBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+    return screenCap(el.getBoundingClientRect().bottom, visibleTop, visibleBottom, reservePx);
+  }, [reservePx]);
+
+  // Show the grip only once the box has grown or she has a size of her own —
+  // a one-line box doesn't need a handle.
+  const syncShown = useCallback((heightPx: number) => {
+    const next = heightPx >= GRIP_SHOWS_AT_PX || userCapRef.current !== null;
+    setShown((was) => (was === next ? was : next));
+  }, []);
+
+  const fit = useCallback(
+    (contentPx: number): number => {
+      const el = textareaRef.current;
+      if (!el) return contentPx;
+      const cap = userCapRef.current ?? measureScreen(el);
+      const height = composerHeight(contentPx, cap);
+      syncShown(height);
+      return height;
+    },
+    [textareaRef, measureScreen, syncShown],
+  );
+
+  const release = useCallback(() => {
+    userCapRef.current = null;
+    setShown(false);
+  }, []);
+
+  // Refit when the visible screen changes size: the keyboard sliding up
+  // shrinks the room, and the box has to come down with it.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport || !refit) return;
+    viewport.addEventListener('resize', refit);
+    return () => viewport.removeEventListener('resize', refit);
+  }, [refit]);
+
+  // The drag: remember where it started, then set the box's height straight
+  // from the finger. Pointer capture keeps the drag alive if the finger
+  // slides off the thin grip.
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const el = textareaRef.current;
+      if (!el) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = {
+        startY: e.clientY,
+        startHeight: el.offsetHeight,
+        contentPx: el.scrollHeight + extraPx,
+        screenPx: measureScreen(el),
+        moved: false,
+      };
+    },
+    [textareaRef, extraPx, measureScreen],
+  );
+
+  const onPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      const el = textareaRef.current;
+      if (!drag || !el) return;
+      if (!drag.moved && Math.abs(e.clientY - drag.startY) < TAP_SLOP_PX) return;
+      drag.moved = true;
+      const cap = dragCap(drag.startHeight, drag.startY, e.clientY, drag.screenPx);
+      userCapRef.current = cap;
+      el.style.height = `${composerHeight(drag.contentPx, cap)}px`;
+    },
+    [textareaRef],
+  );
+
+  // A tap (no real movement) folds the box to a peek, or opens a folded
+  // one back to full.
+  const onPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      const el = textareaRef.current;
+      dragRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+      if (!drag || !el || drag.moved) return;
+      const cap = tapCap(el.offsetHeight, drag.contentPx, drag.screenPx);
+      userCapRef.current = cap;
+      el.style.height = `${composerHeight(drag.contentPx, cap ?? drag.screenPx)}px`;
+    },
+    [textareaRef],
+  );
+
+  return { fit, release, shown, onPointerDown, onPointerMove, onPointerUp };
+}
+
+/** The grip bar itself: a full-width strip with a pill in the middle. */
+export function ComposerGrip({ grip }: { grip: Grip }) {
+  if (!grip.shown) return null;
+  return (
+    <div
+      className={styles.grip}
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Drag to resize the message box; tap to fold or open it"
+      title="Drag to resize · tap to fold"
+      onPointerDown={grip.onPointerDown}
+      onPointerMove={grip.onPointerMove}
+      onPointerUp={grip.onPointerUp}
+      onPointerCancel={grip.onPointerUp}
+    >
+      <span className={styles.pill} />
+    </div>
+  );
+}

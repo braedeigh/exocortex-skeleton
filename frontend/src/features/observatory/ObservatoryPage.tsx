@@ -23,6 +23,7 @@ import { recommendedAnswers, type QuestionAnswer } from './questionAnswers';
 import { HighlightPill, HighlightSheet } from './JournalHighlight';
 import { useJournalHighlight } from './useJournalHighlight';
 import { useComposerBox } from './useComposerBox';
+import { ComposerGrip } from '../../ui/ComposerGrip';
 import { formatSessionTokens, formatWorkingLine } from './turnStats';
 import { isUnread, markConversationOpened } from './readReceipts';
 import { useOpenSessionHeartbeat } from './useOpenSessions';
@@ -1441,6 +1442,9 @@ export function ObservatoryPage({
             onChange={(e) => void photo.onPhotoChange(e.currentTarget)}
           />
         </div>
+        {/* Appears once the box has grown: drag it down to see the
+            conversation behind a long message, tap to fold or open. */}
+        <ComposerGrip grip={composerBox.grip} />
         <div className={styles.composerRow}>
           <textarea
             ref={inputRef}

@@ -1,0 +1,26 @@
+/* The compose box's resize grip: a full-width strip so a thumb finds it
+   easily, with a short pill drawn in the middle as the visible handle.
+   touch-action: none keeps a drag on it from scrolling the page instead. */
+.grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pill {
+  width: 44px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--text-muted);
+  opacity: 0.6;
+}
+
+.grip:active .pill {
+  opacity: 1;
+  background: var(--accent);
+}

@@ -1451,7 +1451,8 @@
 .input {
   flex: 1;
   min-height: var(--tap-target);
-  max-height: 132px;
+  /* No max-height here: useComposerBox caps it in JS at the screen's room,
+     or wherever she has dragged the grip (ui/ComposerGrip.tsx). */
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);

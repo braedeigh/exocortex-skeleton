@@ -21,22 +21,34 @@
  * SHORTER (while she's adding characters the box can only grow, and
  * scrollHeight already reports the taller content without it).
  *
+ * How tall it may get: up to the screen's room above it (keeping a strip
+ * clear for the toolbar and header), unless she has dragged the grip on top
+ * of the box shorter — that cap and the grip itself live in
+ * ui/ComposerGrip.tsx, and the page renders the grip from `grip` here.
+ *
  * Prompt that produced this shape: "typing is laggy and the display in the
  * background is very jumpy" — the fix is removing the per-keystroke forced
  * reflow, not changing what the box does.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { autosizeHeight, needsAutoReset } from '../phone/phoneLogic';
+import { needsAutoReset } from '../phone/phoneLogic';
+import { useComposerGrip } from '../../ui/ComposerGrip';
 
-const MAX_COMPOSER_PX = 132;
+/** Kept clear above the box when it grows to fill the screen: the page
+ * header, the composer's toolbar row, and a sliver of the conversation. */
+const SCREEN_RESERVE_PX = 150;
 
 export function useComposerBox() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const frameRef = useRef<number | null>(null);
-  // What the last measurement saw, so a keystroke that doesn't change the
-  // box's height writes nothing at all.
+  // Re-measure when the keyboard opens or closes; forced, since the text
+  // didn't change but the room did.
+  const refitRef = useRef<() => void>(() => {});
+  const refit = useCallback(() => refitRef.current(), []);
+  const grip = useComposerGrip(inputRef, { reservePx: SCREEN_RESERVE_PX, refit });
+  // What the last measurement saw, so the growth guard knows whether the
+  // text got longer.
   const lastLenRef = useRef(0);
-  const lastHeightRef = useRef('');
 
   /** The measurement itself. `force` re-measures from scratch — for the paths
    * that put text in the box themselves, where the growth guard can't know
@@ -47,12 +59,12 @@ export function useComposerBox() {
     const len = el.value.length;
     if (needsAutoReset(len, lastLenRef.current, force)) el.style.height = 'auto';
     lastLenRef.current = len;
-    const next = `${autosizeHeight(el.scrollHeight, MAX_COMPOSER_PX)}px`;
-    if (next !== lastHeightRef.current) {
-      el.style.height = next;
-      lastHeightRef.current = next;
-    }
-  }, []);
+    // A keystroke that doesn't change the box's height writes nothing at all.
+    // Compared against the element's own inline height, not a cache, because
+    // the grip writes that height too while she drags.
+    const next = `${grip.fit(el.scrollHeight)}px`;
+    if (next !== el.style.height) el.style.height = next;
+  }, [grip.fit]);
 
   /** The keystroke path: at most one measurement per frame, however fast she
    * types, and never inside the input handler where it would block the
@@ -68,6 +80,7 @@ export function useComposerBox() {
   /** Immediate, forced remeasure — for the writers below, which are rare
    * enough to afford it and need the box correct before she looks at it. */
   const resize = useCallback(() => applyHeight(true), [applyHeight]);
+  refitRef.current = resize;
 
   useEffect(
     () => () => {
@@ -111,10 +124,11 @@ export function useComposerBox() {
     el.style.height = 'auto';
     // The box is empty and back to one row: say so, or the growth guard would
     // still be holding the sent message's length and skip the next reset.
+    // Her dragged size goes too — the next message starts fresh.
     lastLenRef.current = 0;
-    lastHeightRef.current = '';
+    grip.release();
     return text;
-  }, []);
+  }, [grip.release]);
 
-  return { inputRef, autosize, fillIfEmpty, restore, take };
+  return { inputRef, autosize, fillIfEmpty, restore, take, grip };
 }
