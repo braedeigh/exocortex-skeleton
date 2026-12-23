@@ -114,6 +114,7 @@
     "table estimatestore.py -> research_entries",
     "table exposurestore.py -> food_names",
     "table exposurestore.py -> foods",
+    "table fairycast.py -> cards",
     "table foodstore.py -> hazard_measures",
     "table hazardstore.py -> food_names",
     "table hazardstore.py -> foods",

@@ -16,7 +16,7 @@
       "letter": "J",
       "color": "#7c5cbf",
       "start": "/journal",
-      "pages": ["/journal", "/todos", "/threads", "/people", "/person", "/map", "/fronts", "/body", "/ideas", "/media", "/terrain/pond", "/files", "/personality"],
+      "pages": ["/journal", "/todos", "/threads", "/people", "/person", "/map", "/fronts", "/body", "/ideas", "/media", "/terrain/pond", "/files", "/personality", "/fairies"],
       "borrows": ["/observatory", "/observatory/session"],
       "tabs": [
         {"section": "journal", "place": "bar"},
@@ -31,6 +31,7 @@
         {"section": "ideas", "place": "fit"},
         {"section": "media", "place": "fit"},
         {"section": "pond", "place": "fit"},
+        {"section": "fairies", "place": "fit"},
         {"section": "settings", "place": "more"},
         {"section": "based-foods", "place": "more"}
       ],

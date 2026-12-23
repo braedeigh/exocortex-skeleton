@@ -60,6 +60,9 @@ export const ALL_SECTIONS: Section[] = [
   { id: 'research', label: 'Research', icon: '🔎', home: '/research/claims', claims: ['/research'] },
   { id: 'terrain', label: 'Terrain', icon: '🗺', home: '/terrain/files', claims: ['/terrain'] },
   { id: 'pond', label: 'Pond', icon: '🐟', home: '/terrain/pond', claims: ['/terrain/pond'] },
+  // The fairy cast, drawn (features/fairies). The page's own heading comes
+  // from the owner's fairy_cast.json; the tab keeps the generic word.
+  { id: 'fairies', label: 'Fairies', icon: '🧚', home: '/fairies', claims: ['/fairies'] },
   { id: 'flow', label: 'Flow', icon: '🫧', home: '/terrain/flow', claims: ['/terrain/flow'] },
   { id: 'workshop', label: 'Workshop', icon: '🛠', home: '/terrain/workshop', claims: ['/terrain/workshop'] },
   { id: 'activity', label: 'Activity', icon: '🧾', home: '/terrain/activity', claims: ['/terrain/activity'] },
