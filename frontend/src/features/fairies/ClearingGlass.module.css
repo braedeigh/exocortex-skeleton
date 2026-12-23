@@ -410,6 +410,136 @@
   }
 }
 
+/* --- the net, the breath, the small lives --- */
+.netLine {
+  fill: none;
+  stroke: #dfe6ff;
+  stroke-width: 1;
+}
+
+/* The mast's signal: one bright dash climbing each line up to the net. */
+.uplink {
+  fill: none;
+  stroke: #bff2ff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 8 400;
+  animation: climb 5s linear infinite;
+}
+
+@keyframes climb {
+  from {
+    stroke-dashoffset: 8;
+  }
+  to {
+    stroke-dashoffset: -400;
+  }
+}
+
+.moteDown,
+.moteUp {
+  opacity: 0;
+  animation: sinkIn 9s linear infinite;
+}
+
+.moteDown {
+  fill: #ffe9a8;
+}
+
+.moteUp {
+  fill: #cfe2ff;
+  animation-name: riseOut;
+}
+
+@keyframes sinkIn {
+  0% {
+    opacity: 0;
+    transform: translate(6px, -120px);
+  }
+  15% {
+    opacity: 0.8;
+  }
+  80% {
+    opacity: 0.6;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-4px, 90px);
+  }
+}
+
+@keyframes riseOut {
+  0% {
+    opacity: 0;
+    transform: translate(-4px, 80px);
+  }
+  20% {
+    opacity: 0.7;
+  }
+  80% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(8px, -150px);
+  }
+}
+
+.weed {
+  fill: none;
+  stroke: #4c9a78;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+/* The joints: a dashed dark line over each stem cuts it into segments. */
+.weedJoint {
+  fill: none;
+  stroke: #1f4a3c;
+  stroke-width: 7;
+  stroke-dasharray: 1.6 10;
+}
+
+.chirp {
+  fill: none;
+  stroke: #e9f4d2;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0;
+  animation: chirp 3.2s ease-in-out infinite;
+}
+
+@keyframes chirp {
+  0%,
+  40%,
+  100% {
+    opacity: 0;
+  }
+  10%,
+  22% {
+    opacity: 0.9;
+  }
+  16% {
+    opacity: 0.2;
+  }
+}
+
+/* The light that follows the pointer. It sits over the drawing and adds
+   light to it; it never takes a tap. */
+.followLight {
+  --light-x: 50%;
+  --light-y: 50%;
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle 110px at var(--light-x) var(--light-y), rgba(255, 244, 200, 0.42), rgba(255, 244, 200, 0) 70%);
+  clip-path: circle(41.3% at 50% 50%);
+}
+
 /* --- the buttons laid over the drawing --- */
 .names {
   position: absolute;

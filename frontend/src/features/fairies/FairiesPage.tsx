@@ -11,6 +11,8 @@
  *                  "how to read it" card that states every rule the drawing
  *                  follows
  *
+ * "Roots up" turns the inside of the glass over, and remembers it.
+ *
  * It updates itself: the cast is asked for again every minute, and the sky
  * is redrawn every minute from the clock. Nothing on this page writes.
  *
@@ -34,6 +36,7 @@ import styles from './FairiesPage.module.css';
 
 const REFRESH_MS = 60_000;
 const LEGEND_KEY = 'fairies.legendOpen';
+const FLIP_KEY = 'fairies.rootsUp';
 
 /** True when the device asks for less motion; follows the setting live. */
 function useStill(): boolean {
@@ -166,11 +169,31 @@ function Legend() {
             <b>The machine</b> beats faster the more tool calls the agents have made today.
           </li>
           <li>
+            <b>The net</b> joins the stars at night, and the machine's mast sends a signal up into it. Scenery, apart
+            from following the hour.
+          </li>
+          <li>
+            <b>The motes</b> are the meadow's breath: by day they sink from the leaves into the soil, by night they
+            rise back out.
+          </li>
+          <li>
+            <b>The worm</b> travels the soil when the journal has been written in today, and lies curled up when it
+            hasn't.
+          </li>
+          <li>
+            <b>The crickets</b> come out at night, one for each night-crew cricket switched on. <b>The mushrooms</b>{' '}
+            by the thistle are the things set down in the shed, one each; they glow after dark.
+          </li>
+          <li>
+            <b>Roots up</b> turns the glass over. A soft <b>light</b> follows your finger and goes out when you lift
+            it.
+          </li>
+          <li>
             <b>The birds</b> round the feather are its calls in the last four weeks, up to five.
           </li>
           <li>
             A <b>new persona file</b> appears here by itself as a plain light, until it is given a form in the data
-            folder's <code>fairy_cast.json</code>. The shrub, the grass and the stars are scenery.
+            folder's <code>fairy_cast.json</code>. The shrub, the waterweed by the pond, the grass and the stars are scenery.
           </li>
         </ul>
       ) : null}
@@ -190,6 +213,12 @@ export function FairiesPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [display, setDisplay] = useState(() => new URLSearchParams(window.location.search).get('display') === '1');
   const stage = useRef<HTMLDivElement>(null);
+  // Roots up: the glass turned over. Remembered on this device.
+  const [flipped, setFlipped] = useState(() => localStorage.getItem(FLIP_KEY) === '1');
+  const flip = () => {
+    localStorage.setItem(FLIP_KEY, flipped ? '0' : '1');
+    setFlipped(!flipped);
+  };
 
   // Display mode: ask for the full screen and for the screen to stay awake.
   // Both are favours the browser may refuse; the glass shows either way.
@@ -232,7 +261,7 @@ export function FairiesPage() {
   }
 
   const glass = (
-    <ClearingGlass cast={cast} now={now} selected={selected} onSelect={setSelected} showNames={!display || selected !== null} still={still} />
+    <ClearingGlass cast={cast} now={now} selected={selected} onSelect={setSelected} showNames={!display || selected !== null} still={still} flipped={flipped} />
   );
 
   if (display) {
@@ -245,6 +274,9 @@ export function FairiesPage() {
             {chosen.hours_ago !== null ? ` · called ${ago(chosen.hours_ago)}` : ''}
           </p>
         ) : null}
+        <button type="button" className={styles.displayFlip} onClick={flip} aria-pressed={flipped} aria-label="Turn the glass over, roots up">
+          ⇅
+        </button>
         <button type="button" className={styles.displayClose} onClick={() => setDisplay(false)} aria-label="Leave display mode">
           ×
         </button>
@@ -256,9 +288,14 @@ export function FairiesPage() {
     <div className={styles.page}>
       <header className={styles.head}>
         <h1 className={styles.title}>{cast.title}</h1>
-        <button type="button" className={styles.button} onClick={enterDisplay}>
-          Display
-        </button>
+        <div className={styles.headButtons}>
+          <button type="button" className={styles.button} onClick={flip} aria-pressed={flipped}>
+            {flipped ? 'Roots down' : 'Roots up'}
+          </button>
+          <button type="button" className={styles.button} onClick={enterDisplay}>
+            Display
+          </button>
+        </div>
       </header>
       <div className={styles.glassWrap}>{glass}</div>
       {chosen ? <FairyCard fairy={chosen} onClose={() => setSelected(null)} /> : null}

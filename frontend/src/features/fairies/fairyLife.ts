@@ -162,7 +162,7 @@ export interface Place {
 /** Where each drawing lives. Rooted ones take their y from the soil line. */
 const HOMES: Record<string, { x: number; y?: number; labelDy: number }> = {
   thistle: { x: 158, labelDy: 34 },
-  lantern: { x: 318, labelDy: 34 },
+  lantern: { x: 342, labelDy: 34 },
   shoot: { x: 414, labelDy: 74 },
   seedling: { x: 598, labelDy: 74 },
   sunflower: { x: 822, labelDy: 34 },

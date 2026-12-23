@@ -19,8 +19,21 @@
  *   the beads on the rim  the last 28 days, one bead each, lit by how many
  *                         calls the cast answered that day
  *
- * The shrub with cupped leaves, the grass and the stars are scenery: they
- * read nothing.
+ *   the net               by night the stars are joined into a net, and a
+ *                         signal climbs to it from the machine's mast
+ *   the motes             the meadow's breath: by day sugar drifts down from
+ *                         the leaves into the soil, by night it rises back out
+ *   the worm              out and travelling when the journal has been written
+ *                         in today; curled up asleep when it hasn't
+ *   the crickets          night only: one per night-crew cricket switched on
+ *   the mushrooms         one per thing set down in the shed; they glow at night
+ *   the light             a soft glow that follows the pointer or finger and
+ *                         goes out when it leaves
+ *
+ * `flipped` turns the inside of the glass upside down, roots up.
+ *
+ * The shrub with cupped leaves, the waterweed by the pond, the grass and the
+ * stars are scenery: they read nothing.
  *
  * The drawing is SVG; the names and the tap targets are ordinary buttons laid
  * over it, so they stay a readable size on a phone however small the glass.
@@ -28,7 +41,7 @@
  * Touches: fairyLife.ts (every number), FairyForm.tsx (the fairies' own
  * drawings), ClearingGlass.module.css (all the motion).
  */
-import { useMemo } from 'react';
+import { useMemo, useRef, type PointerEvent } from 'react';
 import { lerpColor, localTimeInputs, sunTimesFromDay } from '../../theme';
 import type { FairyCast } from './api';
 import { FairyForm } from './FairyForm';
@@ -44,6 +57,8 @@ interface Props {
   showNames: boolean;
   /** True when the owner's device asks for less motion: everything holds still. */
   still: boolean;
+  /** Turn the inside of the glass upside down: soil above, sky below. */
+  flipped: boolean;
 }
 
 /** A repeatable scatter: the same "random" numbers every time, so the stars
@@ -62,7 +77,28 @@ const MACHINE_X = GLASS.x;
 const POND = { left: 186, right: 296 };
 const SHRUB_X = 712;
 
-export function ClearingGlass({ cast, now, selected, onSelect, showNames, still }: Props) {
+/** The worm's road through the soil: one long loop, clear of the stone. */
+const WORM_ROAD = 'M170,720 C260,690 330,740 300,800 C270,860 420,900 520,880 C640,856 700,900 780,820 C850,750 760,700 680,720 C600,740 560,700 480,716 C380,736 300,676 170,720 Z';
+/** Where crickets sit in the grass and mushrooms come up, left to right. */
+const CRICKET_SPOTS = [452, 548, 642, 668, 742, 772, 868, 474];
+const MUSHROOM_SPOTS = [130, 144, 116, 172, 104, 158, 180];
+
+export function ClearingGlass({ cast, now, selected, onSelect, showNames, still, flipped }: Props) {
+  // The light that follows the pointer: its place is written straight onto
+  // the element as two CSS variables, so moving it redraws nothing else.
+  const lightRef = useRef<HTMLDivElement>(null);
+  const followPointer = (event: PointerEvent<HTMLDivElement>) => {
+    const light = lightRef.current;
+    if (!light) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    light.style.setProperty('--light-x', `${event.clientX - box.left}px`);
+    light.style.setProperty('--light-y', `${event.clientY - box.top}px`);
+    light.style.opacity = '1';
+  };
+  const dropLight = () => {
+    if (lightRef.current) lightRef.current.style.opacity = '0';
+  };
+
   // The sky: how light it is and where the sun or moon sits, from the clock.
   const sky = useMemo(() => {
     const { hour, dayOfYear } = localTimeInputs(now);
@@ -82,6 +118,33 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still 
       x: 90 + numbers[index * 3] * 820,
       y: 90 + numbers[index * 3 + 1] * 430,
       size: 1.2 + numbers[index * 3 + 2] * 2,
+    }));
+  }, []);
+  // The net: each star joined to its two nearest neighbours.
+  const net = useMemo(() => {
+    const lines: Array<{ key: string; d: string }> = [];
+    stars.forEach((star, index) => {
+      const nearest = stars
+        .map((other, otherIndex) => ({ otherIndex, distance: Math.hypot(other.x - star.x, other.y - star.y) }))
+        .filter((entry) => entry.otherIndex !== index)
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, 2);
+      for (const { otherIndex } of nearest) {
+        const key = [index, otherIndex].sort((a, b) => a - b).join('-');
+        if (!lines.some((line) => line.key === key)) {
+          lines.push({ key, d: `M${star.x.toFixed(0)},${star.y.toFixed(0)} L${stars[otherIndex].x.toFixed(0)},${stars[otherIndex].y.toFixed(0)}` });
+        }
+      }
+    });
+    return lines;
+  }, [stars]);
+  // The motes of the meadow's breath: where each starts, and when.
+  const motes = useMemo(() => {
+    const numbers = scatter(60, 53);
+    return Array.from({ length: 18 }, (_, index) => ({
+      x: 120 + numbers[index * 3] * 760,
+      delay: numbers[index * 3 + 1] * 9,
+      seconds: 7 + numbers[index * 3 + 2] * 5,
     }));
   }, []);
   const grass = useMemo(() => {
@@ -141,9 +204,18 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still 
   const machineY = groundY(MACHINE_X);
   const rootY = machineY + 62;
   const pondY = groundY(240) + 6;
+  const night = 1 - sky.day;
+  const mastTop = { x: MACHINE_X, y: machineY - 152 };
+  // The three stars nearest above the mast: where its signal joins the net.
+  const uplinks = [...stars]
+    .filter((star) => star.y < mastTop.y - 40)
+    .sort((a, b) => Math.hypot(a.x - mastTop.x, a.y - mastTop.y) - Math.hypot(b.x - mastTop.x, b.y - mastTop.y))
+    .slice(0, 3);
+  const wormOut = cast.ground.cards_today > 0;
+  const toPercent = (value: number) => `${(((flipped ? BOARD - value : value) + 20) / (BOARD + 40)) * 100}%`;
 
   return (
-    <div className={`${styles.glass} ${still ? styles.still : ''}`}>
+    <div className={`${styles.glass} ${still ? styles.still : ''}`} onPointerMove={followPointer} onPointerLeave={dropLight} onPointerUp={(event) => { if (event.pointerType !== 'mouse') dropLight(); }}>
       <svg viewBox={`-20 -20 ${BOARD + 40} ${BOARD + 40}`} className={styles.scene} role="img" aria-label={`${cast.title}: ${cast.fairies.length} fairies`}>
         <defs>
           <clipPath id="fairy-glass">
@@ -197,7 +269,25 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still 
         </g>
 
         <g clipPath="url(#fairy-glass)">
+         <g transform={flipped ? `rotate(180 ${GLASS.x} ${GLASS.y})` : undefined}>
           <rect x={0} y={0} width={BOARD} height={BOARD} fill="url(#fairy-sky)" />
+          {/* The net: the stars joined up, and the mast's signal climbing to it. */}
+          <g opacity={0.04 + 0.3 * night}>
+            {net.map((line) => (
+              <path key={line.key} d={line.d} className={styles.netLine} />
+            ))}
+          </g>
+          <g opacity={0.15 + 0.6 * night}>
+            {uplinks.map((star, index) => {
+              const d = `M${mastTop.x},${mastTop.y} L${star.x.toFixed(0)},${star.y.toFixed(0)}`;
+              return (
+                <g key={index}>
+                  <path d={d} className={styles.netLine} />
+                  <path d={d} className={styles.uplink} style={{ animationDelay: `${index * 1.7}s` }} />
+                </g>
+              );
+            })}
+          </g>
           <g opacity={1 - sky.day}>
             {stars.map((star, index) => (
               <circle key={index} cx={star.x} cy={star.y} r={star.size} fill="#f3f1ff" className={index % 3 === 0 ? styles.twinkle : undefined} style={{ animationDelay: `${(index % 7) * 0.9}s` }} />
@@ -259,6 +349,74 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still 
               <path key={index} d={`M${blade.x},${groundY(blade.x) + 2} q${blade.bend / 2},${-blade.height / 2} ${blade.bend},${-blade.height}`} className={styles.blade} />
             ))}
           </g>
+
+          {/* The waterweed out of the water at the pond's edge: a clump of
+              jointed stems, like a cactus that hangs from a branch. Scenery. */}
+          <g transform={`translate(${POND.right - 6},${groundY(POND.right) + 4})`}>
+            {['M0,0 Q-10,-34 -30,-30 Q-40,-26 -42,-10', 'M0,0 Q-2,-44 14,-50 Q26,-52 30,-34', 'M0,0 Q8,-26 26,-22 Q36,-18 38,-4', 'M0,0 Q-6,-22 -16,-48', 'M0,0 Q4,-30 6,-64'].map((stem, index) => (
+              <g key={index}>
+                <path d={stem} className={styles.weed} />
+                <path d={stem} className={styles.weedJoint} />
+              </g>
+            ))}
+          </g>
+
+          {/* The mushrooms: one per thing set down in the shed. They glow at night. */}
+          <g>
+            {MUSHROOM_SPOTS.slice(0, Math.min(MUSHROOM_SPOTS.length, cast.ground.shed_count)).map((x, index) => {
+              const tall = 12 + (index % 3) * 5;
+              return (
+                <g key={x} transform={`translate(${x},${groundY(x) + 2})`}>
+                  <circle cy={-tall} r={20} fill="#9dffd9" opacity={0.28 * night} />
+                  <path d={`M0,0 L0,${-tall}`} stroke="#e9dfc8" strokeWidth={3} strokeLinecap="round" />
+                  <path d={`M-9,${-tall} Q0,${-tall - 13} 9,${-tall} Z`} fill={lerpColor('#d9c7a6', '#b9ffe4', night)} />
+                </g>
+              );
+            })}
+          </g>
+
+          {/* The crickets: out at night, one per night-crew cricket switched on. */}
+          <g opacity={night}>
+            {CRICKET_SPOTS.slice(0, Math.min(CRICKET_SPOTS.length, cast.ground.crickets_on)).map((x, index) => (
+              <g key={x} transform={`translate(${x},${groundY(x) - 5})`}>
+                <ellipse rx={7} ry={3.4} fill="#b7c493" />
+                <path d="M-4,0 L-10,-8 L-13,2 M5,-2 L10,-9 M6,-2 L13,-6" fill="none" stroke="#b7c493" strokeWidth={1.4} strokeLinecap="round" />
+                <path d="M2,-12 q6,-5 12,0 M0,-18 q8,-8 16,0" className={styles.chirp} style={{ animationDelay: `${index * 0.8}s` }} />
+              </g>
+            ))}
+          </g>
+
+          {/* The meadow's breath: sugar drifting down into the soil by day,
+              rising back out of it by night. */}
+          <g>
+            {motes.map((mote, index) => (
+              <circle
+                key={index}
+                cx={mote.x}
+                cy={groundY(mote.x)}
+                r={2.6}
+                className={sky.day >= 0.5 ? styles.moteDown : styles.moteUp}
+                style={{ animationDuration: `${mote.seconds}s`, animationDelay: `${-mote.delay}s` }}
+              />
+            ))}
+          </g>
+
+          {/* The worm: travelling its road when the journal has been written
+              in today, curled up when it hasn't. */}
+          {wormOut && !still ? (
+            <g>
+              {Array.from({ length: 9 }, (_, index) => (
+                <circle key={index} r={index === 0 ? 6.2 : 5.4 - index * 0.25} fill={index === 0 ? '#f6c4bc' : '#dd9a96'}>
+                  <animateMotion dur="150s" begin={`${-60 + index * 0.55}s`} repeatCount="indefinite" path={WORM_ROAD} />
+                </circle>
+              ))}
+            </g>
+          ) : (
+            <g transform="translate(620,770)">
+              <path d="M0,0 q10,-12 20,0 q-8,14 -18,8 q-8,-8 2,-14" fill="none" stroke="#dd9a96" strokeWidth={9} strokeLinecap="round" opacity={0.85} />
+              <circle cx={4} cy={-6} r={5.6} fill="#f6c4bc" />
+            </g>
+          )}
 
           {/* The threads: under the soil, from the machine's root to each rooted or buried fairy. */}
           <g>
@@ -323,6 +481,7 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still 
               </g>
             );
           })}
+         </g>
         </g>
 
         {/* The glass itself: a rim and one soft highlight. */}
@@ -330,13 +489,15 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still 
         <path d={`M${GLASS.x - 330},${GLASS.y - 230} A404,404 0 0 1 ${GLASS.x - 150},${GLASS.y - 374}`} fill="none" stroke="#fff" strokeWidth={9} strokeLinecap="round" opacity={0.16} />
       </svg>
 
+      {/* The light that follows the pointer, and goes out when it leaves. */}
+      <div ref={lightRef} className={styles.followLight} />
+
       {/* The names and tap targets: ordinary buttons laid over the drawing. */}
       <div className={styles.names}>
         {cast.fairies.map((fairy) => {
           const place = places[fairy.key];
           const size = growth(fairy.visits);
           const light = LIGHT_AT[fairy.form] ?? { x: 0, y: 0 };
-          const toPercent = (value: number) => `${((value + 20) / (BOARD + 40)) * 100}%`;
           return (
             <div key={fairy.key}>
               <button

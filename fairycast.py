@@ -161,10 +161,40 @@ def read_visits(keys):
     return found
 
 
+# Where the night crew's roster and the shed live, in the app checkout.
+APP_ROOT = Path(__file__).resolve().parent
+CRICKET_ROSTER = APP_ROOT / "agents" / "crickets" / "roster"
+SHED_DIR = APP_ROOT / "shed"
+
+
+def crickets_on(roster=None):
+    """How many night-crew crickets are switched on: the roster's rows whose
+    third column says `on`. Comment lines and wrapped comment text don't count."""
+    try:
+        lines = Path(roster or CRICKET_ROSTER).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    count = 0
+    for line in lines:
+        columns = line.split("#", 1)[0].split()
+        if len(columns) >= 3 and columns[2] == "on":
+            count += 1
+    return count
+
+
+def shed_count(shed=None):
+    """How many things have been set down in the shed: one folder each."""
+    try:
+        return sum(1 for entry in Path(shed or SHED_DIR).iterdir() if entry.is_dir())
+    except OSError:
+        return 0
+
+
 def _ground(now):
-    """What the ground under the cast is doing today: journal cards written,
-    and tool calls made by every agent. Two small counts the drawing turns
-    into ripples on the pond and the pace of the machine's pulse."""
+    """What the ground under the cast is doing: journal cards written today,
+    tool calls made today by every agent, how many night-crew crickets are
+    switched on, and how many things lie in the shed. Small counts the drawing
+    turns into ripples, the machine's pulse, crickets and mushrooms."""
     today = now.strftime("%Y-%m-%d")
     conn = _open()
     try:
@@ -173,7 +203,8 @@ def _ground(now):
         calls = conn.execute("SELECT COUNT(*) FROM tool_calls WHERE day = ?", (today,)).fetchone()[0]
     finally:
         conn.close()
-    return {"cards_today": cards, "calls_today": calls}
+    return {"cards_today": cards, "calls_today": calls,
+            "crickets_on": crickets_on(), "shed_count": shed_count()}
 
 
 def cast(now=None, commands_dir=None):

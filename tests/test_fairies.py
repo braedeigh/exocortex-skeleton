@@ -100,3 +100,16 @@ def test_a_command_that_wakes_others_gives_them_its_visits_and_is_not_drawn(comm
     # September visit is older than the ring and lights nothing.
     assert cast["right"]["days"][-4] == 1 and sum(cast["left"]["days"]) == 1
     assert answer["title"] == "The Hollow"
+
+
+def test_the_ground_counts_only_crickets_switched_on_and_things_in_the_shed(tmp_path):
+    import fairycast
+    roster = tmp_path / "roster"
+    roster.write_text("# id  model  state\ntodos  sonnet  on  # files to-dos\nsleep  sonnet  off  # not yet\n"
+                      "                 # a wrapped comment that says on on on\nfood  sonnet  on\n")
+    shed = tmp_path / "shed"
+    (shed / "old-page").mkdir(parents=True)
+    (shed / "README.md").write_text("what the shed is")
+    assert fairycast.crickets_on(roster) == 2
+    assert fairycast.shed_count(shed) == 1
+    assert fairycast.crickets_on(tmp_path / "missing") == 0

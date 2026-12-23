@@ -29,6 +29,11 @@
   color: var(--text);
 }
 
+.headButtons {
+  display: flex;
+  gap: var(--space-2);
+}
+
 .button {
   min-height: var(--tap-target);
   padding: 0 var(--space-4);
@@ -275,7 +280,8 @@
   text-shadow: 0 1px 4px #000;
 }
 
-.displayClose {
+.displayClose,
+.displayFlip {
   position: absolute;
   top: var(--space-3);
   right: var(--space-3);
@@ -288,4 +294,9 @@
   font-size: 24px;
   line-height: 1;
   cursor: pointer;
+}
+
+.displayFlip {
+  top: auto;
+  bottom: var(--space-3);
 }

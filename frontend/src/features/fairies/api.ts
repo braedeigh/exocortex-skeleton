@@ -39,7 +39,9 @@ export interface FairyCast {
   now: string;
   /** Calls per day across the cast, same 28 days. */
   ring: number[];
-  ground: { cards_today: number; calls_today: number };
+  /** Small counts about the ground: today's journal cards and tool calls,
+   * night-crew crickets switched on, things set down in the shed. */
+  ground: { cards_today: number; calls_today: number; crickets_on: number; shed_count: number };
   fairies: Fairy[];
 }
 
