@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { isAtBottom, parkStep, shouldArm } from './parkedReading';
 import type { Turn } from './events';
+import { keepBottomOnResize } from '../../ui/keepBottomOnResize';
 
 /**
  * useScrollContract.ts — the observatory's entire scroll contract (bot-
@@ -136,6 +137,17 @@ export function useScrollContract(args: {
     });
     ro.observe(col);
     return () => ro.disconnect();
+  }, []);
+
+  // Keep the newest messages beside the box when the pane itself changes
+  // height: the phone keyboard opening (the app shrinks above it) or the
+  // message box growing as she types. See ui/keepBottomOnResize.ts. Skipped
+  // while the open-at-unread anchor holds her last message at the TOP — that
+  // pin wants the top edge kept, which is what the browser does anyway.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    return keepBottomOnResize(el, () => anchorPinRef.current === null);
   }, []);
 
   // The follow step, after each streamed update paints: keep the live tail

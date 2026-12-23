@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../ui';
 import { ComposerGrip, useComposerGrip } from '../../ui/ComposerGrip';
+import { keepBottomOnResize } from '../../ui/keepBottomOnResize';
 import type { MarkedTodo } from '../../api/endpoints';
 import { fmtTime } from '../todos/todoHelpers';
 import type { EntityMatcher } from './entityHighlight';
@@ -115,6 +116,15 @@ function BottomComposer({ saving, onSave, onActiveChange }: BottomComposerProps)
   // 110px stays clear above a full-screen box: the journal header and a
   // sliver of the day.
   const grip = useComposerGrip(taRef, { reservePx: 110, extraPx: 2, refit });
+
+  // Keep the day's latest cards beside the box when the stream itself gets
+  // shorter or taller — the phone keyboard opening or closing. See
+  // ui/keepBottomOnResize.ts.
+  useEffect(() => {
+    const sc = taRef.current ? scrollParent(taRef.current) : null;
+    if (!sc) return;
+    return keepBottomOnResize(sc);
+  }, []);
 
   useEffect(() => {
     if (!taRef.current) return;
