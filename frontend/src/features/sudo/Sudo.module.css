@@ -101,11 +101,14 @@
   font-weight: 600;
 }
 
-/* The bottom popup: above page content and the approvals pill, under Sheets. */
+/* The bottom popup: above page content and the approvals pill, under Sheets.
+   It (and the tucked pill below) rides above the phone keyboard by adding
+   --keyboard-inset (shell/useKeyboardFit.ts), so the password box stays in
+   view while she types. */
 .popup {
   position: fixed;
   right: var(--space-4);
-  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4));
+  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
   z-index: 95;
   width: min(420px, calc(100vw - 2 * var(--space-4)));
   border-radius: var(--radius-xl);
@@ -141,7 +144,7 @@
 .pill {
   position: fixed;
   left: var(--space-4);
-  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4));
+  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
   z-index: 95;
   display: flex;
   align-items: center;

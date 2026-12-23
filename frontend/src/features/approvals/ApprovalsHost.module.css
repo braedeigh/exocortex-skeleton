@@ -1,10 +1,12 @@
 /* ApprovalsHost — the floating "changes awaiting approval" pill. Sits above
-   page content (z 90) but under the Sheet (100) and ToastStack (200). */
+   page content (z 90) but under the Sheet (100) and ToastStack (200). Adds
+   --keyboard-inset (shell/useKeyboardFit.ts) to ride above the phone
+   keyboard, like the other bottom popups. */
 
 .banner {
   position: fixed;
   right: var(--space-4);
-  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4));
+  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
   z-index: 90;
   display: flex;
   align-items: center;

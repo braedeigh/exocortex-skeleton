@@ -1,11 +1,12 @@
 /**
  * useFloatRoom.test.ts — pins the room the floated questions card is given.
  *
- * The case that broke on a phone: keyboard open, page slid up behind the top
- * of the screen, about 420px visible above the message box, yet the card was
- * given ~140px and showed only its heading. The room has to come out the same
- * however the browser reports positions while the page is slid, and never
- * below the floor that keeps questions showing.
+ * The case that once broke on a phone: keyboard open, page slid up behind the
+ * top of the screen, about 420px visible above the message box, yet the card
+ * was given ~140px and showed only its heading. The app now holds the page
+ * still above the keyboard (shell/useKeyboardFit.ts), but the room must still
+ * come out the same however the browser reports positions if a slide happens,
+ * and never below the floor that keeps questions showing.
  */
 import { describe, expect, it } from 'vitest';
 import { floatRoomPx } from './useFloatRoom';

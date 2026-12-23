@@ -26,18 +26,20 @@ export const GRIP_SHOWS_AT_PX = 100;
 
 /**
  * The screen's room for the box, from distances alone: the smaller of how far
- * its bottom edge sits below the top of the page (keyboard down — the whole
- * page is on screen), and the visible height less whatever sits below the
- * box (keyboard up — the browser keeps the box at the bottom of what's
- * visible). Less `reservePx` kept clear for the page header and controls.
- * Never below `floorPx`, so a tiny screen still gets a usable box.
+ * its bottom edge sits below the top of the page (the page here is the box
+ * holding the route, below the top tabs — ComposerGrip.tsx picks it), and the
+ * visible height less whatever sits below the box. Less `reservePx` kept clear
+ * for the page header and controls. Never below `floorPx`, so a tiny screen
+ * still gets a usable box.
  *
  * Every input is a distance between two edges or a height, never a position
- * against the screen, on purpose: with the keyboard open iOS slides the page
- * up, and the positions it reports for the page and for the visible screen
- * disagree about where "top" is. Mixing them read the room as nearly nothing
- * and pinned the box at the floor, about five lines. (useFloatRoom.ts in the
- * Observatory hit the same trap and measures the same way.)
+ * against the screen, as a guard. The app now shrinks to fit above the phone
+ * keyboard (shell/useKeyboardFit.ts), so the page holds still and the two
+ * agree; but if iOS ever slides the page up again, the positions it reports
+ * for the page and for the visible screen disagree about where "top" is —
+ * mixing them once read the room as nearly nothing and pinned the box at the
+ * floor, about five lines. (useFloatRoom.ts in the Observatory measures the
+ * same way for the same reason.)
  */
 export function screenCap(
   edges: { pageTop: number; pageBottom: number; boxBottom: number; visibleHeight: number },

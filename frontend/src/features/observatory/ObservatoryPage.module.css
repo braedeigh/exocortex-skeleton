@@ -1026,6 +1026,14 @@
   transition: background 200ms ease, border-color 200ms ease;
 }
 
+/* Keyboard up: no home indicator to clear. The app ends at the keyboard's top
+   edge (shell/useKeyboardFit.ts sets data-keyboard on <html>), so the
+   safe-area padding above would only leave a dead strip between the box and
+   the keys. */
+:root[data-keyboard] .composer {
+  padding-bottom: var(--space-2);
+}
+
 /* Off the record: the accent drains out — background drops to the page,
    borders go dashed, the send button hollows. Felt, not badged. */
 .composerOff {

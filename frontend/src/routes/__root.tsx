@@ -11,6 +11,7 @@ import { ScrollTopStrip } from '../shell/ScrollTopStrip';
 import { NewBuildBar } from '../shell/NewBuildBar';
 import { useFrameBridge } from '../shell/frameBridge';
 import { useDocScrollLock } from '../shell/useDocScrollLock';
+import { useKeyboardFit } from '../shell/useKeyboardFit';
 import { useMediaQuery, DESKTOP_QUERY } from '../shell/useMediaQuery';
 import { useInPanel } from '../shell/panels/panelContext';
 import { SETUP_PATH, isStandalone, standaloneRedirect } from '../shell/standalone';
@@ -43,7 +44,7 @@ export const Route = createRootRoute({
  *
  * The two are separate components rather than one with an `if`, because each
  * runs its own hooks and only the window's should run once per window. Mounting
- * the approvals queue, the frame bridge, or the scroll lock once per tile would
+ * the approvals queue, the frame bridge, the scroll lock or the keyboard fit once per tile would
  * poll several times over and pop one approval sheet per tile.
  */
 function RootLayout() {
@@ -53,10 +54,12 @@ function RootLayout() {
   return inPanel || pathname.startsWith('/share/') ? <PanelRoot /> : <WindowRoot />;
 }
 
-/** A tile: just the page, filling the tile's body. */
+/** A tile: just the page, filling the tile's body. data-route-host marks it as
+ * the box the page lives in, which the composer measures its room from
+ * (ui/ComposerGrip.tsx), the way the window's own pages use #content-host. */
 function PanelRoot() {
   return (
-    <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+    <div data-route-host style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
       <Outlet />
     </div>
   );
@@ -84,6 +87,9 @@ function WindowRoot() {
   // The document must never stay scrolled (body{overflow:hidden}, panes
   // scroll internally) — enforce it (see useDocScrollLock).
   useDocScrollLock();
+  // With the phone keyboard open, the app shrinks to the space above it so
+  // the page holds still instead of sliding under the status bar.
+  useKeyboardFit();
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const isPublic = typeof window !== 'undefined' && window.VIEW_MODE === 'public';
 

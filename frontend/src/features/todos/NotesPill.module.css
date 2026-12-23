@@ -61,12 +61,16 @@
   top: auto;
   left: auto;
   right: var(--space-4);
-  bottom: var(--space-4);
+  /* Rides above the phone keyboard while she types a note: the bottom lifts
+     by the keyboard's height (--keyboard-inset, shell/useKeyboardFit.ts) and
+     the panel never grows past the space left above it. */
+  bottom: calc(var(--space-4) + var(--keyboard-inset, 0px));
   z-index: 45;
   display: flex;
   flex-direction: column;
   width: min(340px, calc(100vw - 24px));
   height: min(62vh, 470px);
+  max-height: calc(100vh - 24px - var(--keyboard-inset, 0px));
   background: var(--card-bg);
   border: 1px solid var(--accent);
   border-radius: var(--radius-xl);
@@ -95,7 +99,7 @@
   top: 12px;
   left: 12px;
   right: 12px;
-  bottom: 12px;
+  bottom: calc(12px + var(--keyboard-inset, 0px));
   width: auto;
   height: auto;
   max-width: none;

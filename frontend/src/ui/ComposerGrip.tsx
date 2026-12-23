@@ -61,8 +61,15 @@ export function useComposerGrip(
   // box's bottom edge and the visible height (the visual viewport is the part
   // she can actually see, so the phone keyboard is already left out). See
   // screenCap for why only distances are used.
+  //
+  // "The page" is the box that holds the route — #content-host in the window
+  // (routes/__root.tsx WindowRoot), or a workspace tile's own route box
+  // (data-route-host, PanelRoot) — not the whole window. On a phone that keeps
+  // the status-bar band and the top tabs out of the room, so the reserve
+  // callers pass only has to cover the page header and the toolbar.
   const measureScreen = useCallback((el: HTMLTextAreaElement): number => {
-    const page = document.documentElement.getBoundingClientRect();
+    const host = el.closest('#content-host, [data-route-host]') ?? document.documentElement;
+    const page = host.getBoundingClientRect();
     return screenCap(
       {
         pageTop: page.top,
@@ -100,12 +107,26 @@ export function useComposerGrip(
   }, []);
 
   // Refit when the visible screen changes size: the keyboard sliding up
-  // shrinks the room, and the box has to come down with it.
+  // shrinks the room, and the box has to come down with it. The refit waits
+  // one frame, because the same resize is what makes shell/useKeyboardFit.ts
+  // shrink the page, and that listener can run after this one — measured
+  // straight away, the page would still be its old, taller size.
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport || !refit) return;
-    viewport.addEventListener('resize', refit);
-    return () => viewport.removeEventListener('resize', refit);
+    let frame: number | null = null;
+    const refitNextFrame = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        refit();
+      });
+    };
+    viewport.addEventListener('resize', refitNextFrame);
+    return () => {
+      viewport.removeEventListener('resize', refitNextFrame);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [refit]);
 
   // The drag: remember where it started, then set the box's height straight

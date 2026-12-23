@@ -1,8 +1,12 @@
+/* Toast.module.css — the stack of short messages near the bottom of the
+   screen. Like the other bottom popups it adds --keyboard-inset
+   (shell/useKeyboardFit.ts) so it rides above the phone keyboard. */
+
 .stack {
   position: fixed;
   left: var(--space-4);
   right: var(--space-4);
-  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4));
+  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
   z-index: 200;
   display: flex;
   flex-direction: column;

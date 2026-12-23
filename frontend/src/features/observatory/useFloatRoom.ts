@@ -33,16 +33,17 @@ const LEAST_ROOM_PX = 240;
 /** The visible space above the message box, from heights alone.
  *
  * Every number is a distance between two edges or a height, never a position
- * against the screen. That is on purpose: with the phone keyboard open, iOS
- * slides the page up and the positions it reports for the page and for the
- * visible screen disagree about where "top" is — the old measurement took the
- * screen's top from one and the strip's from the other, read a 400px space as
- * 70px, and squashed the card to its heading. Heights can't disagree that way.
+ * against the screen, as a guard. The app now shrinks to fit above the phone
+ * keyboard (shell/useKeyboardFit.ts), so the page holds still. But when iOS
+ * slid the page up, the positions it reported for the page and for the visible
+ * screen disagreed about where "top" is — a measurement that took the screen's
+ * top from one and the strip's from the other read a 400px space as 70px and
+ * squashed the card to its heading. Heights can't disagree that way, so a
+ * slide that ever comes back can't break this.
  *
  * The space is the smaller of two: how far the strip sits below the top of the
- * page (no keyboard — the page is all on screen), and the visible height less
- * what sits below the strip (keyboard open — the browser keeps the message box
- * at the bottom of what's visible, so the strip is that far up from it). */
+ * page, and the visible height less what sits below the strip (the message box
+ * sits at the bottom of what's visible, so the strip is that far up from it). */
 export function floatRoomPx(edges: {
   pageTop: number;
   pageBottom: number;

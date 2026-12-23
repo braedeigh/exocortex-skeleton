@@ -6,32 +6,37 @@
   box-sizing: border-box;
 }
 
-/* The app is exactly as tall as the screen, on iOS too.
+/* The app is exactly as tall as the screen on iOS, and exactly as tall as
+ * the space above the keyboard while the keyboard is open.
  *
- * In an installed iOS PWA (index.html: `viewport-fit=cover` +
- * `apple-mobile-web-app-status-bar-style: black-translucent`) the web view
- * really does cover the whole screen — the page is drawn from y=0, under the
- * clock — but the height that CSS percentages resolve against comes back
- * SHORT by exactly the status-bar inset. So plain `height: 100%` stops that
- * far above the bottom of the screen, and because the whole shell hangs off it
- * (#root -> main -> route -> composer, all flex), anything anchored to the
- * bottom floats up and leaves a band of bare page canvas under it.
+ * First term — the status-bar inset. In an installed iOS PWA (index.html:
+ * `viewport-fit=cover` + `apple-mobile-web-app-status-bar-style:
+ * black-translucent`) the web view really does cover the whole screen — the
+ * page is drawn from y=0, under the clock — but the height that CSS
+ * percentages resolve against comes back SHORT by exactly the status-bar
+ * inset. Measured on the phone with a throwaway on-screen probe: screen 956,
+ * both `window.innerHeight` and `documentElement.clientHeight` 956 - 62 = 894,
+ * and `env(safe-area-inset-top)` 62 — the shortfall IS the top inset, to the
+ * pixel. Adding it back fills the screen, so the composer sits flush at the
+ * bottom with no band of bare page under it. On every other browser the inset
+ * is 0px.
  *
- * Measured on the phone with a throwaway on-screen probe: screen 956, both
- * `window.innerHeight` and `documentElement.clientHeight` 956 - 62 = 894, and
- * `env(safe-area-inset-top)` 62 — the shortfall IS the top inset, to the
- * pixel. So adding it back is the fix, and it needs no JS: on every browser
- * that isn't this one the inset is 0px and this is plain `100%`.
+ * Second term — the keyboard. shell/useKeyboardFit.ts writes the keyboard's
+ * height as --keyboard-inset (0px when it's closed), and the app gives that
+ * much up. The whole shell hangs off this height (#root -> main -> route ->
+ * composer, all flex), so the box she's typing in ends right at the keyboard's
+ * top edge, the tabs and header stay put, and iOS has nothing to slide up
+ * under the status bar.
  *
  * Only `html` gets the calc. body and #root take a normal 100% OF html, or
- * they'd each add the 62 again and overshoot.
+ * they'd each add the terms again.
  *
- * Prompt: "the bottom of the screen has this gap on the bottom I want to fix.
- * I think it's an iPhone screen issue maybe... wanting the text entry box
- * lower down."
+ * Prompts: "the bottom of the screen has this gap on the bottom I want to fix
+ * ... wanting the text entry box lower down", then "things are frosted at the
+ * top a little" (the keyboard sliding the page under the status bar).
  */
 html {
-  height: calc(100% + env(safe-area-inset-top, 0px));
+  height: calc(100% + env(safe-area-inset-top, 0px) - var(--keyboard-inset, 0px));
 }
 
 html,
