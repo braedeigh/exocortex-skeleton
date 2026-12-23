@@ -106,15 +106,22 @@ export function useComposerGrip(
     setShown(false);
   }, []);
 
-  // Refit when the visible screen changes size: the keyboard sliding up
-  // shrinks the room, and the box has to come down with it. The refit waits
-  // one frame, because the same resize is what makes shell/useKeyboardFit.ts
-  // shrink the page, and that listener can run after this one — measured
-  // straight away, the page would still be its old, taller size.
+  // Refit when the room can have changed: the keyboard opening or closing,
+  // a rotation. Three triggers, because on iOS no single one is reliably last:
+  // - the visible screen resizing, a frame later (shell/useKeyboardFit.ts
+  //   resizes the page off the same event, and its listener can run after
+  //   this one);
+  // - the box holding the page changing size, which fires after the browser
+  //   has laid the page out at its new height (a resize observer);
+  // - once more after the keyboard has stopped moving (a debounce: 400ms
+  //   after the last resize), since iOS reports sizes mid-animation.
+  // Without the last two, closing the keyboard could leave the box stuck at
+  // the small size it had while the keyboard was up.
   useEffect(() => {
+    if (!refit) return;
     const viewport = window.visualViewport;
-    if (!viewport || !refit) return;
     let frame: number | null = null;
+    let settleTimer: number | null = null;
     const refitNextFrame = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -122,12 +129,25 @@ export function useComposerGrip(
         refit();
       });
     };
-    viewport.addEventListener('resize', refitNextFrame);
-    return () => {
-      viewport.removeEventListener('resize', refitNextFrame);
-      if (frame !== null) cancelAnimationFrame(frame);
+    const onViewportResize = () => {
+      refitNextFrame();
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = null;
+        refit();
+      }, 400);
     };
-  }, [refit]);
+    viewport?.addEventListener('resize', onViewportResize);
+    const host = textareaRef.current?.closest('#content-host, [data-route-host]');
+    const observer = host && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(refitNextFrame) : null;
+    if (host) observer?.observe(host);
+    return () => {
+      viewport?.removeEventListener('resize', onViewportResize);
+      observer?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+    };
+  }, [refit, textareaRef]);
 
   // The drag: remember where it started, then set the box's height straight
   // from the finger. Pointer capture keeps the drag alive if the finger
