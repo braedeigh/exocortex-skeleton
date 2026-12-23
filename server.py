@@ -33,7 +33,7 @@ from routes import (
     observatory, swarms, swarm_demo, terrain, terrain_builds, terrain_map, terrain_mirror, terrain_tables, automations, nightcrew, push, claude_auth, run_queue,
     branches, worktree_map, sudo, file_edit, research_room, linear_room,
     sqlab, sandbox, pond, tabsets, creek, research_claims, research_tables, food, coming_up,
-    exposure, nutrition, georegions, recipe_nutrition, recipe_share,
+    exposure, nutrition, georegions, recipe_nutrition, recipe_share, fairies,
     token_burn, apps, ear,
 )
 from routes.shell import VALID_TABS
@@ -1173,6 +1173,7 @@ ideas.register(app)
 # Set down in the shed (shed/unvisited-2026-10-10): the Build queue, Wiki, Recordings and
 # Transcripts routes. `/shed restore` puts their register lines back.
 streaks.register(app)
+fairies.register(app)
 ecosystem.register(app)
 keeper.register(app)
 pending.register(app)

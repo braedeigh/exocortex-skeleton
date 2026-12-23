@@ -624,9 +624,11 @@
         "uieventstore.py",
         "requestlog.py",
         "runtime_trace.py",
-        "runtime_sensor.py"
+        "runtime_sensor.py",
+        "fairycast.py"
       ],
       "routes": [
+        "fairies.py",
         "terrain.py",
         "terrain_builds.py",
         "terrain_map.py",
@@ -640,7 +642,8 @@
         "token_burn.py"
       ],
       "frontend": [
-        "terrain"
+        "terrain",
+        "fairies"
       ],
       "tools": [],
       "scripts": [

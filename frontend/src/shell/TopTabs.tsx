@@ -79,6 +79,9 @@ const MORE_PAGES: ReadonlyArray<{ key: string; label: string; to: string }> = [
   // Atlas is gone from the menu: /atlas is now a bare redirect to the
   // Observatory's archive, which has its own doors from every room.
   { key: 'personality', label: 'Personality', to: '/personality' },
+  // The fairy cast, drawn (features/fairies). The label is generic; the
+  // page's own heading comes from the owner's fairy_cast.json.
+  { key: 'fairies', label: 'Fairies', to: '/fairies' },
   // Scratchpad and VS Code are set down in shed/unvisited-2026-10-10.
   // The database's own page — the collection map plus a read-only query
   // console. Sits with the other tool pages rather than in MORE_VIEWS, which

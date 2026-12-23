@@ -16,6 +16,11 @@ APP_NAME = os.environ.get("EXOCORTEX_APP_NAME", "Exocortex")
 # Shown next to the app name in the header/footer. Blank = omitted entirely.
 OWNER_NAME = os.environ.get("EXOCORTEX_OWNER_NAME", "")
 
+# Where the agent's slash-command files live. The fairies page (fairycast.py)
+# reads the personas out of this folder; the default is where Claude Code
+# itself looks.
+COMMANDS_DIR = os.environ.get("EXOCORTEX_COMMANDS_DIR", os.path.expanduser("~/.claude/commands"))
+
 # App version — single source of truth for the version label shown in the UI
 # (dashboard footer, public header, fake-terminal banner). Bump here only.
 APP_VERSION = "0.6"

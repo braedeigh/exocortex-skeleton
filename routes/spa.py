@@ -208,6 +208,8 @@ def register(app):
     @app.route("/about")
     # Session-visualization surfaces (born native, no Flask ancestor):
     @app.route("/terrain")
+    # The fairy cast, drawn (features/fairies).
+    @app.route("/fairies")
     # ...and the pages under it: /terrain/files (the heatmap, where /terrain
     # lands), /terrain/map and every other room — each a full page in the SPA,
     # not a child panel. Without this, a refresh or a pasted link inside any

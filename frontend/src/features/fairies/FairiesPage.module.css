@@ -1,0 +1,291 @@
+/*
+ * FairiesPage.module.css — the page around the glass: the heading, the
+ * fairy's card, the roll, the legend, and display mode. These follow the
+ * app's theme; the inside of the glass does not (ClearingGlass.module.css).
+ */
+
+.page {
+  width: 100%;
+  box-sizing: border-box;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.button {
+  min-height: var(--tap-target);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: var(--font-size-md);
+  cursor: pointer;
+}
+
+/* The glass is as wide as the column, but never taller than the screen
+   leaves room for. */
+.glassWrap {
+  width: min(100%, 78vh);
+  margin: 0 auto;
+}
+
+.note {
+  max-width: 560px;
+  margin: var(--space-8) auto;
+  padding: 0 var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+}
+
+.card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-4);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent);
+}
+
+.cardName {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.state {
+  margin-left: var(--space-2);
+  font-size: var(--font-size-md);
+  color: var(--text-secondary);
+}
+
+.close {
+  margin-left: auto;
+  width: var(--tap-target);
+  height: var(--tap-target);
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.line {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-base);
+  font-style: italic;
+  color: var(--text);
+}
+
+.role {
+  margin: var(--space-2) 0 var(--space-3);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.facts {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.facts div {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: var(--space-3);
+  font-size: var(--font-size-md);
+  line-height: 1.45;
+}
+
+.facts dt {
+  color: var(--text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.link {
+  color: var(--accent);
+}
+
+/* Four weeks of calls as small bars, one per day. */
+.weeks {
+  display: grid;
+  grid-template-columns: repeat(28, 1fr);
+  align-items: end;
+  gap: 3px;
+  height: 46px;
+  margin-top: var(--space-4);
+}
+
+.dayBar {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.caption {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.roll {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rollRow {
+  width: 100%;
+  min-height: var(--tap-target);
+  display: grid;
+  grid-template-columns: 12px 1fr auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rollRowChosen {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.rollName {
+  font-weight: 600;
+}
+
+.rollState {
+  color: var(--text-secondary);
+}
+
+.rollWhen {
+  min-width: 92px;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+.legendToggle {
+  width: 100%;
+  min-height: var(--tap-target);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chevron {
+  display: inline-block;
+  font-size: 20px;
+  transition: transform 0.15s;
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.legend {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.legend b {
+  color: var(--text);
+}
+
+/* Display mode: the glass alone, over everything, on a dark ground. The
+   bead colours read the theme, so the text colour is pinned light here. */
+.display {
+  --text: #e9e6ff;
+  --accent: #b9a2ff;
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 45%, #171433 0%, #07060f 75%);
+}
+
+.displayGlass {
+  width: min(100vw, 100vh);
+  width: min(100dvw, 100dvh);
+}
+
+.displayCaption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--space-5);
+  margin: 0;
+  text-align: center;
+  font-size: var(--font-size-base);
+  color: #e9e6ff;
+  text-shadow: 0 1px 4px #000;
+}
+
+.displayClose {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  width: var(--tap-target);
+  height: var(--tap-target);
+  border: 1px solid rgba(233, 230, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(10, 9, 24, 0.5);
+  color: #e9e6ff;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}

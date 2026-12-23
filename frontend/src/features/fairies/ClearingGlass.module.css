@@ -1,0 +1,456 @@
+/*
+ * ClearingGlass.module.css — everything in the fairies scene that moves, and
+ * the buttons laid over it.
+ *
+ * The scene's own colours live here and in ClearingGlass.tsx, not in the
+ * theme: the inside of the glass keeps its own sky, so it reads the same on
+ * a light page and a dark one.
+ */
+
+.glass {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  container-type: inline-size;
+}
+
+.scene {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Hold everything still when the device asks for less motion. */
+.still *,
+.still *::before {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass * {
+    animation: none !important;
+  }
+}
+
+/* --- the ring of beads --- */
+.cornerBead {
+  fill: color-mix(in srgb, var(--text) 30%, transparent);
+  stroke: color-mix(in srgb, var(--text) 55%, transparent);
+  stroke-width: 1.5;
+}
+
+.dayBead {
+  fill: color-mix(in srgb, var(--text) 9%, transparent);
+  stroke: color-mix(in srgb, var(--text) 34%, transparent);
+  stroke-width: 1.2;
+}
+
+.dayBeadLit {
+  fill: var(--accent);
+}
+
+.todayBead {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+}
+
+/* --- the sky --- */
+.twinkle {
+  animation: twinkle 5s ease-in-out infinite;
+}
+
+@keyframes twinkle {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* The forcefield's two rings turn slowly, opposite ways, and breathe on the
+   same ten seconds the terrain map breathes on. */
+.field {
+  fill: none;
+  stroke: #cfe4ff;
+  stroke-width: 1.4;
+  stroke-dasharray: 3 22;
+  transform-origin: 500px 500px;
+}
+
+.fieldOne {
+  opacity: 0.3;
+  animation: turn 240s linear infinite, breathe 10s ease-in-out infinite;
+}
+
+.fieldTwo {
+  opacity: 0.18;
+  stroke-dasharray: 2 34;
+  animation: turn 320s linear infinite reverse, breathe 10s ease-in-out infinite 5s;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes breathe {
+  50% {
+    stroke-opacity: 0.35;
+  }
+}
+
+/* --- threads and beams --- */
+.thread,
+.beam {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.beam {
+  stroke-width: 1.4;
+  stroke-dasharray: 2 9;
+}
+
+/* A pulse travelling along a thread: one bright dash on a long gap, slid
+   along the line. */
+.pulse {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 10 240;
+  animation: travel 4.5s linear infinite;
+}
+
+@keyframes travel {
+  from {
+    stroke-dashoffset: 250;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* --- the ground --- */
+.blade {
+  fill: none;
+  stroke: #3d7a52;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.pebble {
+  fill: #4a372e;
+  opacity: 0.55;
+}
+
+.hypha {
+  fill: none;
+  stroke: #e6d6bb;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  opacity: 0.13;
+}
+
+.ripple {
+  fill: none;
+  stroke: #d8ecff;
+  stroke-width: 1.4;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ripple 6.6s ease-out infinite;
+}
+
+@keyframes ripple {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(5.2, 3.4);
+  }
+}
+
+/* --- the machine --- */
+.metal,
+.metalRoot {
+  fill: none;
+  stroke: #9aa6bc;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+}
+
+.metalRoot {
+  stroke: #707b90;
+  stroke-width: 2.6;
+}
+
+.chip {
+  fill: #171c2c;
+  stroke: #b7c2d8;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.trace {
+  fill: none;
+  stroke: #5fd0e6;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.8;
+}
+
+.heart {
+  fill: #e8fbff;
+  animation: beat 10s ease-in-out infinite;
+}
+
+.heartHalo {
+  fill: #7fe6ff;
+  opacity: 0.12;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: halo 10s ease-in-out infinite;
+}
+
+.signal {
+  fill: none;
+  stroke: #bfeeff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.2;
+  animation: beat 10s ease-in-out infinite;
+}
+
+@keyframes beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes halo {
+  50% {
+    opacity: 0.3;
+    transform: scale(1.25);
+  }
+}
+
+/* --- the cast --- */
+
+/* Three flash rhythms, the way firefly species each have their own:
+   a slow swell, a double blink, and a quick rise with a long fall. */
+.flash0 {
+  animation: swell 5s ease-in-out infinite;
+}
+
+.flash1 {
+  animation: doubleBlink 5s ease-in-out infinite;
+}
+
+.flash2 {
+  animation: riseAndFall 5s ease-out infinite;
+}
+
+.flash0,
+.flash1,
+.flash2,
+.hereRing {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes swell {
+  50% {
+    transform: scale(1.28);
+  }
+}
+
+@keyframes doubleBlink {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  8% {
+    transform: scale(1.3);
+  }
+  16% {
+    transform: scale(1);
+  }
+  24% {
+    transform: scale(1.3);
+  }
+  34% {
+    transform: scale(1);
+  }
+}
+
+@keyframes riseAndFall {
+  0% {
+    transform: scale(0.9);
+  }
+  12% {
+    transform: scale(1.34);
+  }
+  100% {
+    transform: scale(0.9);
+  }
+}
+
+/* A fairy called in the last twenty minutes wears a ring that keeps opening. */
+.hereRing {
+  fill: none;
+  stroke-width: 3;
+  animation: open 2.6s ease-out infinite;
+}
+
+@keyframes open {
+  from {
+    opacity: 0.9;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.chosenRing {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-dasharray: 5 7;
+  opacity: 0.85;
+}
+
+/* A fairy long asleep loses most of its colour as well as its light. */
+.faded {
+  filter: saturate(0.6);
+}
+
+.sway,
+.nod,
+.bob,
+.flicker,
+.flutter,
+.drift {
+  transform-box: fill-box;
+}
+
+.sway {
+  transform-origin: bottom center;
+  animation: sway 6s ease-in-out infinite;
+}
+
+@keyframes sway {
+  50% {
+    transform: rotate(3deg);
+  }
+}
+
+.nod {
+  transform-origin: center;
+  animation: nod 9s ease-in-out infinite;
+}
+
+@keyframes nod {
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+.bob {
+  animation: bob 7s ease-in-out infinite;
+}
+
+@keyframes bob {
+  50% {
+    transform: translateY(-9px);
+  }
+}
+
+.flicker {
+  transform-origin: bottom center;
+  animation: flicker 1.7s ease-in-out infinite;
+}
+
+@keyframes flicker {
+  25% {
+    transform: scale(1.04, 0.94) rotate(-2deg);
+  }
+  60% {
+    transform: scale(0.96, 1.08) rotate(2deg);
+  }
+}
+
+.flutter {
+  transform-origin: center;
+  animation: flutter 0.32s ease-in-out infinite;
+}
+
+@keyframes flutter {
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.drift {
+  animation: drift 16s linear infinite;
+}
+
+@keyframes drift {
+  from {
+    transform: translate(0, 0);
+    opacity: 0.9;
+  }
+  to {
+    transform: translate(70px, -60px);
+    opacity: 0;
+  }
+}
+
+/* --- the buttons laid over the drawing --- */
+.names {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* The tap target: an invisible 44px circle on each fairy's light. */
+.target {
+  position: absolute;
+  width: var(--tap-target, 44px);
+  height: var(--tap-target, 44px);
+  transform: translate(-50%, -50%);
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.target:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.name {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: clamp(12px, 1.9cqw, 15px);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #f4f1ff;
+  text-shadow: 0 1px 3px rgba(5, 4, 14, 0.95), 0 0 8px rgba(5, 4, 14, 0.8);
+  white-space: nowrap;
+  opacity: 0.86;
+}
+
+.nameChosen {
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
