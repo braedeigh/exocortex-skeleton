@@ -41,16 +41,23 @@ export function keyboardInsetPx(viewport: {
   visualHeight: number;
   /** The visible height with no text box focused; the current one if unknown. */
   baselineHeight: number;
+  /** How wide the visible area was when that baseline was taken, and is now.
+   * Different widths mean the phone turned since: the baseline belongs to the
+   * other orientation and says nothing about this one. */
+  baselineWidth: number;
+  visualWidth: number;
   scale: number;
 }): number {
   // Pinch-zoomed: the shrunken view is the zoom, so leave the app's size alone.
   if (viewport.scale > ZOOMED_SCALE) return 0;
+  // The baseline only counts in the orientation it was taken in. Turned with
+  // the keyboard up, a portrait baseline (956) against a landscape view would
+  // read the keyboard hundreds of pixels too tall and fold the app away.
+  const sameTurn = Math.abs(viewport.baselineWidth - viewport.visualWidth) <= 1;
+  const baseline = sameTurn ? viewport.baselineHeight : viewport.visualHeight;
   // The keyboard's height is what the visible area lost, by either reading;
   // small losses are noise.
-  const lost = Math.max(
-    viewport.layoutHeight - viewport.visualHeight,
-    viewport.baselineHeight - viewport.visualHeight,
-  );
+  const lost = Math.max(viewport.layoutHeight - viewport.visualHeight, baseline - viewport.visualHeight);
   const inset = Math.round(lost);
   return inset >= KEYBOARD_THRESHOLD_PX ? inset : 0;
 }

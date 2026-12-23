@@ -118,8 +118,8 @@ function BottomComposer({ saving, onSave, onActiveChange }: BottomComposerProps)
   const grip = useComposerGrip(taRef, { reservePx: 110, extraPx: 2, refit });
 
   // Keep the day's latest cards beside the box when the stream itself gets
-  // shorter or taller — the phone keyboard opening or closing. See
-  // ui/keepBottomOnResize.ts.
+  // shorter or taller — the phone keyboard opening or closing — unless she's
+  // editing a card higher up, which then stays put. See ui/keepBottomOnResize.ts.
   useEffect(() => {
     const sc = taRef.current ? scrollParent(taRef.current) : null;
     if (!sc) return;
@@ -158,7 +158,9 @@ function BottomComposer({ saving, onSave, onActiveChange }: BottomComposerProps)
   }
 
   return (
-    <div className={styles.dock}>
+    // data-bottom-dock: this box is the stream's bottom edge, so typing here
+    // keeps the newest cards beside it (ui/keepBottomOnResize.ts).
+    <div className={styles.dock} data-bottom-dock>
       <ComposerGrip grip={grip} />
       <div className={styles.composerRow}>
         <textarea

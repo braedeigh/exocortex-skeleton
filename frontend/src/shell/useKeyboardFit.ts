@@ -36,19 +36,26 @@ export function useKeyboardFit() {
     const root = document.documentElement;
     let lastInset = -1;
     let baseline = viewport.height;
+    let baselineWidth = viewport.width;
 
     // Measure the keyboard and hand it to the stylesheet. Written only when it
     // changes, because every write re-lays-out the whole app.
     const fit = () => {
       const typing = keyboardMayHoldViewport();
       // Keep the baseline: the visible height with no text box focused (no
-      // keyboard can be up then), refreshed on every rotation or resize.
-      if (!typing && viewport.scale <= 1.01) baseline = viewport.height;
+      // keyboard can be up then), refreshed on every rotation or resize, and
+      // the width it was seen at, so a turn with the keyboard up can tell.
+      if (!typing && viewport.scale <= 1.01) {
+        baseline = viewport.height;
+        baselineWidth = viewport.width;
+      }
       const inset = typing
         ? keyboardInsetPx({
             layoutHeight: window.innerHeight,
             visualHeight: viewport.height,
             baselineHeight: baseline,
+            baselineWidth,
+            visualWidth: viewport.width,
             scale: viewport.scale,
           })
         : 0;
