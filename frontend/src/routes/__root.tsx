@@ -12,6 +12,7 @@ import { NewBuildBar } from '../shell/NewBuildBar';
 import { useFrameBridge } from '../shell/frameBridge';
 import { useDocScrollLock } from '../shell/useDocScrollLock';
 import { useKeyboardFit } from '../shell/useKeyboardFit';
+import { KeyboardReadout } from '../shell/KeyboardReadout';
 import { useMediaQuery, DESKTOP_QUERY } from '../shell/useMediaQuery';
 import { useInPanel } from '../shell/panels/panelContext';
 import { SETUP_PATH, isStandalone, standaloneRedirect } from '../shell/standalone';
@@ -120,6 +121,9 @@ function WindowRoot() {
 
   return (
     <main style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+      {/* TEMPORARY: the phone's keyboard numbers while she types, to settle
+          why the keyboard fit read 0 on her phone. Remove with the follow-up. */}
+      <KeyboardReadout />
       <ScrollTopStrip />
       {/* Says when the server has a newer build than this open page, with a
           Reload button. Not in the desktop app, whose page and server ship

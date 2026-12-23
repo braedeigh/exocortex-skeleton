@@ -8,19 +8,33 @@
  * status bar, where the new iOS draws a frosted blur. Here, instead, the
  * keyboard's height (keyboardInset.ts) goes onto the page as the CSS variable
  * `--keyboard-inset`; index.css takes it off the app's height, so the box she
- * is typing in already sits right above the keyboard and nothing needs
- * revealing. Then any slide iOS started anyway is snapped back to the top.
+ * is typing in already sits right above the keyboard. Then the slide iOS
+ * started anyway is snapped back to the top.
  *
- * Also sets `data-keyboard` on <html> while the keyboard is up, for styles
+ * Never worse than no fit: the slide is only snapped back when a keyboard
+ * height was actually found and applied. If the reading comes out 0 while she
+ * types, iOS's slide is left alone (here and in useDocScrollLock.ts), because
+ * it is then the only thing keeping her box in view.
+ *
+ * Also sets `data-keyboard` on <html> while the fit is applied, for styles
  * that only apply then (the Observatory composer drops its home-indicator
- * padding). Bottom popups add the same variable to their `bottom:` so they
- * ride above the keyboard too (Sudo, Approvals, Toast, Sheet, NotesPill).
+ * padding; the scroll lock reads it too). Bottom popups add the same variable
+ * to their `bottom:` so they ride above the keyboard (Sudo, Approvals, Toast,
+ * Sheet, NotesPill).
  *
  * Mounted once per window, in routes/__root.tsx WindowRoot, beside
- * useDocScrollLock.ts (which snaps any other stray document scroll back).
+ * useDocScrollLock.ts. `keyboardReading()` hands the last numbers to the
+ * temporary on-screen readout (KeyboardReadout.tsx).
  */
 import { useEffect } from 'react';
 import { keyboardInsetPx } from './keyboardInset';
+import { keyboardMayHoldViewport } from './useDocScrollLock';
+
+/** The last numbers the fit worked from, for the temporary readout. */
+const reading = { baseline: 0, inset: 0 };
+export function keyboardReading(): { baseline: number; inset: number } {
+  return reading;
+}
 
 export function useKeyboardFit() {
   useEffect(() => {
@@ -28,24 +42,34 @@ export function useKeyboardFit() {
     if (!viewport) return;
     const root = document.documentElement;
     let lastInset = -1;
+    let baseline = viewport.height;
 
     // Measure the keyboard and hand it to the stylesheet. Written only when it
     // changes, because every write re-lays-out the whole app.
     const fit = () => {
-      const inset = keyboardInsetPx({
-        layoutHeight: window.innerHeight,
-        visualHeight: viewport.height,
-        scale: viewport.scale,
-      });
+      const typing = keyboardMayHoldViewport();
+      // Keep the baseline: the visible height with no text box focused (no
+      // keyboard can be up then), refreshed on every rotation or resize.
+      if (!typing && viewport.scale <= 1.01) baseline = viewport.height;
+      const inset = typing
+        ? keyboardInsetPx({
+            layoutHeight: window.innerHeight,
+            visualHeight: viewport.height,
+            baselineHeight: baseline,
+            scale: viewport.scale,
+          })
+        : 0;
+      reading.baseline = baseline;
+      reading.inset = inset;
       if (inset !== lastInset) {
         lastInset = inset;
         root.style.setProperty('--keyboard-inset', `${inset}px`);
         if (inset > 0) root.setAttribute('data-keyboard', '');
         else root.removeAttribute('data-keyboard');
       }
-      // Undo the slide: the app now fits above the keyboard, so the document
-      // never needs to be scrolled.
-      if (window.scrollY !== 0 || viewport.offsetTop !== 0) window.scrollTo(0, 0);
+      // Undo the slide, but only when the app really fits above the keyboard;
+      // otherwise the slide is what shows her the box.
+      if (inset > 0 && (window.scrollY !== 0 || viewport.offsetTop !== 0)) window.scrollTo(0, 0);
     };
     fit();
 
