@@ -243,7 +243,7 @@ export function signature(key: string): Signature {
 export const LIGHT_AT: Record<string, { x: number; y: number }> = {
   sunflower: { x: 0, y: -236 },
   lantern: { x: 26, y: -100 },
-  orb: { x: 0, y: -70 },
+  orb: { x: 0, y: -40 },
   thistle: { x: 0, y: -128 },
   shoot: { x: 20, y: -40 },
   seedling: { x: 0, y: -44 },

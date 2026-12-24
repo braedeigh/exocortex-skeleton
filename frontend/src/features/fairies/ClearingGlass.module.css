@@ -444,27 +444,34 @@
   animation: drift 16s linear infinite;
 }
 
-/* The orb's dip: it hangs, sinks until its underside meets the water, and
-   lifts again. The ring below opens at the moment of the touch; the two
-   share one nine-second clock. */
+/* The orb's float and dip, on one slow clock of twenty-six seconds: it bobs
+   up and down close over the water, lowers itself until half of it is under,
+   rests there, and lifts out. The ring opens as its underside meets the
+   surface; the water's glow comes up while it is in and fades after. */
 .dip {
-  animation: dip 9s ease-in-out infinite;
+  animation: dip 26s ease-in-out infinite;
 }
 
 @keyframes dip {
   0%,
+  16%,
+  32%,
   48%,
   100% {
     transform: translateY(0);
   }
-  24% {
-    transform: translateY(-7px);
+  8%,
+  24%,
+  40%,
+  93% {
+    transform: translateY(-8px);
   }
-  66% {
-    transform: translateY(50px);
+  62%,
+  74% {
+    transform: translateY(40px);
   }
-  72% {
-    transform: translateY(46px);
+  86% {
+    transform: translateY(0);
   }
 }
 
@@ -472,22 +479,42 @@
   transform-box: fill-box;
   transform-origin: center;
   opacity: 0;
-  animation: touchRing 9s ease-out infinite;
+  animation: touchRing 26s ease-out infinite;
 }
 
 @keyframes touchRing {
   0%,
-  65% {
+  54% {
     opacity: 0;
     transform: scale(0.3);
   }
-  67% {
+  56% {
     opacity: 0.95;
-    transform: scale(0.5);
+    transform: scale(0.6);
   }
+  80%,
   100% {
     opacity: 0;
     transform: scale(5.5, 3.6);
+  }
+}
+
+.waterGlow {
+  filter: blur(3px);
+  animation: waterGlow 26s ease-in-out infinite;
+}
+
+@keyframes waterGlow {
+  0%,
+  54% {
+    opacity: 0.1;
+  }
+  64%,
+  75% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0.1;
   }
 }
 

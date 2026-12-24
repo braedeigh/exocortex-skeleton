@@ -271,19 +271,30 @@ function Lantern({ hue, glow }: FormProps) {
   );
 }
 
-/** A glowing orb that floats over water, dips to touch it, and leaves a ring.
- * Its (0, 0) is the spot on the water it touches. */
+/** A glowing orb that floats just over water, bobbing, then lowers itself
+ * halfway in and makes the water glow. Its (0, 0) is the water's surface
+ * under it: whatever part of it is below that line is hidden, which is what
+ * makes it look dipped rather than laid on top. */
 function Orb({ hue, moving }: FormProps) {
   return (
     <g>
+      <defs>
+        <clipPath id="orb-above-water">
+          <rect x={-120} y={-260} width={240} height={260} />
+        </clipPath>
+      </defs>
+      {/* The water's glow: lit while the orb is in, fading after it lifts. */}
+      <ellipse cx={0} cy={15} rx={42} ry={15} fill={hue} className={moving ? styles.waterGlow : undefined} opacity={moving ? undefined : 0.18} />
+      <ellipse cx={0} cy={1} rx={38} ry={3} fill="#fffdf2" className={moving ? styles.waterGlow : undefined} opacity={moving ? undefined : 0.15} />
       <ellipse cx={0} cy={0} rx={9} ry={2.6} className={moving ? styles.touchRing : undefined} fill="none" stroke="#f3f8ff" strokeWidth={1.6} opacity={moving ? undefined : 0} />
-      <ellipse cx={0} cy={4} rx={16} ry={3} fill={hue} opacity={0.22} />
-      <g className={moving ? styles.dip : undefined}>
-        <circle cy={-70} r={30} fill={hue} opacity={0.3} />
-        <circle cy={-70} r={20} fill={hue} />
-        <circle cy={-70} r={11} fill="#fffdf2" />
-        <circle cx={-6} cy={-77} r={3.4} fill="#fff" opacity={0.9} />
-        <circle cx={15} cy={-58} r={2.4} fill={SILVER} />
+      <g clipPath="url(#orb-above-water)">
+        <g className={moving ? styles.dip : undefined}>
+          <circle cy={-40} r={30} fill={hue} opacity={0.3} />
+          <circle cy={-40} r={20} fill={hue} />
+          <circle cy={-40} r={11} fill="#fffdf2" />
+          <circle cx={-6} cy={-47} r={3.4} fill="#fff" opacity={0.9} />
+          <circle cx={15} cy={-28} r={2.4} fill={SILVER} />
+        </g>
       </g>
     </g>
   );
