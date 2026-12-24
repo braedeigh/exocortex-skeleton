@@ -1,0 +1,175 @@
+/* WikiIndexPage — the Wiki page's look. Reads the live theme variables, so it
+   follows light, dark and Auto like every other page. Rows are built for a
+   thumb: every link and button is at least the shared tap-target tall, and
+   no text is smaller than 12px. */
+
+.page {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--space-4);
+  padding-bottom: calc(var(--space-8) + 64px);
+  --wiki-accent-light: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.title {
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin: 0 0 var(--space-1);
+}
+
+.lede {
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+  margin: 0 0 var(--space-3);
+}
+
+.search {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--tap-target);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: var(--font-size-base);
+  font-family: inherit;
+}
+
+/* The Threads / People switch. */
+.kindRow {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.chipActive {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.empty {
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+  font-style: italic;
+  padding: var(--space-3) 0;
+}
+
+/* The A, B, C… headings in the People list. */
+.letter {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--text-muted);
+  margin: var(--space-4) 0 0;
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  padding: var(--space-1) 0 var(--space-2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+/* Name on the left, card count pushed to the right. */
+.rowHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rowName {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.rowName:hover {
+  text-decoration: underline;
+}
+
+.status {
+  flex-shrink: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+}
+
+.count {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.also {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: var(--space-1);
+}
+
+/* The linked names under a row, wrapping onto as many lines as they need. */
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.link,
+.more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-family: inherit;
+  text-decoration: none;
+}
+
+.link {
+  color: var(--text);
+  background: var(--wiki-accent-light);
+}
+
+.more {
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}

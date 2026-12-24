@@ -34,7 +34,7 @@ from routes import (
     branches, worktree_map, sudo, file_edit, research_room, linear_room,
     sqlab, sandbox, pond, tabsets, creek, research_claims, research_tables, food, coming_up,
     exposure, nutrition, georegions, recipe_nutrition, recipe_share, fairies,
-    token_burn, apps, ear,
+    token_burn, apps, ear, wiki_index,
 )
 from routes.shell import VALID_TABS
 
@@ -1184,6 +1184,7 @@ spinoff.register(app)
 decisions.register(app)
 entities.register(app)
 threads.register(app)
+wiki_index.register(app)
 person.register(app)
 cards.register(app)
 notebooks.register(app)

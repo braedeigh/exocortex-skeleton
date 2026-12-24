@@ -75,6 +75,8 @@ const MORE_PAGES: ReadonlyArray<{ key: string; label: string; to: string }> = [
   // about the system, and it's a way IN to the other surfaces (each front
   // hands off to the to-dos filtered to it) rather than a destination.
   { key: 'fronts', label: 'Fronts', to: '/fronts' },
+  // The journal's index: every thread and person, threads grouped by front.
+  { key: 'wiki', label: 'Wiki', to: '/wiki' },
   { key: 'observatory', label: 'Observatory', to: '/observatory' },
   // Atlas is gone from the menu: /atlas is now a bare redirect to the
   // Observatory's archive, which has its own doors from every room.

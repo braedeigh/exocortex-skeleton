@@ -183,6 +183,13 @@ def resolve_person(query):
     q = (query or "").strip().lower()
     if not q:
         return None
+    # A file's own name wins. `people_index()` keys by first name, so of
+    # jay.md and jay-lasker.md only one is in it; asking for the exact file
+    # stem reaches the other one too.
+    if re.fullmatch(r"[a-z0-9_-]+", q):
+        path = _vault() / PEOPLE_DIR / f"{q}.md"
+        if path.exists():
+            return _parse_person(path)
     idx = people_index()
     if q in idx:
         return idx[q]
