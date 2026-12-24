@@ -499,22 +499,32 @@
   }
 }
 
+/* Light in the water. It lightens the water under it instead of covering
+   it (screen blending), so the pond's own colour and ripples show through. */
+.waterGlow,
+.waterGlowResting {
+  mix-blend-mode: screen;
+}
+
 .waterGlow {
-  filter: blur(3px);
   animation: waterGlow 26s ease-in-out infinite;
+}
+
+.waterGlowResting {
+  opacity: 0.12;
 }
 
 @keyframes waterGlow {
   0%,
   54% {
-    opacity: 0.1;
+    opacity: 0.08;
   }
   64%,
   75% {
-    opacity: 0.95;
+    opacity: 1;
   }
   100% {
-    opacity: 0.1;
+    opacity: 0.08;
   }
 }
 

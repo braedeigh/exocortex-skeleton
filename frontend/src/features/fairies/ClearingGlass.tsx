@@ -215,6 +215,12 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still,
     .sort((a, b) => Math.hypot(a.x - mastTop.x, a.y - mastTop.y) - Math.hypot(b.x - mastTop.x, b.y - mastTop.y))
     .slice(0, 3);
   const wormOut = cast.ground.cards_today > 0;
+  // The pond's water, as one shape: drawn once, and used again as the edge
+  // that light in the water can't cross.
+  const pondWater = `M${POND.left + 3},${groundY(POND.left) + 3} Q${(POND.left + POND.right) / 2},${groundY(240) + 52} ${POND.right - 3},${groundY(POND.right) + 3} Z`;
+  // An orb over the pond, if the cast has one: it lights the water it dips into.
+  const pondOrb = cast.fairies.find((fairy) => fairy.form === 'orb' && places[fairy.key].x > POND.left && places[fairy.key].x < POND.right);
+  const pondOrbAwake = pondOrb ? !['asleep', 'unmet'].includes(wakeOf(pondOrb.hours_ago, pondOrb.retired).state) : false;
   // The grazer: whether it is crossing now, or has left a patch behind.
   const grazer = useMemo(() => grazerAt(now), [now]);
   // Its road: along the top of the soil, edge to edge. Kept per visit, with
@@ -256,6 +262,17 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still,
             <stop offset="0.3" stopColor="#dfe6ff" stopOpacity="0.7" />
             <stop offset="1" stopColor="#c8d2ff" stopOpacity="0" />
           </radialGradient>
+          <clipPath id="fairy-pond">
+            <path d={pondWater} />
+          </clipPath>
+          {pondOrb ? (
+            <radialGradient id="fairy-pondlight" gradientUnits="userSpaceOnUse" cx={places[pondOrb.key].x} cy={pondY} r={72}>
+              <stop offset="0" stopColor="#fffdf0" stopOpacity="0.9" />
+              <stop offset="0.2" stopColor={pondOrb.hue || PLAIN_HUE} stopOpacity="0.6" />
+              <stop offset="0.55" stopColor={pondOrb.hue || PLAIN_HUE} stopOpacity="0.2" />
+              <stop offset="1" stopColor={pondOrb.hue || PLAIN_HUE} stopOpacity="0" />
+            </radialGradient>
+          ) : null}
           <radialGradient id="fairy-rim" cx="0.3" cy="0.22" r="0.95">
             <stop offset="0" stopColor="#ffffff" stopOpacity="0.85" />
             <stop offset="0.45" stopColor="#bcd0ff" stopOpacity="0.4" />
@@ -356,7 +373,23 @@ export function ClearingGlass({ cast, now, selected, onSelect, showNames, still,
               <path key={index} d={path} className={styles.hypha} />
             ))}
           </g>
-          <path d={`M${POND.left + 3},${groundY(POND.left) + 3} Q${(POND.left + POND.right) / 2},${groundY(240) + 52} ${POND.right - 3},${groundY(POND.right) + 3} Z`} fill="#3d6f97" opacity={0.9} />
+          <path d={pondWater} fill="#3d6f97" opacity={0.9} />
+          {/* Light in the water: where the orb goes in, the water itself
+              brightens — strongest at that spot on the surface, thinning with
+              distance and depth, and stopping at the pond's banks. It comes up
+              while the orb is in and fades after it lifts. */}
+          {pondOrb ? (
+            <g clipPath="url(#fairy-pond)">
+              <rect
+                x={POND.left - 10}
+                y={pondY - 30}
+                width={POND.right - POND.left + 20}
+                height={110}
+                fill="url(#fairy-pondlight)"
+                className={pondOrbAwake && !still ? styles.waterGlow : styles.waterGlowResting}
+              />
+            </g>
+          ) : null}
           <path d={`M${POND.left + 6},${pondY - 1} L${POND.right - 6},${pondY - 1}`} stroke="#bfe0ff" strokeWidth={1.6} opacity={0.5} />
           {Array.from({ length: rings }, (_, index) => (
             <ellipse key={index} cx={(POND.left + POND.right) / 2} cy={pondY} rx={8} ry={2.4} className={styles.ripple} style={{ animationDelay: `${index * 1.1}s` }} />
