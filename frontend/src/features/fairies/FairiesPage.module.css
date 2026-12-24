@@ -17,14 +17,13 @@
 
 .head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
 }
 
 .title {
-  margin: 0 auto 0 0;
+  margin: 0;
   font-size: var(--font-size-xl);
   font-weight: 600;
   color: var(--text);
@@ -43,7 +42,6 @@
   background: var(--card-bg);
   color: var(--text);
   font-size: var(--font-size-md);
-  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -301,59 +299,4 @@
 .displayFlip {
   top: auto;
   bottom: var(--space-3);
-}
-
-/* The host fairy: as wide as the column, never taller than the screen allows. */
-.hostWrap {
-  width: min(100%, 62vh);
-  margin: 0 auto;
-}
-
-.hostWords {
-  margin: 0;
-  text-align: center;
-  font-size: var(--font-size-base);
-  color: var(--text);
-}
-
-.hostHint {
-  color: var(--text-secondary);
-}
-
-/* Going in: the meadow grows from the size it was in her lap. */
-.arrive {
-  animation: arrive 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-@keyframes arrive {
-  from {
-    transform: scale(0.55);
-    opacity: 0.2;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .arrive {
-    animation: none;
-  }
-}
-
-.displayHost {
-  width: min(100vw, 80vh);
-  width: min(100dvw, 80dvh);
-}
-
-.displayOut {
-  position: absolute;
-  top: var(--space-3);
-  left: var(--space-3);
-  width: var(--tap-target);
-  height: var(--tap-target);
-  border: 1px solid rgba(233, 230, 255, 0.35);
-  border-radius: 50%;
-  background: rgba(10, 9, 24, 0.5);
-  color: #e9e6ff;
-  font-size: 24px;
-  line-height: 1;
-  cursor: pointer;
 }
