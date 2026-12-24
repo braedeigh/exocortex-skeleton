@@ -27,6 +27,7 @@
         {"section": "fronts", "place": "fit"},
         {"section": "threads", "place": "fit"},
         {"section": "people", "place": "fit"},
+        {"section": "wiki", "place": "fit"},
         {"section": "body", "place": "fit"},
         {"section": "ideas", "place": "fit"},
         {"section": "media", "place": "fit"},

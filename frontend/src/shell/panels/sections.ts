@@ -63,6 +63,9 @@ export const ALL_SECTIONS: Section[] = [
   // The fairy cast, drawn (features/fairies). The page's own heading comes
   // from the owner's fairy_cast.json; the tab keeps the generic word.
   { id: 'fairies', label: 'Fairies', icon: '🧚', home: '/fairies', claims: ['/fairies'] },
+  // The journal's index: every thread and person, threads grouped by front
+  // (features/wiki).
+  { id: 'wiki', label: 'Wiki', icon: '📖', home: '/wiki', claims: ['/wiki'] },
   { id: 'flow', label: 'Flow', icon: '🫧', home: '/terrain/flow', claims: ['/terrain/flow'] },
   { id: 'workshop', label: 'Workshop', icon: '🛠', home: '/terrain/workshop', claims: ['/terrain/workshop'] },
   { id: 'activity', label: 'Activity', icon: '🧾', home: '/terrain/activity', claims: ['/terrain/activity'] },
