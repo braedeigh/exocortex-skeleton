@@ -6,6 +6,7 @@
  * (ClearingGlass.tsx) moves each one to its place and hands it three things
  * that come from the fairy's real history: its colour, how strongly it glows
  * (0..1, from how recently it was called) and whether it is moving at all.
+ * One form is centred differently: the orb's (0, 0) is the water it touches.
  *
  * The forms are a fixed library; which fairy gets which is the owner's
  * choice, kept in the data folder's fairy_cast.json. A fairy nobody has
@@ -270,6 +271,24 @@ function Lantern({ hue, glow }: FormProps) {
   );
 }
 
+/** A glowing orb that floats over water, dips to touch it, and leaves a ring.
+ * Its (0, 0) is the spot on the water it touches. */
+function Orb({ hue, moving }: FormProps) {
+  return (
+    <g>
+      <ellipse cx={0} cy={0} rx={9} ry={2.6} className={moving ? styles.touchRing : undefined} fill="none" stroke="#f3f8ff" strokeWidth={1.6} opacity={moving ? undefined : 0} />
+      <ellipse cx={0} cy={4} rx={16} ry={3} fill={hue} opacity={0.22} />
+      <g className={moving ? styles.dip : undefined}>
+        <circle cy={-70} r={30} fill={hue} opacity={0.3} />
+        <circle cy={-70} r={20} fill={hue} />
+        <circle cy={-70} r={11} fill="#fffdf2" />
+        <circle cx={-6} cy={-77} r={3.4} fill="#fff" opacity={0.9} />
+        <circle cx={15} cy={-58} r={2.4} fill={SILVER} />
+      </g>
+    </g>
+  );
+}
+
 /** A plain light, for a fairy nobody has dressed yet. */
 function Wisp({ hue, moving }: FormProps) {
   return (
@@ -293,6 +312,7 @@ const FORMS: Record<string, (props: FormProps) => ReactNode> = {
   spark: Spark,
   thistle: Thistle,
   lantern: Lantern,
+  orb: Orb,
   wisp: Wisp,
 };
 

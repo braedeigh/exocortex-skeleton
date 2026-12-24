@@ -376,6 +376,7 @@
 .sway,
 .nod,
 .bob,
+.dip,
 .flicker,
 .flutter,
 .drift {
@@ -441,6 +442,53 @@
 
 .drift {
   animation: drift 16s linear infinite;
+}
+
+/* The orb's dip: it hangs, sinks until its underside meets the water, and
+   lifts again. The ring below opens at the moment of the touch; the two
+   share one nine-second clock. */
+.dip {
+  animation: dip 9s ease-in-out infinite;
+}
+
+@keyframes dip {
+  0%,
+  48%,
+  100% {
+    transform: translateY(0);
+  }
+  24% {
+    transform: translateY(-7px);
+  }
+  66% {
+    transform: translateY(50px);
+  }
+  72% {
+    transform: translateY(46px);
+  }
+}
+
+.touchRing {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: touchRing 9s ease-out infinite;
+}
+
+@keyframes touchRing {
+  0%,
+  65% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  67% {
+    opacity: 0.95;
+    transform: scale(0.5);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(5.5, 3.6);
+  }
 }
 
 @keyframes drift {

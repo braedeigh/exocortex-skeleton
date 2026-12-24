@@ -164,6 +164,8 @@ export interface Place {
 const HOMES: Record<string, { x: number; y?: number; labelDy: number }> = {
   thistle: { x: 158, labelDy: 34 },
   lantern: { x: 342, labelDy: 34 },
+  // The orb floats over the pond; its place is the water it touches.
+  orb: { x: 241, y: groundY(241) + 6, labelDy: 62 },
   shoot: { x: 414, labelDy: 74 },
   seedling: { x: 598, labelDy: 74 },
   sunflower: { x: 822, labelDy: 34 },
@@ -241,6 +243,7 @@ export function signature(key: string): Signature {
 export const LIGHT_AT: Record<string, { x: number; y: number }> = {
   sunflower: { x: 0, y: -236 },
   lantern: { x: 26, y: -100 },
+  orb: { x: 0, y: -70 },
   thistle: { x: 0, y: -128 },
   shoot: { x: 20, y: -40 },
   seedling: { x: 0, y: -44 },
