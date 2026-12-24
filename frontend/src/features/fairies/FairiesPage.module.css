@@ -4,6 +4,18 @@
  * app's theme; the inside of the glass does not (ClearingGlass.module.css).
  */
 
+/* The page scrolls itself. The app's shell gives each page a fixed-height
+   box and leaves the scrolling to the page, so without this the cards under
+   the glass can't be reached. */
+.scroller {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .page {
   width: 100%;
   box-sizing: border-box;
@@ -17,6 +29,7 @@
 
 .head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -42,6 +55,7 @@
   background: var(--card-bg);
   color: var(--text);
   font-size: var(--font-size-md);
+  white-space: nowrap;
   cursor: pointer;
 }
 

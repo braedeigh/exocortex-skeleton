@@ -290,6 +290,7 @@ export function FairiesPage() {
   }
 
   return (
+    <div className={styles.scroller}>
     <div className={styles.page}>
       <header className={styles.head}>
         <h1 className={styles.title}>{cast.title}</h1>
@@ -319,6 +320,7 @@ export function FairiesPage() {
         </ul>
       </section>
       <Legend />
+    </div>
     </div>
   );
 }
