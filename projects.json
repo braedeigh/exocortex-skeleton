@@ -124,6 +124,7 @@
         "update_cards.py",
         "journal_db_migrate.py",
         "context_loads.py",
+        "mention_aliases.py",
         "keeper_rollover.py",
         "cricket_swarm.sh",
         "thread_tending.py",
