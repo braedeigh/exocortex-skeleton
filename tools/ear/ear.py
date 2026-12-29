@@ -674,6 +674,19 @@ def stop_running(home: pathlib.Path):
     pid_file.unlink(missing_ok=True)
 
 
+def unload_agent(domain: str, wait_seconds: float = 10.0):
+    """Take the old launch agent out of launchd and wait until it is really
+    gone. The unload returns before the old ear has finished stopping, and
+    loading the new one in that gap is refused."""
+    target = f"{domain}/{AGENT_LABEL}"
+    subprocess.run(["launchctl", "bootout", target], capture_output=True)
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline:
+        if subprocess.run(["launchctl", "print", target], capture_output=True).returncode != 0:
+            return          # launchd no longer knows it
+        time.sleep(0.5)
+
+
 def _agent_paths():
     plist_path = pathlib.Path("~/Library/LaunchAgents").expanduser() / f"{AGENT_LABEL}.plist"
     app_path = pathlib.Path("~/Applications").expanduser() / f"{APP_NAME}.app"
@@ -691,7 +704,7 @@ def install_agent(args, argv: list) -> int:
     log = home / "ear.log"
     plist_path, app_path = _agent_paths()
     domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", f"{domain}/{AGENT_LABEL}"], capture_output=True)   # the old one, if any
+    unload_agent(domain)
     stop_running(home)
 
     # The app: a folder macOS treats as one thing, holding its description
@@ -713,7 +726,14 @@ def install_agent(args, argv: list) -> int:
 
     plist_path.parent.mkdir(parents=True, exist_ok=True)
     plist_path.write_bytes(plistlib.dumps(agent_plist(str(app_path))))
-    started = subprocess.run(["launchctl", "bootstrap", domain, str(plist_path)], capture_output=True, text=True)
+    # Ask launchd to take it, a few times if need be: right after an unload
+    # launchd can still be letting go of the old one and answers "Input/output
+    # error" (its code 5) for a moment.
+    for _attempt in range(5):
+        started = subprocess.run(["launchctl", "bootstrap", domain, str(plist_path)], capture_output=True, text=True)
+        if started.returncode == 0:
+            break
+        time.sleep(2.0)
     if started.returncode != 0:
         print(f"launchd would not start it: {started.stderr.strip() or started.stdout.strip()}", file=sys.stderr)
         return 1
@@ -727,7 +747,7 @@ def install_agent(args, argv: list) -> int:
 
 def uninstall_agent() -> int:
     plist_path, app_path = _agent_paths()
-    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT_LABEL}"], capture_output=True)
+    unload_agent(f"gui/{os.getuid()}")
     stop_running(state_dir())
     plist_path.unlink(missing_ok=True)
     shutil.rmtree(app_path, ignore_errors=True)
