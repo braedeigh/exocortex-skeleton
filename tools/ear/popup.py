@@ -15,8 +15,9 @@ the listener and stops it when the listener stops. It touches
               to come up without taking the keyboard (see show_quietly)
 
 The window has no title bar and is the size of the main screen, floating
-above everything — not macOS's own full-screen mode, which moves to a Space
-of its own with an animation. It comes up WITHOUT taking the keyboard from
+above everything, on every desktop and over apps in full screen — not
+macOS's own full-screen mode, which moves to a Space of its own with an
+animation. It comes up WITHOUT taking the keyboard from
 the app she is typing in; clicking into the page gives it the keyboard.
 Every Mac-only step prints what it did (the installed ear's log is
 ~/.local/share/exo-ear/ear.log), and falls back loudly when it can't.
@@ -36,7 +37,7 @@ entry and comes back with the next one.
 
 Prompt that produced this (technical part): "a process running all the time
 and it automatically pops up whenever it hears any speech"; "i want it to
-pop up as full screen"; "have to click into the popup".
+pop up as full screen"; "have to click into the popup"; show it everywhere, over full-screen apps too.
 """
 from __future__ import annotations
 
@@ -148,12 +149,36 @@ def show_quietly(window):
         try:
             app = AppKit.NSApplication.sharedApplication()
             app.unhideWithoutActivation()          # in case hide_quietly hid the app
+            join_every_space(window.native)
             window.native.orderFrontRegardless()
             log("shown without taking the keyboard (orderFrontRegardless)")
         except Exception as exc:
             log(f"the quiet way failed ({exc!r}); showing the usual way, which takes the keyboard")
             window.show()
     AppHelper.callAfter(front)
+
+
+# Show on every desktop, and over an app in macOS full screen. These are two
+# of the Mac's window "collection behaviour" flags: canJoinAllSpaces (1 << 0)
+# puts the window on every Space, fullScreenAuxiliary (1 << 8) lets it sit on
+# top of a full-screen app's Space. Without them it only shows on the desktop
+# it was made on.
+EVERY_SPACE = (1 << 0) | (1 << 8)
+_joined = False
+
+
+def join_every_space(native):
+    """Set the window to show on every desktop and over full-screen apps,
+    once. Called on the main thread from show_quietly; says what it did."""
+    global _joined
+    if _joined:
+        return
+    _joined = True
+    try:
+        native.setCollectionBehavior_(native.collectionBehavior() | EVERY_SPACE)
+        log("set to show on every desktop and over full-screen apps")
+    except Exception as exc:
+        log(f"could not set it to show on every desktop ({exc!r}); it shows on the current one only")
 
 
 def hide_quietly(window):

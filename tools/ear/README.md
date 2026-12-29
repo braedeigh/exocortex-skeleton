@@ -59,6 +59,7 @@ it is doing. With `pywebview` installed (it is in `requirements.txt`) the
 page **covers the whole screen when you start talking** and puts itself away
 about twenty seconds after things settle. It comes up without taking the
 keyboard from whatever you're typing in; **click into it** to type there.
+It shows on every desktop and over apps in full screen.
 
 - **The background** is softly tinted with the ear's state (blue while it
   hears you, teal while an entry is open, magenta while the Keeper thinks,
