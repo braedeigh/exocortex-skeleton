@@ -100,7 +100,8 @@ enum Command {
     Distill { slug: String },
     /// List cards tagged <slug> dated after the distilled: watermark.
     Inbox { slug: String },
-    /// Validate every Threads/*.md file; --fix-dormancy also sets dormant status.
+    /// Validate every Threads/*.md file; --fix-dormancy also makes each thread's
+    /// status follow its activity (quiet 28+ days -> dormant, busy again -> active).
     Lint(LintArgs),
     /// Alias for `lint` (no --fix-dormancy).
     Validate(ValidateArgs),
@@ -1054,7 +1055,7 @@ fn run_lint(cli: &Cli, quiet: bool, fix_dormancy: bool) -> Result<(), Box<dyn Er
     let threads_dir = util::threads_dir(&content);
 
     if fix_dormancy {
-        let changed = apply_fix_dormancy(&content, &threads_dir)?;
+        let changed = apply_status_from_activity(&content, &threads_dir)?;
         for line in &changed {
             println!("{}", line);
         }
@@ -1092,9 +1093,21 @@ fn run_lint(cli: &Cli, quiet: bool, fix_dormancy: bool) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-/// `--fix-dormancy`: any `status: active` thread whose most recent dated
-/// source is >28 days old gets `status: dormant`. Returns report lines.
-fn apply_fix_dormancy(
+/// `--fix-dormancy`: a thread's status follows what is happening in it, both
+/// ways. "Last active" is the newest of: a dated source in the file, the day
+/// the thread was opened, and the day of the newest card wearing its label.
+///   - `active` and last active more than 28 days ago  -> `dormant`
+///   - `dormant` and last active within 28 days        -> `active`
+/// Retired threads are left alone: only the owner retires or un-retires.
+/// Returns report lines.
+///
+/// Why the cards count and not only the file: the nightly filing tags cards
+/// to a thread every night but adds a fact to its file only now and then, so
+/// a file can look a month old while the thread is busy. And why it wakes:
+/// this used to be a one-way latch — a thread that went quiet once stayed
+/// `dormant` for good, however many cards landed in it afterwards.
+/// Prompt: "status follows tagging, so dormant threads wake".
+fn apply_status_from_activity(
     content: &std::path::Path,
     threads_dir: &std::path::Path,
 ) -> Result<Vec<String>, Box<dyn Error>> {
@@ -1104,35 +1117,32 @@ fn apply_fix_dormancy(
         let path = util::thread_path(threads_dir, &slug);
         let raw = fs::read_to_string(&path)?;
         let tf = model::parse_thread_file(&raw);
-        if tf.meta.status != "active" {
+        if tf.meta.status != "active" && tf.meta.status != "dormant" {
             continue;
         }
-        let most_recent = lint::most_recent_source_date(&tf);
-        let age_days = most_recent.map(|d| (today - d).num_days());
-        if let Some(age) = age_days {
-            if age > 28 {
-                let mut meta = tf.meta.clone();
-                meta.status = "dormant".to_string();
-                let out = model::render_file(&meta, &tf.raw_body);
-                util::atomic_write(&path, &out)?;
-                changelog::log_change(
-                    content,
-                    "thread-status",
-                    &slug,
-                    &format!(
-                        "active -> dormant (most recent source {}, {} days old)",
-                        most_recent.unwrap(),
-                        age
-                    ),
-                )?;
-                report.push(format!(
-                    "{}.md: active -> dormant (most recent source {}, {} days old)",
-                    slug,
-                    most_recent.unwrap(),
-                    age
-                ));
-            }
+        // Last active: the newer of the file's own dates and its newest card.
+        let in_file = lint::most_recent_source_date(&tf);
+        let on_cards = journal::newest_card_day(&slug);
+        let last_active = match (in_file, on_cards) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        let Some(last_active) = last_active else { continue };
+        let age = (today - last_active).num_days();
+        let new_status = if age > 28 { "dormant" } else { "active" };
+        if new_status == tf.meta.status {
+            continue;
         }
+        let mut meta = tf.meta.clone();
+        meta.status = new_status.to_string();
+        let out = model::render_file(&meta, &tf.raw_body);
+        util::atomic_write(&path, &out)?;
+        let what = format!(
+            "{} -> {} (last active {}, {} days ago)",
+            tf.meta.status, new_status, last_active, age
+        );
+        changelog::log_change(content, "thread-status", &slug, &what)?;
+        report.push(format!("{}.md: {}", slug, what));
     }
     Ok(report)
 }

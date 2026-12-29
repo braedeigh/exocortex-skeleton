@@ -69,8 +69,11 @@ is judged in its context.
   a night, after the night's own and under the same nightly cap, so the queue
   never floods. One whose label is gone, is the owner's, or was already asked
   is dropped.
-- Each thread's label takes on its thread file's status (active, dormant,
-  retired) every night.
+- Each thread's status follows its cards, both ways (`follow_activity`): no
+  card and no dated fact for 28 days and an active thread goes dormant; a card
+  landing in a dormant thread makes it active again. Retired threads are left
+  alone. Then each thread's label takes on its thread file's status (active,
+  dormant, retired).
 - What has been judged is remembered in `thread_tending/state.json` in the
   data folder: a "judged through" date per thread and per risky name, so a
   card is examined once and not again every night of the week.
@@ -793,6 +796,31 @@ def sync_label_statuses(statuses, apply):
     return changed
 
 
+def follow_activity(apply):
+    """Make each thread's status follow what is happening in it, both ways.
+
+    The `thread` tool does it (`lint --fix-dormancy`): a thread with no card
+    and no dated fact in 28 days goes dormant, and a dormant thread that a
+    card has just landed in goes back to active. It runs here, after the
+    night's tags are written, so the cards tagged tonight count. Retired
+    threads are left alone. Returns the lines for threads that changed, such
+    as "long-covid.md: dormant -> active (last active 2026-12-23, 1 days ago)".
+
+    The tool's exit code is not used: lint also reports unrelated mistakes in
+    thread files, and those must not stop the night.
+    Prompt: "status follows tagging, so dormant threads wake"."""
+    if not apply:
+        return []
+    command = [str(THREAD_BIN), "lint", "--fix-dormancy", "--quiet",
+               "--content-dir", str(store.CONTENT_DIR), "--data-dir", str(store.DATA_DIR)]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line for line in result.stdout.splitlines()
+            if " -> dormant (" in line or " -> active (" in line]
+
+
 def add_fact(slug, fact):
     """Add one cited fact to a thread file through the `thread` tool, which
     refuses a fact with no source or more than three lines."""
@@ -1349,7 +1377,10 @@ def tend(target, crickets_dir, model="sonnet", main_model="sonnet", dry_run=Fals
     sheets = apply_sheet_reports(sheet_plan, sheet_reports, state, target, apply)
 
     # The status sessions: one per thread whose status changed since last
-    # night. Each thread's label takes on its file's status too.
+    # night. Each thread's label takes on its file's status too. First each
+    # status is brought in step with tonight's cards, so a thread that woke
+    # tonight gets its session tonight.
+    woken = follow_activity(apply and not only_thread)
     statuses = thread_statuses()
     changed = [] if only_thread else status_jobs(target, cards, statuses, state)
     status_reports = {}
@@ -1377,7 +1408,7 @@ def tend(target, crickets_dir, model="sonnet", main_model="sonnet", dry_run=Fals
                "staged": staged, "held": held, "movement": movement, "failed": failed,
                "hints": hints, "summaries": summaries, "sheets": sheets, "applied": apply,
                "dropped": dropped, "vetoed": vetoed, "reweighed": reweighed,
-               "relabeled": relabeled, "name_dropped": name_dropped}
+               "relabeled": relabeled, "name_dropped": name_dropped, "woken": woken}
     write_digest(night_dir, target, outcome)
     (night_dir / "outcome.json").write_text(json.dumps(outcome, indent=1), encoding="utf-8")
     out(f"thread tending {target}: {len(jobs)} thread(s), {len(people_reports)} name(s),"

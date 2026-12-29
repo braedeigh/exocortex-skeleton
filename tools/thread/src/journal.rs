@@ -3,9 +3,9 @@
 //! **What this does, in plain English.** Since 2026-11-16 a journal card is a
 //! row in exo.db (`cards`), and which threads/people it belongs to are rows in
 //! `card_labels` + `labels` (see the skeleton's `docs/journal-database.md`).
-//! This tool used to read the card FILES; it now asks the database three
-//! things: does this card exist, does this day have any card, and which cards
-//! wear a thread's label. Read-only — the connection is opened so SQLite
+//! This tool used to read the card FILES; it now asks the database four
+//! things: does this card exist, does this day have any card, which cards
+//! wear a thread's label, and what day the newest of those was written. Read-only — the connection is opened so SQLite
 //! itself refuses writes. Only live rows count: a deleted card (`deleted_at`
 //! set) or a label taken off (`removed_at` set) is treated as absent.
 //!
@@ -86,4 +86,13 @@ pub fn cards_labelled(slug: &str) -> Vec<(String, String)> {
         Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
         Err(_) => Vec::new(),
     }
+}
+
+/// The day of the newest live card wearing the label `slug`, or None when no
+/// card wears it. A card's id starts with its day (`2026-11-15.2315b`), and
+/// ids sort by time, so the last one by id is the newest. This is what lets a
+/// thread's status follow its cards (main.rs `apply_status_from_activity`).
+pub fn newest_card_day(slug: &str) -> Option<chrono::NaiveDate> {
+    let (id, _) = cards_labelled(slug).pop()?;
+    crate::util::parse_date(id.get(..10)?)
 }

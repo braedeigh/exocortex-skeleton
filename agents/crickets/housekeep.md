@@ -72,9 +72,13 @@ plus a fourth of your own (thread archival):
    DIRS="--content-dir <VAULT_DIR>/tulku --data-dir <VAULT_DIR>/data"
    $THREAD lint --fix-dormancy $DIRS
    ```
-   - `--fix-dormancy` marks `active` threads with no dated source in 28+ days as
-     `dormant` automatically — that part is done for you.
-   - For any thread that is `dormant` AND whose newest dated source is **4+ weeks**
+   - `--fix-dormancy` makes each thread's status follow its activity, both ways —
+     that part is done for you. "Last active" is the newest of a dated source in the
+     file and the newest card filed under the thread: quiet for 28+ days turns
+     `active` into `dormant`, and a card landing in a `dormant` thread turns it back
+     to `active`. (The nightly filing runs the same command, so most of this has
+     already happened by the time you run.) Each change prints with its last-active date.
+   - For any thread that is `dormant` AND whose last-active date is **4+ weeks**
      old, stage a retirement — but first check `data/pending_changes.json` for an
      existing `thread_retire` with that slug (don't stack duplicates week over week):
      ```

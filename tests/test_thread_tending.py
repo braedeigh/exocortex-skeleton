@@ -85,6 +85,7 @@ def vault(data_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(store, "CONTENT_DIR", content)
     monkeypatch.setenv("TULKU_STREAM_ROOT", str(content))
     monkeypatch.setenv("TULKU_STREAM_DB", str(data / "exo.db"))   # for stream.py subprocesses
+    monkeypatch.setenv("THREAD_TODAY", "2026-03-14")              # the `thread` tool's "today"
     # The app's own database (from the migrated template), word index and all.
     import sqlstore
     sqlstore._connect().close()
@@ -521,3 +522,23 @@ def test_the_backfill_weighs_older_cards_once_and_retries_only_what_failed(vault
     assert {row["slug"]: row["weight"] for row in label_rows("2026-03-09.0900b")} == {
         "garden": "touches", "knee": "about"}
 
+
+
+def test_a_quiet_thread_wakes_the_night_a_card_is_filed_under_it(vault):
+    """Status follows the cards. A thread marked dormant goes back to active
+    on the night a card lands in it, and its label says so too; a dormant
+    thread nothing landed in stays dormant; a retired one is never woken."""
+    set_status(vault, "garden", "dormant")
+    set_status(vault, "knee", "retired")
+    (vault / "Threads" / "shed.md").write_text(
+        thread_file("Shed", "the garden shed").replace("status: active", "status: dormant"))
+    outcome = night(ANSWERS)
+    assert "garden" in tags_of(vault, "2026-03-10.0900b")
+    statuses = tending.thread_statuses()
+    assert statuses["garden"]["status"] == "active"
+    assert statuses["shed"]["status"] == "dormant"       # opened Jan 1, no cards
+    assert statuses["knee"]["status"] == "retired"
+    assert [line.split(".md")[0] for line in outcome["woken"]] == ["garden"]
+    import journaldb
+    with closing(journaldb.connect(journaldb.db_path())) as conn:
+        assert conn.execute("SELECT status FROM labels WHERE slug = 'garden'").fetchone()[0] == "active"
