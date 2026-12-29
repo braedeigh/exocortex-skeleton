@@ -67,6 +67,7 @@ class Window:
         self._picture = {
             "state": "listening", "device": device, "dry_run": dry_run,
             "draft": {"text": "", "saves_at": None, "parts": 0, "live": ""}, "entries": [],
+            "speaking": None, "aloud": True,
         }
         self._server = self._bind(port)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
@@ -108,6 +109,17 @@ class Window:
         settled (see ear.LiveWords). Empty once its final transcript lands."""
         if self._picture["draft"]["live"] != words:
             self._change(lambda picture: picture["draft"].update(live=words))
+
+    def set_speaking(self, speaking: dict):
+        """What the ear is saying now: {n (the entry it answers, or None),
+        text, started_at (seconds since 1970), words_per_minute, aloud}.
+        The page plays the words from started_at at that pace, so a page
+        that opens late joins in the middle."""
+        self._change(lambda picture: picture.update(speaking=speaking))
+
+    def set_aloud(self, aloud: bool):
+        """The 'Read replies aloud' switch, as the ear has it now."""
+        self._change(lambda picture: picture.update(aloud=aloud))
 
     def add_entry(self, **fields) -> int:
         """A finished entry or command joins the list; returns its number,

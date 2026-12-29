@@ -424,8 +424,9 @@ class FakeSay:
         self.said = []
         self.alive = False
 
-    def __call__(self, text, voice=None):
+    def __call__(self, text, voice=None, rate=None):
         self.said.append(text)
+        self.rate = rate
         self.alive = True
         return self
 
@@ -605,6 +606,36 @@ def test_the_send_and_pause_buttons_do_what_saying_it_does(windowed, tmp_path):
     assert not paused_flag.exists()
 
 
+def test_with_reading_aloud_off_the_reply_plays_on_screen_only_and_the_ear_keeps_listening(windowed, tmp_path):
+    ear = windowed
+    ear.look("/do/aloud-off", method="POST")
+    ear.do_actions(1.0, tmp_path / "paused")
+    assert ear.look()["aloud"] is False
+    ear.handle_utterance("A quiet thought.", now=2.0)
+    ear.handle_utterance("send it", now=3.0)
+    assert ear.say.said == [] and not ear.is_speaking(), "nothing said, so nothing to be deaf to"
+    speaking = ear.look()["speaking"]
+    (entry,) = ear.look()["entries"]
+    assert (speaking["text"], speaking["n"], speaking["aloud"]) == ("I heard the bread rose.", entry["n"], False)
+    assert speaking["words_per_minute"] == ear_tool.DEFAULT_SPEECH_RATE and speaking["started_at"] <= time.time()
+
+    again = ear_tool.Ear(ear.args, tmp_path)          # the ear restarts: the switch is still off
+    assert not again.aloud()
+    ear.look("/do/aloud-on", method="POST")
+    ear.do_actions(4.0, tmp_path / "paused")
+    ear.handle_utterance("Hey exo, are you there", now=5.0)
+    assert ear.say.said == ["I heard the bread rose."] and ear.say.rate == ear_tool.DEFAULT_SPEECH_RATE
+    assert ear.look()["speaking"]["aloud"] is True and ear.is_speaking()
+
+
+def test_the_voice_is_asked_for_the_same_pace_the_words_play_at(monkeypatch):
+    started = []
+    monkeypatch.setattr(ear_tool.shutil, "which", lambda name: "/usr/bin/say")
+    monkeypatch.setattr(ear_tool.subprocess, "Popen", lambda command, **kw: started.append(command))
+    ear_tool._say("Hello there.", voice="Ava", rate=170)
+    assert started == [["say", "-r", "170", "-v", "Ava", "Hello there."]]
+
+
 def test_the_window_refuses_anyone_without_its_key(windowed):
     for door, method in (("/state", "GET"), ("/", "GET"), ("/events", "GET"), ("/do/send", "POST")):
         with pytest.raises(urllib.error.HTTPError) as refused:
@@ -767,6 +798,20 @@ def test_the_popup_comes_up_for_an_entry_and_goes_away_after_it_is_settled():
     # an entry that closes before the pop-up ever saw its draft still pops it
     command = {"draft": {"text": ""}, "entries": answered["entries"] + [{"n": 5, "status": "sent", "awaiting": False}]}
     assert popper.feed(command, 200.0) == "show"
+
+
+def test_the_popup_stays_up_while_the_reply_plays_and_goes_after_the_linger():
+    popper = ear_popup.Popper(linger_seconds=20)
+    quiet = {"draft": {"text": ""}, "entries": []}
+    popper.feed(quiet, 0.0, wall=1000.0)
+    # 30 words at 180 a minute: ten seconds of words, starting at wall 1000
+    reply = {"draft": {"text": ""}, "entries": [],
+             "speaking": {"text": " ".join(["word"] * 30), "started_at": 1000.0, "words_per_minute": 180}}
+    assert popper.feed(reply, 1.0, wall=1001.0) == "show"
+    assert popper.feed(reply, 9.9, wall=1009.9) is None, "the last words are still playing"
+    assert popper.feed(reply, 10.2, wall=1010.2) is None
+    assert popper.feed(reply, 29.5, wall=1029.5) is None, "twenty seconds to finish reading after the last word"
+    assert popper.feed(reply, 30.0, wall=1030.0) == "hide"
 
 
 def test_a_popup_closed_by_hand_stays_away_for_that_entry_and_returns_for_the_next():

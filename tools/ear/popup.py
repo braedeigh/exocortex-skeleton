@@ -52,19 +52,33 @@ class Popper:
         self._entries_seen = None     # None until the first picture: old entries don't pop it
 
     @staticmethod
-    def busy(picture: dict) -> bool:
-        """Something is in flight: words not yet sent, a send under way, or
-        the Keeper still to answer."""
-        if (picture.get("draft") or {}).get("text"):
+    def busy(picture: dict, wall: float | None = None) -> bool:
+        """Something is in flight: words not yet sent, a send under way, the
+        Keeper still to answer, or a reply still playing on screen. `wall`
+        is the clock time (seconds since 1970) the reply is measured against."""
+        draft = picture.get("draft") or {}
+        if draft.get("text") or draft.get("live"):
+            return True
+        if Popper.playing(picture.get("speaking"), time.time() if wall is None else wall):
             return True
         return any(entry.get("status") == "sending" or entry.get("awaiting")
                    for entry in picture.get("entries") or [])
 
-    def feed(self, picture: dict, now: float):
+    @staticmethod
+    def playing(speaking, wall: float) -> bool:
+        """Whether the words of what the ear is saying are still playing:
+        their count at its pace, from when it started."""
+        if not speaking or not speaking.get("text"):
+            return False
+        words = len(str(speaking["text"]).split())
+        seconds = words * 60.0 / max(1, speaking.get("words_per_minute") or 185)
+        return wall < float(speaking.get("started_at") or 0) + seconds
+
+    def feed(self, picture: dict, now: float, wall: float | None = None):
         newest = max((entry.get("n", 0) for entry in picture.get("entries") or []), default=0)
         arrived = self._entries_seen is not None and newest > self._entries_seen
         self._entries_seen = newest
-        busy = self.busy(picture)
+        busy = self.busy(picture, wall)
         if busy or arrived:
             self._active_until = now + self.linger_seconds
         active = now < self._active_until

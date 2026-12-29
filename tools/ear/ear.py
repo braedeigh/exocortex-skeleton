@@ -364,12 +364,17 @@ def _clock() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
-def _say(text: str, voice: str | None = None):
-    """Speak a reply, on machines that have `say` (macOS). Returns the
+DEFAULT_SPEECH_RATE = 185      # words per minute; `say` and the words on screen both keep this pace
+
+
+def _say(text: str, voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
+    """Speak a reply, on machines that have `say` (macOS), at `rate` words
+    a minute — the same pace the page plays the words at. Returns the
     running process so the loop can stay deaf until it ends, or None."""
     if not shutil.which("say"):
+        print("  (no `say` on this machine: the reply is shown, not spoken)", flush=True)
         return None
-    command = ["say"] + (["-v", voice] if voice else []) + [text]
+    command = ["say", "-r", str(int(rate))] + (["-v", voice] if voice else []) + [text]
     return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -386,6 +391,7 @@ class Ear:
         self.args = args
         self.light = Light(args.light, on_change=self._show_state)
         self.heard_log = home / "heard.jsonl"
+        self.quiet_flag = home / "quiet"     # exists = don't read replies out loud (the page's switch)
         self.transcriber = Transcriber(args.model, args.language)
         # The live words: a second, small model on two threads, so the words
         # on screen keep up without the laptop's fan and battery paying for it.
@@ -483,9 +489,9 @@ class Ear:
             self.light.set("sent" if entry["sent"] else "offline")
             if reply and reply.get("reply"):
                 self._show_change(shown, reply=reply["reply"])
-                self.speak(reply["reply"])
+                self.speak(reply["reply"], shown=shown)
         else:
-            self.speak("Got it.")
+            self.speak("Got it.", shown=shown)
         self._write_log(entry)
 
     def send_entry(self, closed: drafting.Closed):
@@ -517,13 +523,13 @@ class Ear:
             elif closed.closed_by == "command":
                 self.light.set("sent")
                 self._show_change(shown, reply=reply.get("reply") or "")
-                self.speak(reply.get("reply") or "Saved.")
+                self.speak(reply.get("reply") or "Saved.", shown=shown)
             else:
                 self.light.set("saved")
         else:
             self.light.set("sent" if closed.closed_by == "command" else "saved")
             if closed.closed_by == "command":
-                self.speak("Got it.")
+                self.speak("Got it.", shown=shown)
         self._write_log(entry)
 
     def await_reply(self, pending: dict, sleep=time.sleep, clock=time.monotonic, shown=None):
@@ -547,17 +553,32 @@ class Ear:
                     print(f"[{_clock()}] keeper: {reply}", flush=True)
                     self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
                     self.light.set("sent")
-                    self.speak(reply)
+                    self.speak(reply, shown=shown)
                     return
             self._show_change(shown, awaiting=False, late=True)
             self.light.set("sent")
-            self.speak("The Keeper is still thinking. The answer will be in the journal.")
+            self.speak("The Keeper is still thinking. The answer will be in the journal.", shown=shown)
         finally:
             self.awaiting -= 1
 
-    def speak(self, text: str):
-        if self.args.speak:
-            self.speaking = _say(text, self.args.voice)
+    def aloud(self) -> bool:
+        """Whether replies are read out loud: not with --no-speak, and not
+        while the page's switch is off (the `quiet` file exists)."""
+        return bool(self.args.speak) and not self.quiet_flag.exists()
+
+    def speak(self, text: str, shown=None, warning: bool = False):
+        """Say something: out loud when the switch is on, and on the page as
+        words played at the voice's pace either way. `shown` is the entry it
+        answers in the window's list. With the voice off the ear is not
+        deaf, because there is nothing for it to hear. A warning (the
+        microphone isn't allowed) is spoken unless --no-speak, switch or not."""
+        rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
+        aloud = bool(self.args.speak) if warning else self.aloud()
+        if aloud:
+            self.speaking = _say(text, self.args.voice, rate)
+        if self.window:
+            self.window.set_speaking({"n": shown, "text": text, "started_at": time.time(),
+                                      "words_per_minute": rate, "aloud": aloud})
 
     # --- the window ----------------------------------------------------------
     # Tell the live page (window.py) what just happened. Every one of these
@@ -566,6 +587,10 @@ class Ear:
     def _show_state(self, state: str):
         if self.window:
             self.window.set_state(state)
+
+    def _show_aloud(self):
+        if self.window:
+            self.window.set_aloud(self.aloud())
 
     def _show_live(self, words: str):
         if self.window:
@@ -637,6 +662,12 @@ class Ear:
             elif action == "hold":
                 self.draft.touch(now)
                 self._show_draft()
+            elif action == "aloud-on":
+                self.quiet_flag.unlink(missing_ok=True)
+                self._show_aloud()
+            elif action == "aloud-off":
+                self.quiet_flag.touch()
+                self._show_aloud()
             elif action == "pause":
                 paused_flag.touch()
             elif action == "resume":
@@ -712,6 +743,7 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
     if not args.dry_run:
         for entry in earlier_entries(ear.heard_log, home / "spool.jsonl"):
             ear.window.add_entry(**entry)
+    ear._show_aloud()
     print(f"window: {ear.window.url}", flush=True)
     # The pop-up is a second process (popup.py) showing this page in a
     # window of its own, hidden until she speaks. It needs pywebview; where
@@ -966,7 +998,7 @@ def listen(args):
             if not any(frame.any() for frame in sample):
                 print("the microphone is giving pure silence: macOS has probably not allowed this program to use it "
                       "(System Settings > Privacy & Security > Microphone).", flush=True)
-                ear.speak("The ear can't hear. The microphone isn't allowed yet.")
+                ear.speak("The ear can't hear. The microphone isn't allowed yet.", warning=True)
             threshold = seg.calibrate_threshold(sample)
             print(f"room noise measured; voice threshold {threshold:.4f}", flush=True)
         cutter = seg.Segmenter(
@@ -1031,7 +1063,10 @@ def main(argv=None):
                         help="don't show words while you talk; only at each pause")
     parser.add_argument("--voice", default=os.environ.get("EXO_EAR_VOICE"),
                         help="the macOS voice to speak with (`say -v '?'` lists them)")
-    parser.add_argument("--no-speak", dest="speak", action="store_false", help="don't speak command replies aloud")
+    parser.add_argument("--no-speak", dest="speak", action="store_false",
+                        help="never speak out loud (the page's 'Read replies aloud' switch can't turn it on)")
+    parser.add_argument("--speech-rate", type=int, default=int(os.environ.get("EXO_EAR_SPEECH_RATE", DEFAULT_SPEECH_RATE)),
+                        help=f"how fast replies are spoken and played on screen, words a minute (default {DEFAULT_SPEECH_RATE})")
     parser.add_argument("--no-window", dest="window", action="store_false",
                         help="don't open the live page in the browser")
     parser.add_argument("--window-port", type=int, default=int(os.environ.get("EXO_EAR_WINDOW_PORT", 8765)),
