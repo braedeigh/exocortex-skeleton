@@ -23,6 +23,8 @@ and keeps these files of its own under ~/.local/share/exo-ear/:
   paused         touch this file to stop recording, remove it to resume
   window_key     the key in the window's address, kept so an open page
                  finds the ear again after a restart
+  ear.pid        the running ear's process number, so an install can stop it
+  ear.log        what the installed ear prints (the app has no Terminal)
 
 Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Whisper
 (faster-whisper, on this machine; no audio leaves it) -> wake.parse. A
@@ -34,9 +36,10 @@ is deaf while it speaks, so it never transcribes its own voice. A light hook
 icon, or a Shortcut can show listening / hearing / drafting / thinking /
 sent / saved / offline / paused.
 
-`ear.py --install` makes it a process that is always running: a macOS
-"launch agent" that starts at login and is started again if it ever stops
-(install_agent, near the bottom). `--uninstall` takes it away.
+`ear.py --install` makes it a process that is always running: a small app
+("The Ear", so macOS has something to grant the microphone to) and a macOS
+"launch agent" that opens it at login and again if it ever stops
+(install_agent, near the bottom). `--uninstall` takes both away.
 
 Run `ear.py --dry-run` first: it listens and prints transcripts without a
 server, which is the whole first test. README.md has the install.
@@ -59,6 +62,7 @@ import plistlib
 import queue
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -583,32 +587,62 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
 # ---------------------------------------------------------------------------
 
 AGENT_LABEL = "org.exocortex.ear"
+APP_NAME = "The Ear"
 
 
-def agent_plist(python: str, script: str, arguments: list, environment: dict, log: str) -> dict:
-    """The launch agent's description, as launchd reads it: what to run,
-    with which settings, and to keep it running. The url and secret travel
-    as environment settings in this file (readable by this user only), not
-    on the command line, where any program on the machine could see them."""
+def app_info(executable: str) -> dict:
+    """The app's description of itself, as macOS reads it. The one line
+    that matters is the microphone sentence: macOS will only ask "may this
+    use the microphone?" for an app that says why it wants it. A bare
+    script run in the background is never asked, and is handed silence."""
+    return {
+        "CFBundleIdentifier": AGENT_LABEL,
+        "CFBundleName": APP_NAME,
+        "CFBundleDisplayName": APP_NAME,
+        "CFBundleExecutable": executable,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "1",
+        "LSUIElement": True,     # no Dock icon: it is a listener, not a place to click
+        "NSMicrophoneUsageDescription":
+            "The Ear listens so that what you say out loud becomes a journal entry. "
+            "The sound is turned into text on this Mac and never leaves it.",
+    }
+
+
+def launcher_script(python: str, script: str, arguments: list, environment: dict, log: str) -> str:
+    """The app's one program: a few lines of shell that set the url and
+    secret and then become the ear. The secret lives in this file (readable
+    by this user only), not on a command line any program could list."""
+    settings = {**environment, "PYTHONUNBUFFERED": "1",
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"}
+    lines = ["#!/bin/sh"]
+    lines += [f"export {name}={shlex.quote(value)}" for name, value in settings.items()]
+    command = " ".join(shlex.quote(part) for part in [python, script] + list(arguments))
+    lines.append(f"exec {command} >> {shlex.quote(log)} 2>&1")
+    return "\n".join(lines) + "\n"
+
+
+def agent_plist(app_path: str) -> dict:
+    """The launch agent's description, as launchd reads it: open the app at
+    login, wait for it, and open it again if it ever stops. It goes through
+    `open` so that macOS sees the app, and not launchd, as the one asking
+    for the microphone."""
     return {
         "Label": AGENT_LABEL,
-        "ProgramArguments": [python, script] + list(arguments),
-        "EnvironmentVariables": {**environment, "PYTHONUNBUFFERED": "1",
-                                 "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"},
+        "ProgramArguments": ["/usr/bin/open", "-W", "-g", app_path],   # -W wait for it, -g don't steal the screen
         "RunAtLoad": True,              # start at login
         "KeepAlive": True,              # start again if it ever stops
         "ThrottleInterval": 15,         # but not more than once every 15 seconds
         "ProcessType": "Interactive",   # it shows a window and listens live: don't throttle it
         "LimitLoadToSessionType": "Aqua",   # only in a logged-in desktop session, where the mic and screen are
-        "StandardOutPath": log,
-        "StandardErrorPath": log,
     }
 
 
 def carried_arguments(argv: list) -> list:
-    """The command line to run the agent with: what was typed, minus the
-    install switch itself and minus the url and secret (those go in the
-    agent's environment, see agent_plist)."""
+    """The command line to run the installed ear with: what was typed, minus
+    the install switch itself and minus the url and secret (those go in the
+    launcher's settings, see launcher_script)."""
     kept, skip = [], False
     for argument in argv:
         if skip:
@@ -622,37 +656,81 @@ def carried_arguments(argv: list) -> list:
     return kept
 
 
+def stop_running(home: pathlib.Path):
+    """Stop the ear that is running now, if one is. listen() writes its
+    process number to ear.pid; before trusting an old number, check that
+    the process with it really is an ear."""
+    pid_file = home / "ear.pid"
+    try:
+        pid = int(pid_file.read_text().strip())
+    except (OSError, ValueError):
+        return
+    running = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+    if "ear.py" in running:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    pid_file.unlink(missing_ok=True)
+
+
+def _agent_paths():
+    plist_path = pathlib.Path("~/Library/LaunchAgents").expanduser() / f"{AGENT_LABEL}.plist"
+    app_path = pathlib.Path("~/Applications").expanduser() / f"{APP_NAME}.app"
+    return plist_path, app_path
+
+
 def install_agent(args, argv: list) -> int:
-    """Make the ear a process that is always running: write the launch
-    agent and start it now. Running it again replaces the old one."""
+    """Make the ear a process that is always running: build the little app,
+    write the launch agent that keeps it open, and start it now. Running
+    this again replaces the old one."""
     if sys.platform != "darwin":
-        print("--install sets up a macOS launch agent; this machine isn't a Mac.", file=sys.stderr)
+        print("--install sets up a macOS app and launch agent; this machine isn't a Mac.", file=sys.stderr)
         return 1
     home = state_dir()
     log = home / "ear.log"
-    plist_path = pathlib.Path("~/Library/LaunchAgents").expanduser() / f"{AGENT_LABEL}.plist"
-    plist_path.parent.mkdir(parents=True, exist_ok=True)
-    plist = agent_plist(sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv),
-                        {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log))
-    plist_path.touch(mode=0o600)
-    plist_path.chmod(0o600)
-    plist_path.write_bytes(plistlib.dumps(plist))
+    plist_path, app_path = _agent_paths()
     domain = f"gui/{os.getuid()}"
     subprocess.run(["launchctl", "bootout", f"{domain}/{AGENT_LABEL}"], capture_output=True)   # the old one, if any
+    stop_running(home)
+
+    # The app: a folder macOS treats as one thing, holding its description
+    # and the launcher. Built fresh each time so old settings never linger.
+    shutil.rmtree(app_path, ignore_errors=True)
+    (app_path / "Contents" / "MacOS").mkdir(parents=True)
+    (app_path / "Contents" / "Info.plist").write_bytes(plistlib.dumps(app_info("ear")))
+    launcher = app_path / "Contents" / "MacOS" / "ear"
+    launcher.touch(mode=0o700)
+    launcher.write_text(launcher_script(
+        sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv),
+        {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log)))
+    launcher.chmod(0o700)
+    # Sign it "ad hoc" (no certificate, just a seal) where the tool exists:
+    # macOS remembers a permission against the seal, so it is asked once
+    # and not again after every reinstall of identical contents.
+    if shutil.which("codesign"):
+        subprocess.run(["codesign", "--force", "--sign", "-", str(app_path)], capture_output=True)
+
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    plist_path.write_bytes(plistlib.dumps(agent_plist(str(app_path))))
     started = subprocess.run(["launchctl", "bootstrap", domain, str(plist_path)], capture_output=True, text=True)
     if started.returncode != 0:
         print(f"launchd would not start it: {started.stderr.strip() or started.stdout.strip()}", file=sys.stderr)
         return 1
     print(f"The ear is installed and running. It starts at login and restarts itself.\n"
+          f"  macOS should now ask whether \"{APP_NAME}\" may use the microphone: allow it.\n"
+          f"  (later: System Settings > Privacy & Security > Microphone > {APP_NAME})\n"
           f"  what it is doing:  tail -f {log}\n"
           f"  stop for good:     ./venv/bin/python3 ear.py --uninstall")
     return 0
 
 
 def uninstall_agent() -> int:
-    plist_path = pathlib.Path("~/Library/LaunchAgents").expanduser() / f"{AGENT_LABEL}.plist"
+    plist_path, app_path = _agent_paths()
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT_LABEL}"], capture_output=True)
+    stop_running(state_dir())
     plist_path.unlink(missing_ok=True)
+    shutil.rmtree(app_path, ignore_errors=True)
     print("The ear is stopped and will not start at login.")
     return 0
 
@@ -662,6 +740,7 @@ def listen(args):
 
     home = state_dir()
     paused_flag = home / "paused"
+    (home / "ear.pid").write_text(str(os.getpid()))    # so --install / --uninstall can stop this one
     ear = Ear(args, home)
     if args.window:
         open_window(ear, args, home)

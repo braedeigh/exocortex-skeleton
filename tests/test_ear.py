@@ -649,15 +649,21 @@ def test_a_popup_closed_by_hand_stays_away_for_that_entry_and_returns_for_the_ne
 
 # ---- always running: the launch agent ---------------------------------------
 
-def test_the_launch_agent_keeps_the_secret_out_of_the_command_line():
-    typed = ["--url", "https://exo", "--secret", "s3cret", "--voice", "Ava", "--install", "--device", "2"]
+def test_the_installed_ear_is_an_app_that_asks_for_the_microphone_and_hides_the_secret():
+    typed = ["--url", "https://exo", "--secret", "s3cret", "--voice", "Ava Premium", "--install", "--device", "2"]
     arguments = ear_tool.carried_arguments(typed)
-    assert arguments == ["--voice", "Ava", "--device", "2"]
-    plist = ear_tool.agent_plist("/venv/python3", "/ear/ear.py", arguments,
-                                 {"EXO_EAR_URL": "https://exo", "EXO_EAR_SECRET": "s3cret"}, "/log")
-    assert plist["ProgramArguments"] == ["/venv/python3", "/ear/ear.py", "--voice", "Ava", "--device", "2"]
-    assert "s3cret" not in " ".join(plist["ProgramArguments"])
-    assert plist["EnvironmentVariables"]["EXO_EAR_SECRET"] == "s3cret"
+    assert arguments == ["--voice", "Ava Premium", "--device", "2"]
+    launcher = ear_tool.launcher_script("/venv/python3", "/ear folder/ear.py", arguments,
+                                        {"EXO_EAR_URL": "https://exo", "EXO_EAR_SECRET": "s3cret"}, "/logs/ear.log")
+    # the launcher is real shell: run it with `exec` swapped for `echo` and read what it would start
+    import subprocess
+    shown = subprocess.run(["sh", "-c", launcher.replace("exec ", "echo \"$EXO_EAR_SECRET\" ").replace(">> /logs/ear.log 2>&1", "")],
+                           capture_output=True, text=True).stdout.split()
+    assert shown == ["s3cret", "/venv/python3", "/ear", "folder/ear.py", "--voice", "Ava", "Premium", "--device", "2"]
+    assert "'/ear folder/ear.py'" in launcher and "'Ava Premium'" in launcher, "spaces survive as one argument"
+    assert "s3cret" not in launcher.splitlines()[-1], "the secret is a setting, never on the command line"
+    assert ear_tool.app_info("ear")["NSMicrophoneUsageDescription"], "without this macOS hands over silence and never asks"
+    plist = ear_tool.agent_plist("/Users/x/Applications/The Ear.app")
+    assert plist["ProgramArguments"][0] == "/usr/bin/open" and plist["ProgramArguments"][-1].endswith("The Ear.app")
     assert plist["RunAtLoad"] and plist["KeepAlive"], "starts at login and comes back if it stops"
-    # and the ear reads the url and secret back from that environment
-    assert __import__("plistlib").loads(__import__("plistlib").dumps(plist)) == plist
+    assert "s3cret" not in str(plist)

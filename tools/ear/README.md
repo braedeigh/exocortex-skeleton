@@ -78,15 +78,19 @@ Whisper transcribes a finished stretch of speech.
 ./venv/bin/python3 ear.py --url https://… --secret … --install
 ```
 
-writes a macOS launch agent (`~/Library/LaunchAgents/org.exocortex.ear.plist`)
-and starts it. From then on the ear starts when you log in and is started
+builds a small app, `~/Applications/The Ear.app`, and a macOS launch agent
+(`~/Library/LaunchAgents/org.exocortex.ear.plist`) that opens it at login and
 again if it ever stops; nothing to keep open. Any other options you pass
 (`--voice`, `--light`, `--device`) are kept. What it is doing is in
-`~/.local/share/exo-ear/ear.log`. `ear.py --uninstall` stops it for good.
+`~/.local/share/exo-ear/ear.log`. `ear.py --uninstall` stops it and removes
+both.
 
-The first time it runs this way macOS should ask again for the microphone,
-because it is no longer Terminal that is listening. If it is never asked and
-never allowed, the ear says out loud that it can't hear, and the log says why.
+It is an app because of the microphone. macOS only asks "may this use the
+microphone?" for an app; a script run in the background is never asked and
+is handed silence instead (this is what happened on the first install). The
+first time The Ear runs, macOS asks: allow it. Later it is under System
+Settings > Privacy & Security > Microphone. If the ear is ever getting pure
+silence it says so out loud, and the log says why.
 
 ## The light
 
