@@ -20,7 +20,10 @@ No microphone, no Whisper: frames are synthetic, the network is a fake.
 """
 import json
 import math
-from datetime import datetime
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
 
 import pytest
 from flask import Flask
@@ -30,6 +33,8 @@ from routes import ear as ear_route
 from tools.ear import draft as drafting
 from tools.ear import ear as ear_tool
 from tools.ear import lifx_light, segmenter, wake
+from tools.ear import popup as ear_popup
+from tools.ear import window as ear_window
 from tools.stream import stream
 
 FRAME = int(16000 * 0.03)
@@ -472,3 +477,187 @@ def test_a_hey_exo_command_is_answered_at_once_without_touching_the_draft(ear):
     assert payload["kind"] == "command" and payload["text"] == "what time is it"
     assert ear.say.said == ["I heard the bread rose."]
     assert ear.draft.pending and ear.draft.text == "First thought of the morning."
+
+
+# ---- the window: what the page is told, read back through its own doors ------
+
+@pytest.fixture
+def windowed(ear):
+    """The ear with a real window server on a free port; `look()` reads the
+    picture the way the page and the pop-up do, over HTTP."""
+    ear.window = ear_window.Window(ear.actions.put, port=0, device="kitchen-mac")
+    ear.popup = object()        # stands in for the pop-up process, so no browser is opened
+
+    def look(door="/state", key=None, method="GET"):
+        address = ear.window.url.replace("/?k=", f"{door}?k=").replace(ear.window.key, key or ear.window.key)
+        request = urllib.request.Request(address, method=method, data=b"" if method == "POST" else None)
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.loads(response.read().decode())
+
+    ear.look = look
+    yield ear
+    ear.window.close()
+
+
+def test_the_window_shows_words_as_not_sent_until_the_entry_is_in_the_journal(windowed):
+    ear = windowed
+    ear.handle_utterance("Today the bread finally rose.", now=10.0)
+    ear.handle_utterance("It was the warmer kitchen.", now=14.0)
+    picture = ear.look()
+    assert picture["draft"]["text"] == "Today the bread finally rose. It was the warmer kitchen."
+    assert picture["draft"]["saves_at"] > time.time(), "the page counts down to the quiet save"
+    assert picture["entries"] == [], "nothing is claimed as sent while it is still a draft"
+
+    ear.handle_utterance("send it", now=20.0)
+    picture = ear.look()
+    assert picture["draft"] == {"text": "", "saves_at": None}
+    (entry,) = picture["entries"]
+    assert (entry["status"], entry["card"], entry["closed_by"]) == ("sent", "x", "command")
+    assert entry["reply"] == "I heard the bread rose." and picture["state"] == "sent"
+
+
+def test_the_window_says_so_when_an_entry_is_only_kept_on_this_machine(windowed, tmp_path):
+    ear = windowed
+    ear.sender.spool = tmp_path / "spool.jsonl"
+    took = ear.sender.send
+    ear.sender.send = lambda payload, timeout=None: ear.sender.spool.write_text("kept\n") and None
+    ear.handle_utterance("The server is asleep.", now=1.0)
+    ear.tick(100.0)                                   # a minute of quiet closes it
+    assert [e["status"] for e in ear.look()["entries"]] == ["waiting"]
+    assert ear.look()["state"] == "offline"
+
+    def back(payload, timeout=None):                  # the server is back; the spool drains first
+        ear.sender.spool.unlink()
+        return took(payload, timeout)
+    ear.sender.send = back
+    ear.handle_utterance("And now it's awake.", now=200.0)
+    ear.tick(300.0)
+    assert [e["status"] for e in ear.look()["entries"]] == ["sent", "sent"], "the kept one went through too"
+
+
+def test_the_window_follows_the_keeper_from_thinking_to_its_reply(windowed):
+    ear = windowed
+    shown = ear.window.add_entry(kind="note", text="A long thought.", closed_by="command")
+    ear.window.update_entry(shown, status="sent", awaiting=True)
+    answers = iter([{"done": False}, {"done": True, "reply": "The kitchen was kind today."}])
+    seen = []
+
+    def poll(pending, device):
+        seen.append(ear.look()["entries"][0]["awaiting"])
+        return next(answers)
+    ear.sender.poll_reply = poll
+    clock = iter(range(0, 1000, 2))
+    ear.await_reply({"conv": "c", "offset": 5, "card": "k"}, sleep=lambda s: None, clock=lambda: next(clock), shown=shown)
+    (entry,) = ear.look()["entries"]
+    assert seen == [True, True] and entry["awaiting"] is False
+    assert entry["reply"] == "The kitchen was kind today."
+
+
+def test_the_send_and_pause_buttons_do_what_saying_it_does(windowed, tmp_path):
+    ear = windowed
+    paused_flag = tmp_path / "paused"
+    ear.handle_utterance("Sent by a tap, not a phrase.", now=5.0)
+    assert ear.look("/do/send", method="POST") == {"ok": True}
+    assert ear.sender.sent == [], "the button only asks; the listening loop does it"
+    ear.do_actions(6.0, paused_flag)
+    payload, _timeout = ear.sender.sent[0]
+    assert (payload["text"], payload["closed_by"]) == ("Sent by a tap, not a phrase.", "command")
+    ear.look("/do/pause", method="POST")
+    ear.do_actions(7.0, paused_flag)
+    assert paused_flag.exists()
+    ear.look("/do/resume", method="POST")
+    ear.do_actions(8.0, paused_flag)
+    assert not paused_flag.exists()
+
+
+def test_the_window_refuses_anyone_without_its_key(windowed):
+    for door, method in (("/state", "GET"), ("/", "GET"), ("/events", "GET"), ("/do/send", "POST")):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            windowed.look(door, key="not-the-key", method=method)
+        assert refused.value.code == 403
+    assert windowed.actions.empty(), "a refused button press never reaches the ear"
+
+
+def test_an_open_page_is_sent_the_picture_at_once_and_again_on_every_change(windowed):
+    ear = windowed
+    stream = urllib.request.urlopen(ear.window.url.replace("/?k=", "/events?k="), timeout=5)
+
+    def next_picture():
+        while True:
+            line = stream.readline().decode()
+            if line.startswith("data: "):
+                return json.loads(line[6:])
+    try:
+        assert next_picture()["draft"]["text"] == ""
+        assert ear.window.watched()
+        ear.handle_utterance("Live, as I say it.", now=1.0)
+        assert next_picture()["draft"]["text"] == "Live, as I say it."
+    finally:
+        stream.close()
+
+
+def test_the_window_reopens_on_todays_entries_with_where_each_one_is(tmp_path):
+    today = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0)
+    lines = [
+        {"heard_at": (today - timedelta(days=1)).isoformat(), "kind": "note", "text": "yesterday", "sent": True},
+        {"heard_at": today.isoformat(), "kind": "note", "text": "went in", "sent": True, "closed_by": "silence"},
+        {"heard_at": today.isoformat(), "kind": "note", "text": "was offline", "sent": False},
+        {"heard_at": today.isoformat(), "kind": "note", "text": "refused", "sent": False, "refused": True},
+    ]
+    log = tmp_path / "heard.jsonl"
+    log.write_text("\n".join(json.dumps(line) for line in lines) + "\nnot json\n")
+    spool = tmp_path / "spool.jsonl"
+    spool.write_text("{}\n")
+    assert [(e["text"], e["status"]) for e in ear_tool.earlier_entries(log, spool)] == [
+        ("went in", "sent"), ("was offline", "waiting"), ("refused", "refused")]
+    spool.unlink()          # the spool drained since: the offline one is in the journal now
+    assert [e["status"] for e in ear_tool.earlier_entries(log, spool)] == ["sent", "sent", "refused"]
+
+
+# ---- the pop-up: when it comes up and when it puts itself away ---------------
+
+def test_the_popup_comes_up_for_an_entry_and_goes_away_after_it_is_settled():
+    popper = ear_popup.Popper(linger_seconds=20)
+    quiet = {"draft": {"text": ""}, "entries": [{"n": 3, "status": "sent", "awaiting": False}]}
+    assert popper.feed(quiet, 0.0) is None, "entries from before it started don't pop it"
+    talking = {"draft": {"text": "Hello"}, "entries": quiet["entries"]}
+    assert popper.feed(talking, 1.0) == "show"
+    assert popper.feed(talking, 50.0) is None, "it stays for as long as the entry is open"
+    thinking = {"draft": {"text": ""}, "entries": quiet["entries"] + [{"n": 4, "status": "sent", "awaiting": True}]}
+    assert popper.feed(thinking, 51.0) is None
+    assert popper.feed(thinking, 79.0) is None, "and while the Keeper thinks (it is asked every moment, as here)"
+    answered = {"draft": {"text": ""}, "entries": quiet["entries"] + [{"n": 4, "status": "sent", "awaiting": False}]}
+    assert popper.feed(answered, 80.0) is None, "time to read the reply"
+    assert popper.feed(answered, 98.0) is None
+    assert popper.feed(answered, 100.0) == "hide"
+    # an entry that closes before the pop-up ever saw its draft still pops it
+    command = {"draft": {"text": ""}, "entries": answered["entries"] + [{"n": 5, "status": "sent", "awaiting": False}]}
+    assert popper.feed(command, 200.0) == "show"
+
+
+def test_a_popup_closed_by_hand_stays_away_for_that_entry_and_returns_for_the_next():
+    popper = ear_popup.Popper(linger_seconds=20)
+    talking = {"draft": {"text": "Hello"}, "entries": []}
+    quiet = {"draft": {"text": ""}, "entries": []}
+    popper.feed(quiet, 0.0)
+    assert popper.feed(talking, 1.0) == "show"
+    popper.dismiss()
+    assert popper.feed(talking, 2.0) is None and popper.feed(talking, 30.0) is None
+    assert popper.feed(quiet, 31.0) is None
+    assert popper.feed(talking, 40.0) == "show"
+
+
+# ---- always running: the launch agent ---------------------------------------
+
+def test_the_launch_agent_keeps_the_secret_out_of_the_command_line():
+    typed = ["--url", "https://exo", "--secret", "s3cret", "--voice", "Ava", "--install", "--device", "2"]
+    arguments = ear_tool.carried_arguments(typed)
+    assert arguments == ["--voice", "Ava", "--device", "2"]
+    plist = ear_tool.agent_plist("/venv/python3", "/ear/ear.py", arguments,
+                                 {"EXO_EAR_URL": "https://exo", "EXO_EAR_SECRET": "s3cret"}, "/log")
+    assert plist["ProgramArguments"] == ["/venv/python3", "/ear/ear.py", "--voice", "Ava", "--device", "2"]
+    assert "s3cret" not in " ".join(plist["ProgramArguments"])
+    assert plist["EnvironmentVariables"]["EXO_EAR_SECRET"] == "s3cret"
+    assert plist["RunAtLoad"] and plist["KeepAlive"], "starts at login and comes back if it stops"
+    # and the ear reads the url and secret back from that environment
+    assert __import__("plistlib").loads(__import__("plistlib").dumps(plist)) == plist

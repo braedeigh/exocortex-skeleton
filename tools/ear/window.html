@@ -1,0 +1,250 @@
+<!doctype html>
+<!--
+  The ear's window — the page window.py serves on the listening machine.
+
+  It shows three things, top to bottom: what the ear is doing right now (the
+  dot and one word), the entry being spoken (large, with how long until it
+  saves on its own), and every finished entry with whether it is in the
+  journal yet and what the Keeper said back.
+
+  No build step and no libraries: window.py reads this file and serves it
+  as-is. The page keeps one request open to /events and redraws from the
+  whole picture each time the ear pushes one (see window.py for why it is
+  the whole picture). The buttons POST to /do/<action>.
+
+  The colours are the app's own two palettes — lavender-grey by day
+  (postDawn), indigo by night (twilight), following the Mac's light/dark
+  setting — and the state colours match the bulb in lifx_light.py, so the
+  dot on the screen and the light in the room say the same thing.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The ear</title>
+<style>
+  :root {
+    --bg: #aba3b2; --card: #b8b1c2; --text: #1a1815; --secondary: #2a2522;
+    --muted: rgba(30, 25, 20, 0.62); --border: #888391; --accent: #5b3fa0;
+    --on-accent: #ffffff;
+    --listening: #6b6474; --hearing: #1f6fb5; --drafting: #1f7d74; --heard: #7a3fb0;
+    --thinking: #a0338f; --sent: #23783a; --saved: #96600a; --offline: #b3312b; --paused: #6b6474;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14101e; --card: #1e1830; --text: #ddd0e8; --secondary: rgba(200, 185, 220, 0.82);
+      --muted: rgba(170, 155, 190, 0.66); --border: #2e2545; --accent: #a58be0;
+      --on-accent: #14101e;
+      --listening: #8d8499; --hearing: #5aa9e6; --drafting: #4fc2b4; --heard: #b98be8;
+      --thinking: #e07fd0; --sent: #63c57a; --saved: #e0a84a; --offline: #f0766e; --paused: #8d8499;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  /* The top line: the dot and one word say what the ear is doing. */
+  header { display: flex; align-items: center; gap: 16px; min-height: 40px; margin-bottom: 24px; }
+  .dot {
+    width: 14px; height: 14px; border-radius: 50%; flex: none;
+    background: var(--now); box-shadow: 0 0 0 6px color-mix(in srgb, var(--now) 22%, transparent);
+    transition: background 300ms ease, box-shadow 300ms ease;
+  }
+  .dot.breathing { animation: breathe 1400ms ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(1.35); opacity: 0.75; } }
+  @media (prefers-reduced-motion: reduce) { .dot.breathing { animation: none; } }
+  .now { flex: 1; }
+  .now strong { display: block; font-size: 18px; font-weight: 600; line-height: 1.3; }
+  .now span { font-size: 14px; color: var(--muted); }
+
+  button {
+    font: inherit; font-size: 15px; font-weight: 600; min-height: 40px; padding: 0 16px;
+    border-radius: 10px; cursor: pointer; transition: opacity 160ms ease, transform 160ms ease;
+    white-space: nowrap; flex: none;
+  }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .quiet { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  .primary { background: var(--accent); color: var(--on-accent); border: 1px solid transparent; }
+
+  /* The entry being spoken: the largest thing on the page. */
+  .draft {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 24px; margin-bottom: 48px;
+  }
+  .draft p { margin: 0; font-size: 22px; line-height: 1.45; min-height: 64px; white-space: pre-wrap; }
+  .draft p.empty { color: var(--muted); }
+  .draft footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    margin-top: 24px; min-height: 40px;
+  }
+  .draft footer span { font-size: 14px; color: var(--secondary); }
+
+  /* Finished entries, newest first. */
+  h2 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 16px; letter-spacing: 0.02em; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { padding: 16px 0; border-top: 1px solid var(--border); animation: arrive 320ms ease; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+  li .said { margin: 0 0 8px; white-space: pre-wrap; }
+  .where { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--secondary); }
+  .where i { width: 8px; height: 8px; border-radius: 50%; background: var(--mark); flex: none; }
+  .where time { color: var(--muted); margin-left: auto; white-space: nowrap; padding-left: 8px; }
+  .keeper {
+    margin: 12px 0 0; padding: 4px 0 4px 16px; border-left: 2px solid var(--accent);
+    font-size: 15px; color: var(--secondary); white-space: pre-wrap;
+  }
+  .keeper b { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .nothing { color: var(--muted); font-size: 15px; padding: 16px 0; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="dot" id="dot"></div>
+    <div class="now"><strong id="word">Connecting</strong><span id="detail"></span></div>
+    <button class="quiet" id="pause">Pause</button>
+  </header>
+
+  <section class="draft">
+    <p id="draft" class="empty"></p>
+    <footer>
+      <span id="draftNote"></span>
+      <button class="primary" id="send" disabled>Send it</button>
+    </footer>
+  </section>
+
+  <h2>Earlier</h2>
+  <ol id="entries"></ol>
+</main>
+
+<script>
+// The key from the address bar; every request to the ear carries it.
+const key = new URLSearchParams(location.search).get("k") || "";
+const at = (path) => `${path}?k=${encodeURIComponent(key)}`;
+const el = (id) => document.getElementById(id);
+
+// What each state means in plain words. The colour is the CSS variable of
+// the same name, which matches the bulb.
+const STATES = {
+  listening: ["Listening", "Start talking whenever you like."],
+  hearing:   ["Hearing you", "Keep going. Pauses are fine."],
+  heard:     ["Writing that down", "Turning what you said into words."],
+  drafting:  ["Entry open", "Say “send it” when you’re done, or just stop."],
+  thinking:  ["The Keeper is thinking", "The reply takes about half a minute."],
+  sent:      ["Sent", "It’s in the journal."],
+  saved:     ["Saved quietly", "It’s in the journal."],
+  offline:   ["Can’t reach the exocortex", "Kept on this Mac. It goes in when the server answers."],
+  paused:    ["Paused", "Nothing is being recorded."],
+  stopped:   ["The ear isn’t running", "Start it again in the Terminal."],
+};
+
+// Where a finished entry is, in plain words, and which colour marks it.
+function whereIsIt(entry, dryRun) {
+  if (dryRun) return ["Dry run. Not sent anywhere.", "listening"];
+  if (entry.status === "sending") return ["Sending…", "heard"];
+  if (entry.status === "waiting") return ["Not in the journal yet. Kept on this Mac until the server answers.", "offline"];
+  if (entry.status === "refused") return ["The server refused this one. It is not in the journal.", "offline"];
+  if (entry.awaiting) return ["In the journal. The Keeper is thinking…", "thinking"];
+  if (entry.late) return ["In the journal. The Keeper’s answer will be there when it comes.", "sent"];
+  return [entry.closed_by === "silence" ? "In the journal. Saved quietly." : "In the journal.", "sent"];
+}
+
+let picture = null;
+let connected = false;
+
+function draw() {
+  if (!picture) return;
+  const state = connected ? picture.state : "stopped";
+  const [word, detail] = STATES[state] || [state, ""];
+  el("word").textContent = word;
+  el("detail").textContent = picture.device && state === "listening" ? `${detail} This is ${picture.device}.` : detail;
+  el("dot").style.setProperty("--now", `var(--${state === "stopped" ? "paused" : state})`);
+  el("dot").classList.toggle("breathing", state === "hearing" || state === "thinking");
+
+  const paused = state === "paused";
+  el("pause").textContent = paused ? "Resume" : "Pause";
+  el("pause").disabled = !connected;
+
+  const text = picture.draft.text;
+  el("draft").textContent = text || "What you say appears here, a sentence at a time.";
+  el("draft").classList.toggle("empty", !text);
+  el("send").disabled = !text || !connected;
+  drawCountdown();
+
+  const list = el("entries");
+  const shown = picture.entries.slice().reverse();
+  // Redraw only when the entries changed, so a new one fades in once and
+  // the rest don't flicker on every state change.
+  const signature = JSON.stringify(shown) + picture.dry_run;
+  if (list.dataset.signature === signature) return;
+  const known = new Set((list.dataset.numbers || "").split(",").filter(Boolean));
+  list.dataset.signature = signature;
+  list.dataset.numbers = shown.map((entry) => entry.n).join(",");
+  list.replaceChildren();
+  if (!shown.length) {
+    const empty = document.createElement("div");
+    empty.className = "nothing";
+    empty.textContent = "Nothing yet today from this window.";
+    list.append(empty);
+    return;
+  }
+  for (const entry of shown) {
+    const item = document.createElement("li");
+    if (known.has(String(entry.n))) item.style.animation = "none";
+    const said = document.createElement("p");
+    said.className = "said";
+    said.textContent = (entry.kind === "command" ? "hey exo, " : "") + entry.text;
+    const [label, colour] = whereIsIt(entry, picture.dry_run);
+    const where = document.createElement("div");
+    where.className = "where";
+    const mark = document.createElement("i");
+    mark.style.setProperty("--mark", `var(--${colour})`);
+    const words = document.createElement("span");
+    words.textContent = label;
+    const when = document.createElement("time");
+    when.textContent = new Date(entry.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    where.append(mark, words, when);
+    item.append(said, where);
+    if (entry.reply) {
+      const reply = document.createElement("p");
+      reply.className = "keeper";
+      const who = document.createElement("b");
+      who.textContent = entry.kind === "command" ? "The ear" : "Keeper";
+      reply.append(who, entry.reply);
+      item.append(reply);
+    }
+    list.append(item);
+  }
+}
+
+// The line under the open entry: not in the journal yet, and how long until
+// a minute of quiet saves it. Redrawn every second from the save time the
+// ear sent, so the page counts down without being told each second.
+function drawCountdown() {
+  if (!picture) return;
+  const { text, saves_at: savesAt } = picture.draft;
+  if (!text) { el("draftNote").textContent = ""; return; }
+  const left = savesAt ? Math.max(0, Math.round(savesAt - Date.now() / 1000)) : null;
+  el("draftNote").textContent = left === null
+    ? "Not in the journal yet."
+    : `Not in the journal yet. Saves on its own in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`;
+}
+setInterval(drawCountdown, 1000);
+
+// One open request the ear writes the picture down. The browser reconnects
+// by itself if the ear restarts; while it is gone the page says so.
+const stream = new EventSource(at("/events"));
+stream.onmessage = (event) => { picture = JSON.parse(event.data); connected = true; draw(); };
+stream.onerror = () => { connected = false; picture = picture || { state: "stopped", draft: { text: "" }, entries: [] }; draw(); };
+
+const press = (action) => fetch(at(`/do/${action}`), { method: "POST" });
+el("send").onclick = () => press("send");
+el("pause").onclick = () => press(picture && picture.state === "paused" ? "resume" : "pause");
+</script>
+</body>
+</html>

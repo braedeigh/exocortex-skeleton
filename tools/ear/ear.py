@@ -10,13 +10,19 @@ nothing in the Flask app imports this. It touches
   draft.py       holds utterances until the entry is done: "send it" or a
                  minute of quiet (pure, tested)
   wake.py        tells a "hey exo" command from a plain thought (pure, tested)
+  window.py      the live page on this machine: the state, the entry being
+                 spoken, and whether each finished entry is in the journal
+  popup.py       that page in a small window of its own, started beside the
+                 listener; it pops up when she speaks and hides when done
   routes/ear.py  the server door it POSTs to — /api/ear/heard, shared secret
 
-and keeps three files of its own under ~/.local/share/exo-ear/:
+and keeps these files of its own under ~/.local/share/exo-ear/:
 
   heard.jsonl    every transcript, sent or not — the local copy of everything
   spool.jsonl    transcripts the server didn't take (offline); replayed later
   paused         touch this file to stop recording, remove it to resume
+  window_key     the key in the window's address, kept so an open page
+                 finds the ear again after a restart
 
 Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Whisper
 (faster-whisper, on this machine; no audio leaves it) -> wake.parse. A
@@ -27,6 +33,10 @@ is deaf while it speaks, so it never transcribes its own voice. A light hook
 (--light) runs a shell command on every state change so a bulb, a menu-bar
 icon, or a Shortcut can show listening / hearing / drafting / thinking /
 sent / saved / offline / paused.
+
+`ear.py --install` makes it a process that is always running: a macOS
+"launch agent" that starts at login and is started again if it ever stops
+(install_agent, near the bottom). `--uninstall` takes it away.
 
 Run `ear.py --dry-run` first: it listens and prints transcripts without a
 server, which is the whole first test. README.md has the install.
@@ -40,9 +50,12 @@ something and maybe have commands with hey exo that aren't just recording";
 from __future__ import annotations
 
 import argparse
+import atexit
+import importlib.util
 import json
 import os
 import pathlib
+import plistlib
 import queue
 import shlex
 import shutil
@@ -50,6 +63,7 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -91,8 +105,9 @@ class Light:
 
     HOLD_SECONDS = {"sent": 2.0, "saved": 3.0, "offline": 3.0}
 
-    def __init__(self, template: str | None):
+    def __init__(self, template: str | None, on_change=None):
         self.template = template
+        self.on_change = on_change      # called with each new state (the window listens here)
         self.state = None
         self._held_until = 0.0
 
@@ -107,6 +122,8 @@ class Light:
         self._held_until = time.monotonic() + self.HOLD_SECONDS.get(state, 0.0)
         self.state = state
         print(f"[{_clock()}] ◉ {state}", flush=True)
+        if self.on_change:
+            self.on_change(state)
         if self.template:
             try:
                 subprocess.Popen(
@@ -266,7 +283,7 @@ class Ear:
 
     def __init__(self, args, home: pathlib.Path):
         self.args = args
-        self.light = Light(args.light)
+        self.light = Light(args.light, on_change=self._show_state)
         self.heard_log = home / "heard.jsonl"
         self.transcriber = Transcriber(args.model, args.language)
         self.sender = None if args.dry_run else Sender(args.url, args.secret, home)
@@ -274,6 +291,9 @@ class Ear:
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
         self.speaking = None      # the `say` process while the ear is talking
         self.awaiting = 0         # entries the Keeper has and hasn't answered yet
+        self.window = None        # the live page (window.py); listen() opens it
+        self.popup = None         # the pop-up window's process (popup.py), when there is one
+        self.actions: "queue.Queue" = queue.Queue()   # buttons pressed in the window, done by the loop
 
     # --- state the loop asks about ---------------------------------------
 
@@ -317,6 +337,7 @@ class Ear:
             self.send_command(heard)
             return
         closed = self.draft.feed(text, now)
+        self._show_draft()
         if closed is None:
             print(f"[{_clock()}] + {text}", flush=True)
             return
@@ -331,12 +352,15 @@ class Ear:
     def send_command(self, heard: wake.Heard):
         """A "hey exo" command: sent at once, its reply spoken."""
         entry = self._log_entry(heard, closed_by=None)
+        shown = self._show_entry(heard, closed_by=None)
         if self.sender:
             reply = self.sender.send(build_payload(heard, datetime.now(), self.args.device_name, self.args.secret),
                                      timeout=self.REPLY_TIMEOUT)
             entry["sent"] = bool(reply and reply.get("ok"))
+            self._show_outcome(shown, entry, reply)
             self.light.set("sent" if entry["sent"] else "offline")
             if reply and reply.get("reply"):
+                self._show_change(shown, reply=reply["reply"])
                 self.speak(reply["reply"])
         else:
             self.speak("Got it.")
@@ -348,6 +372,8 @@ class Ear:
         heard = wake.Heard(kind="note", text=closed.text)
         print(f"[{_clock()}] entry ({closed.closed_by}): {closed.text}", flush=True)
         entry = self._log_entry(heard, closed_by=closed.closed_by)
+        self._show_draft()
+        shown = self._show_entry(heard, closed_by=closed.closed_by)
         if self.sender:
             if closed.closed_by == "command":
                 self.light.set("thinking")
@@ -355,14 +381,18 @@ class Ear:
                                     closed_by=closed.closed_by)
             reply = self.sender.send(payload, timeout=self.REPLY_TIMEOUT if closed.closed_by == "command" else None)
             entry["sent"] = bool(reply and reply.get("ok"))
+            self._show_outcome(shown, entry, reply)
             if not entry["sent"]:
                 self.light.set("offline")
             elif reply.get("pending"):
                 # The Keeper has it and is thinking; the words come later.
                 # Waited for off the loop, so she can keep talking meanwhile.
-                threading.Thread(target=self.await_reply, args=(reply["pending"],), daemon=True).start()
+                self._show_change(shown, awaiting=True)
+                threading.Thread(target=self.await_reply, args=(reply["pending"],),
+                                 kwargs={"shown": shown}, daemon=True).start()
             elif closed.closed_by == "command":
                 self.light.set("sent")
+                self._show_change(shown, reply=reply.get("reply") or "")
                 self.speak(reply.get("reply") or "Saved.")
             else:
                 self.light.set("saved")
@@ -372,7 +402,7 @@ class Ear:
                 self.speak("Got it.")
         self._write_log(entry)
 
-    def await_reply(self, pending: dict, sleep=time.sleep, clock=time.monotonic):
+    def await_reply(self, pending: dict, sleep=time.sleep, clock=time.monotonic, shown=None):
         """Poll the reply door until the Keeper has answered, then speak it.
         Gives up out loud after KEEPER_WAIT so the loop always closes; the
         reply still lands in the journal when it comes. While this runs the
@@ -391,9 +421,11 @@ class Ear:
                 if answer.get("done"):
                     reply = answer.get("reply") or "Saved."
                     print(f"[{_clock()}] keeper: {reply}", flush=True)
+                    self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
                     self.light.set("sent")
                     self.speak(reply)
                     return
+            self._show_change(shown, awaiting=False, late=True)
             self.light.set("sent")
             self.speak("The Keeper is still thinking. The answer will be in the journal.")
         finally:
@@ -402,6 +434,73 @@ class Ear:
     def speak(self, text: str):
         if self.args.speak:
             self.speaking = _say(text, self.args.voice)
+
+    # --- the window ----------------------------------------------------------
+    # Tell the live page (window.py) what just happened. Every one of these
+    # does nothing when no window is open, so the ear runs the same without it.
+
+    def _show_state(self, state: str):
+        if self.window:
+            self.window.set_state(state)
+
+    def _show_draft(self):
+        """The entry being spoken, and the clock time a minute of quiet
+        will save it. Called after every utterance and when an entry closes."""
+        if self.window:
+            saves_at = time.time() + self.draft.timeout_seconds if self.draft.pending else None
+            self.window.set_draft(self.draft.text, saves_at)
+            # Without the pop-up window (popup.py needs pywebview), the next
+            # best thing: open the page in the browser when she starts an
+            # entry and no page is open on it.
+            if self.draft.pending and self.popup is None and not self.window.watched():
+                webbrowser.open(self.window.url)
+
+    def _show_entry(self, heard: wake.Heard, closed_by: str | None):
+        """Put a finished entry in the window's list, marked as on its way.
+        Returns its number there (None with no window) for the calls below."""
+        if not self.window:
+            return None
+        return self.window.add_entry(kind=heard.kind, text=heard.text, closed_by=closed_by)
+
+    def _show_change(self, shown, **fields):
+        if self.window and shown is not None:
+            self.window.update_entry(shown, **fields)
+
+    def _show_outcome(self, shown, entry: dict, reply):
+        """Say where the entry ended up: in the journal, kept on this machine
+        because the server didn't answer, or refused. The same answer goes
+        in the local log, so the window can say it again after a restart."""
+        if reply is None:
+            status = "waiting"
+        elif not reply.get("ok"):
+            status = "refused"
+            entry["refused"] = True
+        else:
+            status = "sent"
+        self._show_change(shown, status=status, card=(reply or {}).get("id"))
+        # A send that got through pushed the kept ones through first (see
+        # Sender.send), so an empty spool means nothing is waiting any more.
+        spool = getattr(self.sender, "spool", None)
+        if self.window and status == "sent" and spool is not None and not spool.exists():
+            self.window.settle_waiting()
+
+    def do_actions(self, now: float, paused_flag: pathlib.Path):
+        """Do what was pressed in the window. The page's requests arrive on
+        another thread, so they are only queued there; the loop calls this
+        every frame and the draft is only ever touched from the loop."""
+        while True:
+            try:
+                action = self.actions.get_nowait()
+            except queue.Empty:
+                return
+            if action == "send":
+                closed = self.draft.close_now(now)
+                if closed:
+                    self.send_entry(closed)
+            elif action == "pause":
+                paused_flag.touch()
+            elif action == "resume":
+                paused_flag.unlink(missing_ok=True)
 
     # --- the local record ----------------------------------------------------
 
@@ -417,12 +516,155 @@ class Ear:
             fh.write(json.dumps(entry) + "\n")
 
 
+def earlier_entries(heard_log: pathlib.Path, spool: pathlib.Path, limit: int = 20) -> list:
+    """Today's entries from the local log, shaped for the window, so a
+    restart doesn't open on an empty page. Where each one is comes from the
+    log line, with one inference: a line marked unsent counts as in the
+    journal once the spool is empty, because the spool is the only place an
+    unsent entry waits and it is replayed whole, in order."""
+    if not heard_log.exists():
+        return []
+    today = datetime.now().date().isoformat()
+    nothing_waiting = not spool.exists()
+    entries = []
+    for line in heard_log.read_text().splitlines():
+        try:
+            logged = json.loads(line)
+            heard_at = datetime.fromisoformat(logged["heard_at"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not logged.get("text") or heard_at.date().isoformat() != today:
+            continue
+        if logged.get("refused"):
+            status = "refused"
+        elif logged.get("sent") or nothing_waiting:
+            status = "sent"
+        else:
+            status = "waiting"
+        entries.append({"kind": logged.get("kind", "note"), "text": logged["text"],
+                        "closed_by": logged.get("closed_by"), "status": status, "at": heard_at.timestamp()})
+    return entries[-limit:]
+
+
+def open_window(ear: "Ear", args, home: pathlib.Path):
+    """Start the live page and bring it up in the browser.
+
+    The key in its address is kept in a file only this user can read, so the
+    address is the same every run and a page left open from last time finds
+    the ear again by itself. That is also why the browser is only opened if
+    no page has connected after a few seconds: otherwise every restart would
+    leave one more tab."""
+    import window as windows   # here, not at the top: the tests' Ear never opens one
+
+    key_file = home / "window_key"
+    if not key_file.exists():
+        key_file.touch(mode=0o600)
+        key_file.write_text(windows.secrets.token_urlsafe(16))
+    ear.window = windows.Window(ear.actions.put, port=args.window_port, device=args.device_name,
+                                dry_run=args.dry_run, key=key_file.read_text().strip())
+    if not args.dry_run:
+        for entry in earlier_entries(ear.heard_log, home / "spool.jsonl"):
+            ear.window.add_entry(**entry)
+    print(f"window: {ear.window.url}", flush=True)
+    # The pop-up is a second process (popup.py) showing this page in a
+    # window of its own, hidden until she speaks. It needs pywebview; where
+    # that isn't installed the page opens in the browser instead (_show_draft).
+    if importlib.util.find_spec("webview"):
+        ear.popup = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "popup.py"),
+                                      ear.window.url])
+        atexit.register(ear.popup.terminate)
+    else:
+        print("  (pywebview isn't installed, so the window opens in the browser; "
+              "`./venv/bin/pip install -r requirements.txt` adds the pop-up)", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Always running: a macOS launch agent.
+# ---------------------------------------------------------------------------
+
+AGENT_LABEL = "org.exocortex.ear"
+
+
+def agent_plist(python: str, script: str, arguments: list, environment: dict, log: str) -> dict:
+    """The launch agent's description, as launchd reads it: what to run,
+    with which settings, and to keep it running. The url and secret travel
+    as environment settings in this file (readable by this user only), not
+    on the command line, where any program on the machine could see them."""
+    return {
+        "Label": AGENT_LABEL,
+        "ProgramArguments": [python, script] + list(arguments),
+        "EnvironmentVariables": {**environment, "PYTHONUNBUFFERED": "1",
+                                 "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"},
+        "RunAtLoad": True,              # start at login
+        "KeepAlive": True,              # start again if it ever stops
+        "ThrottleInterval": 15,         # but not more than once every 15 seconds
+        "ProcessType": "Interactive",   # it shows a window and listens live: don't throttle it
+        "LimitLoadToSessionType": "Aqua",   # only in a logged-in desktop session, where the mic and screen are
+        "StandardOutPath": log,
+        "StandardErrorPath": log,
+    }
+
+
+def carried_arguments(argv: list) -> list:
+    """The command line to run the agent with: what was typed, minus the
+    install switch itself and minus the url and secret (those go in the
+    agent's environment, see agent_plist)."""
+    kept, skip = [], False
+    for argument in argv:
+        if skip:
+            skip = False
+        elif argument in ("--url", "--secret"):
+            skip = True
+        elif argument == "--install" or argument.startswith(("--url=", "--secret=")):
+            continue
+        else:
+            kept.append(argument)
+    return kept
+
+
+def install_agent(args, argv: list) -> int:
+    """Make the ear a process that is always running: write the launch
+    agent and start it now. Running it again replaces the old one."""
+    if sys.platform != "darwin":
+        print("--install sets up a macOS launch agent; this machine isn't a Mac.", file=sys.stderr)
+        return 1
+    home = state_dir()
+    log = home / "ear.log"
+    plist_path = pathlib.Path("~/Library/LaunchAgents").expanduser() / f"{AGENT_LABEL}.plist"
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    plist = agent_plist(sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv),
+                        {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log))
+    plist_path.touch(mode=0o600)
+    plist_path.chmod(0o600)
+    plist_path.write_bytes(plistlib.dumps(plist))
+    domain = f"gui/{os.getuid()}"
+    subprocess.run(["launchctl", "bootout", f"{domain}/{AGENT_LABEL}"], capture_output=True)   # the old one, if any
+    started = subprocess.run(["launchctl", "bootstrap", domain, str(plist_path)], capture_output=True, text=True)
+    if started.returncode != 0:
+        print(f"launchd would not start it: {started.stderr.strip() or started.stdout.strip()}", file=sys.stderr)
+        return 1
+    print(f"The ear is installed and running. It starts at login and restarts itself.\n"
+          f"  what it is doing:  tail -f {log}\n"
+          f"  stop for good:     ./venv/bin/python3 ear.py --uninstall")
+    return 0
+
+
+def uninstall_agent() -> int:
+    plist_path = pathlib.Path("~/Library/LaunchAgents").expanduser() / f"{AGENT_LABEL}.plist"
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT_LABEL}"], capture_output=True)
+    plist_path.unlink(missing_ok=True)
+    print("The ear is stopped and will not start at login.")
+    return 0
+
+
 def listen(args):
     import sounddevice as sd
 
     home = state_dir()
     paused_flag = home / "paused"
     ear = Ear(args, home)
+    if args.window:
+        open_window(ear, args, home)
     if ear.sender:
         replayed = ear.sender.replay()
         if replayed:
@@ -445,6 +687,13 @@ def listen(args):
         threshold = args.threshold
         if threshold is None:
             sample = [frames.get() for _ in range(int(1.5 / FRAME_SECONDS))]
+            # A microphone macOS hasn't allowed doesn't fail: it hands over
+            # perfect silence, and the ear would sit there hearing nothing
+            # forever. A real room is never exactly zero, so say so out loud.
+            if not any(frame.any() for frame in sample):
+                print("the microphone is giving pure silence: macOS has probably not allowed this program to use it "
+                      "(System Settings > Privacy & Security > Microphone).", flush=True)
+                ear.speak("The ear can't hear. The microphone isn't allowed yet.")
             threshold = seg.calibrate_threshold(sample)
             print(f"room noise measured; voice threshold {threshold:.4f}", flush=True)
         cutter = seg.Segmenter(
@@ -457,6 +706,7 @@ def listen(args):
         while True:
             frame = frames.get()
             now = time.monotonic()
+            ear.do_actions(now, paused_flag)
             if paused_flag.exists():
                 ear.light.set("paused")
                 cutter.flush()
@@ -503,8 +753,17 @@ def main(argv=None):
     parser.add_argument("--voice", default=os.environ.get("EXO_EAR_VOICE"),
                         help="the macOS voice to speak with (`say -v '?'` lists them)")
     parser.add_argument("--no-speak", dest="speak", action="store_false", help="don't speak command replies aloud")
+    parser.add_argument("--no-window", dest="window", action="store_false",
+                        help="don't open the live page in the browser")
+    parser.add_argument("--window-port", type=int, default=int(os.environ.get("EXO_EAR_WINDOW_PORT", 8765)),
+                        help="the port the live page is served on, this machine only (default 8765)")
+    parser.add_argument("--install", action="store_true",
+                        help="macOS: run the ear all the time (starts at login, restarts itself), with these same options")
+    parser.add_argument("--uninstall", action="store_true", help="macOS: stop it and don't start it at login")
     parser.add_argument("--list-devices", action="store_true")
     args = parser.parse_args(argv)
+    if args.uninstall:
+        return uninstall_agent()
 
     if args.list_devices:
         import sounddevice as sd
@@ -512,6 +771,8 @@ def main(argv=None):
         return 0
     if not args.dry_run and not (args.url and args.secret):
         parser.error("--url and --secret are needed (or --dry-run to listen without a server)")
+    if args.install:
+        return install_agent(args, sys.argv[1:] if argv is None else list(argv))
     if args.device is not None and args.device.isdigit():
         args.device = int(args.device)
     try:

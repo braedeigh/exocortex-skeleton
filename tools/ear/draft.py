@@ -10,6 +10,9 @@ frame whether time has run out. The draft closes two ways:
   by silence   nothing new for `timeout_seconds` (a minute) — the entry is
                saved without a word, and the light shows a different colour.
 
+A third door, close_now(), is the Send button in the ear's window: it closes
+the entry by command without a phrase being spoken.
+
 Pauses shorter than the timeout are just pauses: the next utterance joins the
 same draft. Pure Python, tested in tests/test_ear.py.
 
@@ -105,6 +108,12 @@ class Draft:
         if self._parts and now - self._last_at >= self.timeout_seconds:
             return self._close("silence", now)
         return None
+
+    def close_now(self, now: float) -> Optional[Closed]:
+        """Close the entry on purpose without a spoken phrase — the Send
+        button in the ear's window. Same as saying "send it"; nothing
+        pending, nothing to close."""
+        return self._close("command", now) if self._parts else None
 
     def _close(self, closed_by: str, now: float) -> Closed:
         done = Closed(text=self.text, closed_by=closed_by, started_at=self._started_at, ended_at=now)

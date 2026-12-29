@@ -1,0 +1,230 @@
+"""The ear's window — a small page on the listening machine that shows what
+the ear is doing right now: its state, the entry being spoken, and for every
+finished entry whether it is in the journal yet.
+
+It is a web page served by the ear itself, on this machine only
+(http://127.0.0.1:8765), so it needs no app, no account and no network: the
+ear opens it in the browser when it starts. It touches
+
+  ear.py        builds one Window in listen(), tells it about every change
+                (set_state, set_draft, add_entry, update_entry) and reads the
+                buttons pressed in the page from its own `actions` queue
+  window.html   the page itself — one file, no build step, read at start
+
+How the page stays live: this is "server-sent events". The page opens one
+long-lived request (/events) and the ear writes a line down it every time
+something changes. Each line is the WHOLE picture (state, draft, the recent
+entries), not a change to apply, so a page that connects late or reconnects
+is right at once and there is no way for it to drift out of step.
+
+Four doors, all refused without the key in the address:
+  GET  /            the page
+  GET  /events      the live picture, pushed on every change
+  GET  /state       the same picture once, as JSON (what the tests read)
+  POST /do/<action> a button: send, pause, resume
+
+Prompt that produced this (technical part): "a UI specifically for this ...
+pull up something on my computer and show me the transcription as i speak
+and whether or not i've sent it into the journal."
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import queue
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+PAGE = pathlib.Path(__file__).resolve().parent / "window.html"
+ACTIONS = ("send", "pause", "resume")
+ENTRIES_SHOWN = 40          # the page is today's talk, not the archive
+KEEPALIVE_SECONDS = 15.0    # a comment line this often keeps an idle stream open
+
+
+class Window:
+    """The picture the page shows, and the little server that shows it.
+    Every setter changes the picture and pushes it to each open page."""
+
+    def __init__(self, on_action, port: int = 8765, device: str = "", dry_run: bool = False,
+                 key: str | None = None):
+        self.on_action = on_action
+        # The key in the page's address. ear.py passes the one it keeps on
+        # disk, so the address survives a restart; without one it is new.
+        self.key = key or secrets.token_urlsafe(16)
+        self._lock = threading.Lock()
+        self._watchers: list = []       # one queue per open page
+        self._next_entry = 1
+        self._picture = {
+            "state": "listening", "device": device, "dry_run": dry_run,
+            "draft": {"text": "", "saves_at": None}, "entries": [],
+        }
+        self._server = self._bind(port)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def _bind(self, port: int):
+        # Take the usual port so the address is the same every run; if an
+        # earlier ear still holds it, any free port will do (0 asks for one).
+        handler = _handler_for(self)
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", port), handler)
+        except OSError:
+            return ThreadingHTTPServer(("127.0.0.1", 0), handler)
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+    # --- what the ear tells it ---------------------------------------------
+
+    def set_state(self, state: str):
+        self._change(lambda picture: picture.update(state=state))
+
+    def set_draft(self, text: str, saves_at: float | None):
+        """The entry being spoken. `saves_at` is the clock time (seconds
+        since 1970) at which a minute of quiet will save it on its own."""
+        self._change(lambda picture: picture.update(draft={"text": text, "saves_at": saves_at}))
+
+    def add_entry(self, **fields) -> int:
+        """A finished entry or command joins the list; returns its number,
+        which update_entry takes to change it later."""
+        with self._lock:
+            number = self._next_entry
+            self._next_entry += 1
+        entry = {"at": time.time(), "status": "sending", "awaiting": False, "reply": "", **fields, "n": number}
+
+        def add(picture):
+            picture["entries"] = (picture["entries"] + [entry])[-ENTRIES_SHOWN:]
+        self._change(add)
+        return number
+
+    def update_entry(self, number: int, **fields):
+        def update(picture):
+            for entry in picture["entries"]:
+                if entry["n"] == number:
+                    entry.update(fields)
+        self._change(update)
+
+    def settle_waiting(self):
+        """Every entry that was kept on this machine has now gone through:
+        the ear calls this once its spool file is empty again."""
+        def settle(picture):
+            for entry in picture["entries"]:
+                if entry["status"] == "waiting":
+                    entry["status"] = "sent"
+        self._change(settle)
+
+    # --- pushing the picture -------------------------------------------------
+
+    def picture(self) -> str:
+        with self._lock:
+            return json.dumps(self._picture)
+
+    def _change(self, edit):
+        # Change the picture, then hand the whole new picture to every open
+        # page. A page whose queue is full has stopped reading; it is dropped
+        # and will get the picture afresh when it reconnects.
+        with self._lock:
+            edit(self._picture)
+            snapshot = json.dumps(self._picture)
+            watchers = list(self._watchers)
+        for watcher in watchers:
+            try:
+                watcher.put_nowait(snapshot)
+            except queue.Full:
+                self._unwatch(watcher)
+
+    def watched(self) -> bool:
+        """Whether any page is open on the ear right now."""
+        with self._lock:
+            return bool(self._watchers)
+
+    def _watch(self):
+        watcher: "queue.Queue" = queue.Queue(maxsize=200)
+        with self._lock:
+            self._watchers.append(watcher)
+        return watcher
+
+    def _unwatch(self, watcher):
+        with self._lock:
+            if watcher in self._watchers:
+                self._watchers.remove(watcher)
+
+
+def _handler_for(window: Window):
+    """The request handler, closed over the one Window it serves."""
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):     # the terminal is the ear's log, not the page's
+            pass
+
+        def _allowed(self, query) -> bool:
+            # Refuse anything that isn't the ear's own page. The key stops
+            # another website open in the same browser from pressing the
+            # buttons or reading the transcript; the Host check stops a
+            # hostile domain that has been pointed at 127.0.0.1.
+            host = (self.headers.get("Host") or "").split(":")[0]
+            given = (query.get("k") or [""])[0]
+            return host in ("127.0.0.1", "localhost") and secrets.compare_digest(given, window.key)
+
+        def _send(self, status: int, body: bytes, content_type: str):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            url = urlparse(self.path)
+            if not self._allowed(parse_qs(url.query)):
+                return self._send(403, b"forbidden", "text/plain")
+            if url.path == "/":
+                return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            if url.path == "/state":
+                return self._send(200, window.picture().encode(), "application/json")
+            if url.path == "/events":
+                return self._stream()
+            self._send(404, b"not found", "text/plain")
+
+        def do_POST(self):
+            url = urlparse(self.path)
+            if not self._allowed(parse_qs(url.query)):
+                return self._send(403, b"forbidden", "text/plain")
+            action = url.path.removeprefix("/do/")
+            if action not in ACTIONS:
+                return self._send(404, b"not found", "text/plain")
+            window.on_action(action)
+            self._send(200, b'{"ok": true}', "application/json")
+
+        def _stream(self):
+            # Server-sent events: the picture now, then again on every
+            # change, down one request that stays open until the page goes.
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            watcher = window._watch()
+            try:
+                self.wfile.write(f"data: {window.picture()}\n\n".encode())
+                self.wfile.flush()
+                while True:
+                    try:
+                        snapshot = watcher.get(timeout=KEEPALIVE_SECONDS)
+                        self.wfile.write(f"data: {snapshot}\n\n".encode())
+                    except queue.Empty:
+                        self.wfile.write(b": still here\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                window._unwatch(watcher)
+
+    return Handler

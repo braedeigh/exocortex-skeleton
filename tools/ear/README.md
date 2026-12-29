@@ -7,7 +7,9 @@ to your exocortex, where it becomes a journal card in your voice. Say
 out loud.
 
 Pieces: `ear.py` (the loop), `segmenter.py` (when speech starts and stops),
-`wake.py` (the "hey exo" test). The server side is `routes/ear.py`.
+`draft.py` (when an entry is done), `wake.py` (the "hey exo" test), `window.py`
+and `window.html` (the live page), `popup.py` (that page as a window that pops
+up). The server side is `routes/ear.py`.
 
 ## Install on the listening machine (a Mac)
 
@@ -50,11 +52,47 @@ is asleep or unreachable the thought is kept in `~/.local/share/exo-ear/spool.js
 and sent the next time one gets through. Everything heard is also appended
 to `~/.local/share/exo-ear/heard.jsonl` on the listening machine.
 
+## The window
+
+While the ear runs it serves one page, on this machine only, that shows what
+it is doing: the state, the entry being spoken (large, with a countdown to
+the quiet save), and every entry from today with where it is: in the journal,
+kept on this Mac until the server answers, or with the Keeper, and the
+Keeper's reply under it when it comes. Two buttons: **Send it** (the same as
+saying it) and **Pause**.
+
+With `pywebview` installed (it is in `requirements.txt`) the page lives in a
+small window of its own that **pops up when you start an entry** and puts
+itself away about twenty seconds after the entry is settled. Closing it by
+hand hides it for the rest of that entry. Without `pywebview` the page opens
+in your browser when you start an entry instead. The address is printed at
+start (`window: http://127.0.0.1:8765/?k=…`) and works in any browser on the
+same machine; `--no-window` turns all of this off.
+
+Words appear a sentence at a time, at each pause, not letter by letter:
+Whisper transcribes a finished stretch of speech.
+
+## Always running
+
+```
+./venv/bin/python3 ear.py --url https://… --secret … --install
+```
+
+writes a macOS launch agent (`~/Library/LaunchAgents/org.exocortex.ear.plist`)
+and starts it. From then on the ear starts when you log in and is started
+again if it ever stops; nothing to keep open. Any other options you pass
+(`--voice`, `--light`, `--device`) are kept. What it is doing is in
+`~/.local/share/exo-ear/ear.log`. `ear.py --uninstall` stops it for good.
+
+The first time it runs this way macOS should ask again for the microphone,
+because it is no longer Terminal that is listening. If it is never asked and
+never allowed, the ear says out loud that it can't hear, and the log says why.
+
 ## The light
 
 `--light` takes a shell command run on every state change, with `{state}`
-replaced by one of `listening`, `hearing`, `heard`, `sent`, `offline`,
-`paused`.
+replaced by one of `listening`, `hearing`, `drafting`, `heard`, `thinking`,
+`sent`, `saved`, `offline`, `paused`.
 
 **A LIFX bulb** works over the local network, no account. With the Mac on
 the same Wi-Fi as the bulbs:
