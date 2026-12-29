@@ -542,3 +542,90 @@ def test_a_quiet_thread_wakes_the_night_a_card_is_filed_under_it(vault):
     import journaldb
     with closing(journaldb.connect(journaldb.db_path())) as conn:
         assert conn.execute("SELECT status FROM labels WHERE slug = 'garden'").fetchone()[0] == "active"
+
+
+def queue():
+    """Everything waiting in the approval queue."""
+    return store.read("pending_changes", {"pending": []})["pending"]
+
+
+def client():
+    """The approval routes, as the owner's taps reach them."""
+    app = Flask(__name__)
+    pending.register(app)
+    return app.test_client()
+
+
+def test_a_card_a_thread_file_cites_gets_that_threads_label(vault):
+    """A thread holds the cards its own file quotes: the founding card of a
+    thread, cited in its file but never tagged, is tagged by plain code. One
+    the owner took the label off is left alone."""
+    mint(vault, "2026-02-01.0900b", "first dug the beds")
+    mint(vault, "2026-02-02.0900b", "ordered seeds", tags=["garden"])
+    take_off("2026-02-02.0900b", "garden")
+    path = vault / "Threads" / "garden.md"
+    path.write_text(path.read_text() + "\n## What it is\nThe beds.\n"
+                    "→ `2026-02-01.0900b` · `2026-02-02.0900b` · `2026-02-03.0900k`\n")
+    outcome = night(ANSWERS)
+    assert "garden" in tags_of(vault, "2026-02-01.0900b")
+    (row,) = [r for r in label_rows("2026-02-01.0900b") if r["slug"] == "garden"]
+    assert row["added_by"] == "thread-tending" and "cites this card" in row["reason"]
+    assert "garden" not in tags_of(vault, "2026-02-02.0900b")
+    assert {"card": "2026-02-01.0900b", "tag": "garden"} in outcome["cited"]
+
+
+def test_a_newly_opened_thread_looks_back_once_for_earlier_cards_that_name_it(vault):
+    """Opening a thread reaches back: its first session is handed the earlier
+    cards that name it, files the ones that belong, and is never handed them
+    again. A thread opened long ago gets no such look back."""
+    mint(vault, "2026-01-20.0900b", "the compost heap is steaming")
+    mint(vault, "2026-01-25.0900b", "compost again: turned it")
+    mint(vault, "2026-01-26.0900b", "my knee hurt on the stairs")       # names the old Knee thread
+    (vault / "Threads" / "compost.md").write_text(
+        thread_file("Compost", "the compost heap").replace("opened: 2026-01-01", "opened: 2026-03-09"))
+    seen = {}
+    answers = dict(ANSWERS, **{"thread.compost": {"belongs": [
+        {"card": "2026-01-20.0900b", "reason": "the heap itself"}]}})
+    night(answers, seen)
+    assert [c["id"] for c in seen["thread.compost"]["cards"]] == ["2026-01-20.0900b", "2026-01-25.0900b"]
+    assert seen["thread.compost"]["older_cards"] == 2
+    assert "compost" in tags_of(vault, "2026-01-20.0900b")
+    assert "compost" not in tags_of(vault, "2026-01-25.0900b")
+    assert "2026-01-26.0900b" not in [c["id"] for c in seen["thread.knee"]["cards"]]
+
+    seen = {}
+    night(answers, seen, target=date(2026, 3, 11))
+    assert "thread.compost" not in seen or not seen["thread.compost"]["cards"]
+
+
+def test_a_retired_thread_that_comes_back_is_put_to_the_owner_once_and_takes_its_cards(vault):
+    """Nothing is filed under a retired thread, but its return is noticed.
+    After it comes up on two days the owner is asked once whether to bring it
+    back; approving makes it active, and that night its session is handed the
+    cards from while it was away."""
+    set_status(vault, "knee", "retired")
+    mint(vault, "2026-03-11.0900b", "knee swollen again")
+    mint(vault, "2026-03-12.0900b", "iced the knee")
+    seen = {}
+    night({"main": {"retired_again": {"knee": ["2026-03-10.0900b"], "garden": ["2026-03-10.0900b"]}}}, seen)
+    assert [t["slug"] for t in seen["main"]["retired_threads"]] == ["knee"]
+    assert "knee" not in [t["slug"] for t in seen["main"]["threads"]]
+    assert not [i for i in queue() if i["kind"] == "thread_revive"]      # one day is not enough
+
+    night({"main": {"retired_again": {"knee": ["2026-03-11.0900b"]}}}, target=date(2026, 3, 11))
+    (ask,) = [i for i in queue() if i["kind"] == "thread_revive"]
+    assert ask["payload"]["slug"] == "knee"
+    assert ask["payload"]["cards"] == ["2026-03-10.0900b", "2026-03-11.0900b"]
+    assert "knee" not in tags_of(vault, "2026-03-11.0900b")              # nothing filed while retired
+
+    night({"main": {"retired_again": {"knee": ["2026-03-12.0900b"]}}}, target=date(2026, 3, 12))
+    assert len([i for i in queue() if i["kind"] == "thread_revive"]) == 1   # asked once
+
+    assert client().post("/api/pending/approve", json={"id": ask["id"]}).status_code == 200
+    assert tending.thread_statuses()["knee"]["status"] == "active"
+    seen = {}
+    night({"thread.knee": {"belongs": [{"card": "2026-03-11.0900b", "reason": "the knee again"}]}},
+          seen, target=date(2026, 3, 13))
+    handed = [c["id"] for c in seen["thread.knee"]["cards"]]
+    assert {"2026-03-11.0900b", "2026-03-12.0900b"} <= set(handed)
+    assert "knee" in tags_of(vault, "2026-03-11.0900b")

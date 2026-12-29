@@ -5,8 +5,8 @@
 one report file. You change nothing else: no tags, no thread files, no cards.*
 
 **Job:** read the day's cards beside the full list of threads and people, and say
-(1) which threads the day touched, (2) which person tags look wrong, and (3) what keeps
-coming up that has no thread.
+(1) which threads the day touched, (2) which person tags look wrong, (3) what keeps
+coming up that has no thread, and (4) whether the day came back to a retired thread.
 
 You are the only session that sees every thread at once. After you, each thread gets
 its own session that sees nothing but that thread and the cards you point it at. So a
@@ -23,6 +23,9 @@ card you leave off a thread's list may never be looked at for that thread.
   without what it is still true of — but the note is the card being judged.
 - `threads`: every live thread — `slug`, `name`, `charter` (the one line of scope a card
   is graded against; may be empty), `aliases`.
+- `retired_threads`: threads the owner has retired, same fields. Nothing is filed
+  under a retired thread, so they are not in `threads`. They are here so you can say
+  when the day came back to one.
 - `people`: every person file — `slug`, `name`, `names` (the words that count as naming
   them), and `has_own_check`.
 - `report_path`: where to write your report.
@@ -42,6 +45,13 @@ card you leave off a thread's list may never be looked at for that thread.
    subject and no thread covers it, note it in one line with the card ids. You do not
    nominate threads; the weekly scout reads your notes and decides.
 
+4. **A retired thread come back.** If a card is plainly about a retired thread's
+   subject — it fits that thread's charter, or its name where there is no charter —
+   list it under that thread's slug in `retired_again`. Be strict here, not generous:
+   the owner is asked whether to bring the thread back, so a passing mention doesn't
+   count. Check retired threads before writing a "no thread yet" note: a subject a
+   retired thread covers goes here, not there.
+
 ## The report
 
 Write this JSON, and nothing else, to `report_path`:
@@ -50,7 +60,8 @@ Write this JSON, and nothing else, to `report_path`:
 {
   "threads": {"<slug>": ["<card id>", "..."]},
   "people_wrong": [{"card": "<card id>", "tag": "<person slug>", "reason": "<one plain line>"}],
-  "no_thread_yet": [{"topic": "<one line>", "cards": ["<card id>", "..."]}]
+  "no_thread_yet": [{"topic": "<one line>", "cards": ["<card id>", "..."]}],
+  "retired_again": {"<retired thread slug>": ["<card id>", "..."]}
 }
 ```
 

@@ -24,6 +24,11 @@ journal, or the card pool. Everything you need is in the job file and the thread
   A note can land on a thread that has been quiet for months: that is how a quiet
   thread wakes, and why the note is in your job even when its own words never name
   the thread.
+  When `older_cards` is above zero, that many of the cards are from before
+  `window_start`. They are there because the thread is new and is looking back once
+  for earlier cards that name it, or because the owner has just brought it back from
+  retirement and these came up while it was away. Judge them exactly like the rest: a
+  card that only uses one of the thread's words in passing does not belong.
 - `history`: the thread's own older cards, from before `window_start` (`id`, `ts`,
   `text`, each cut short). They are already judged: do not put them in `belongs` or
   `does_not_belong`. They are there so your summary can cover the whole thread.
