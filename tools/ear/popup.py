@@ -216,6 +216,22 @@ def fill_screen(window):
         log(f"could not size it to the screen ({exc!r}); it stays the size it started")
 
 
+def main_screen_size():
+    """The main screen's size in points, read from macOS directly (not
+    through pywebview, which would start its whole Mac side to answer).
+    Returns (width, height, known); a guess of 1280x800 when it can't say,
+    and the window is then sized on first show (fill_screen)."""
+    try:
+        import AppKit
+        frame = AppKit.NSScreen.mainScreen().frame()
+        width, height = int(frame.size.width), int(frame.size.height)
+        log(f"covering the main screen: {width}x{height}")
+        return width, height, True
+    except Exception as exc:
+        log(f"screen size not known yet ({exc!r}); starting at 1280x800, sized on first show")
+        return 1280, 800, False
+
+
 class PageApi:
     """What the page may call: window.pywebview.api.hide(), from its Hide
     button and the Esc key. The window has no title bar, so this is the
@@ -236,6 +252,7 @@ def watch(window, state_url: str, popper: Popper, sized: bool = True):
     """Ask the ear for its picture a few times a second and show or hide
     the window as Popper says. Ends the whole program when the ear has been
     unreachable for a while, so a stopped ear never leaves a window behind."""
+    log("watching the ear")
     last_reached = time.monotonic()
     while True:
         time.sleep(ASK_SECONDS)
@@ -249,6 +266,8 @@ def watch(window, state_url: str, popper: Popper, sized: bool = True):
             continue
         last_reached = now
         move = popper.feed(picture, now)
+        if move:
+            log(f"{move}: {'something is in flight' if move == 'show' else 'quiet for a while'}")
         if move == "show":
             if not sized:
                 fill_screen(window)
@@ -265,19 +284,15 @@ def main(argv=None):
         return 2
     page_url = argv[0]
     state_url = page_url.replace("/?k=", "/state?k=", 1)
+    # Say it started, before anything that could fail or hang, so the log
+    # always shows whether this new pop-up ran at all.
+    log(f"starting (python {sys.version.split()[0]}, {sys.executable})")
     import webview   # pywebview; imported here so the tests can use Popper without it
+    log(f"pywebview {getattr(webview, '__version__', '?')} loaded")
 
     popper = Popper()
     api = PageApi(popper)
-    # The size of the main screen, if the library can say before the window
-    # exists; otherwise a guess now and the real size on first show.
-    try:
-        screen = webview.screens[0]
-        width, height, sized = int(screen.width), int(screen.height), True
-        log(f"covering the main screen: {width}x{height}")
-    except Exception as exc:
-        width, height, sized = 1280, 800, False
-        log(f"screen size not known yet ({exc!r}); starting at {width}x{height}, sized on first show")
+    width, height, sized = main_screen_size()
     # No title bar (frameless), not draggable by its page (easy_drag off, so
     # selecting words in the box doesn't move the window), floating above
     # other windows, hidden until she speaks.
@@ -296,6 +311,7 @@ def main(argv=None):
     window.events.closing += closed_by_hand
     # The library runs the window on the main thread and `watch` beside it,
     # started only once the window exists.
+    log("window made, hidden until you speak; handing over to pywebview")
     webview.start(watch, (window, state_url, popper, sized))
     return 0
 

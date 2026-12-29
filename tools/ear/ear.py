@@ -609,11 +609,18 @@ class Ear:
         if self.window:
             saves_at = time.time() + self.draft.timeout_seconds if self.draft.pending else None
             self.window.set_draft(self.draft.text, saves_at, parts=self.draft.parts, live=live, edit_id=edit_id)
-            # Without the pop-up window (popup.py needs pywebview), the next
-            # best thing: open the page in the browser when she starts an
-            # entry and no page is open on it.
-            if self.draft.pending and self.popup is None and not self.window.watched():
+            # Without a running pop-up window (popup.py needs pywebview, and
+            # can stop), the next best thing: open the page in the browser
+            # when she starts an entry and no page is open on it.
+            if self.draft.pending and not self._popup_alive() and not self.window.watched():
                 webbrowser.open(self.window.url)
+
+    def _popup_alive(self) -> bool:
+        """Whether the pop-up process is there and still running."""
+        if self.popup is None:
+            return False
+        poll = getattr(self.popup, "poll", None)
+        return poll is None or poll() is None
 
     def _show_entry(self, heard: wake.Heard, closed_by: str | None):
         """Put a finished entry in the window's list, marked as on its way.
@@ -730,6 +737,14 @@ def earlier_entries(heard_log: pathlib.Path, spool: pathlib.Path, limit: int = 2
     return entries[-limit:]
 
 
+def _report_popup_exit(process):
+    """Say so in the log when the pop-up process stops: it should run as long
+    as the ear does, so stopping at all means something went wrong (its own
+    error, if any, is just above in the same log)."""
+    code = process.wait()
+    print(f"pop-up: stopped (exit code {code}); the page now opens in the browser instead", flush=True)
+
+
 def open_window(ear: "Ear", args, home: pathlib.Path):
     """Start the live page and bring it up in the browser.
 
@@ -758,6 +773,8 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
         ear.popup = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "popup.py"),
                                       ear.window.url])
         atexit.register(ear.popup.terminate)
+        print(f"pop-up: started as process {ear.popup.pid}", flush=True)
+        threading.Thread(target=_report_popup_exit, args=(ear.popup,), daemon=True).start()
     else:
         print("  (pywebview isn't installed, so the window opens in the browser; "
               "`./venv/bin/pip install -r requirements.txt` adds the pop-up)", flush=True)
