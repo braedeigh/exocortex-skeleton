@@ -88,6 +88,8 @@ both.
 It is an app because of the microphone. macOS only asks "may this use the
 microphone?" for an app; a script run in the background is never asked and
 is handed silence instead (this is what happened on the first install). The
+install compiles the app's tiny main program with the Mac's own compiler
+(Apple's command line tools, the same ones that provide git). The
 first time The Ear runs, macOS asks: allow it. Later it is under System
 Settings > Privacy & Security > Microphone. If the ear is ever getting pure
 silence it says so out loud, and the log says why.

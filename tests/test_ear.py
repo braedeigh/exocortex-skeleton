@@ -663,7 +663,23 @@ def test_the_installed_ear_is_an_app_that_asks_for_the_microphone_and_hides_the_
     assert "'/ear folder/ear.py'" in launcher and "'Ava Premium'" in launcher, "spaces survive as one argument"
     assert "s3cret" not in launcher.splitlines()[-1], "the secret is a setting, never on the command line"
     assert ear_tool.app_info("ear")["NSMicrophoneUsageDescription"], "without this macOS hands over silence and never asks"
-    plist = ear_tool.agent_plist("/Users/x/Applications/The Ear.app")
+    plist = ear_tool.agent_plist("/Users/x/Applications/The Ear.app", "/logs/ear.log")
     assert plist["ProgramArguments"][0] == "/usr/bin/open" and plist["ProgramArguments"][-1].endswith("The Ear.app")
     assert plist["RunAtLoad"] and plist["KeepAlive"], "starts at login and comes back if it stops"
     assert "s3cret" not in str(plist)
+
+
+def test_the_apps_program_is_a_compiled_stand_in_that_becomes_the_launcher(tmp_path):
+    """Built and run for real: the compiled program hands over to the script at a path with a space in it."""
+    import shutil
+    import subprocess
+    if not shutil.which("cc"):
+        pytest.skip("no C compiler on this machine")
+    launcher = tmp_path / "The Ear.app" / "launch.sh"
+    launcher.parent.mkdir()
+    launcher.write_text("#!/bin/sh\necho launched by the stand-in\n")
+    source = tmp_path / "stub.c"
+    source.write_text(ear_tool.stub_source(str(launcher)))
+    program = tmp_path / "ear"
+    assert subprocess.run(["cc", "-o", str(program), str(source)], capture_output=True).returncode == 0
+    assert subprocess.run([str(program)], capture_output=True, text=True).stdout == "launched by the stand-in\n"

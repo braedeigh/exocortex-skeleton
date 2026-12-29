@@ -604,6 +604,7 @@ def app_info(executable: str) -> dict:
         "CFBundleShortVersionString": "1.0",
         "CFBundleVersion": "1",
         "LSUIElement": True,     # no Dock icon: it is a listener, not a place to click
+        "LSArchitecturePriority": ["arm64", "x86_64"],   # run native on an Apple chip, never through Rosetta
         "NSMicrophoneUsageDescription":
             "The Ear listens so that what you say out loud becomes a journal entry. "
             "The sound is turned into text on this Mac and never leaves it.",
@@ -611,7 +612,7 @@ def app_info(executable: str) -> dict:
 
 
 def launcher_script(python: str, script: str, arguments: list, environment: dict, log: str) -> str:
-    """The app's one program: a few lines of shell that set the url and
+    """What the app runs: a few lines of shell that set the url and
     secret and then become the ear. The secret lives in this file (readable
     by this user only), not on a command line any program could list."""
     settings = {**environment, "PYTHONUNBUFFERED": "1",
@@ -623,7 +624,21 @@ def launcher_script(python: str, script: str, arguments: list, environment: dict
     return "\n".join(lines) + "\n"
 
 
-def agent_plist(app_path: str) -> dict:
+def stub_source(launcher: str) -> str:
+    """A few lines of C that do one thing: become the launcher script. An
+    app's main program has to be a real compiled program — on an Apple-chip
+    Mac a script in that seat is refused ("cannot be opened", error -10669)
+    — so this stands in the seat and hands straight over."""
+    return (
+        "#include <unistd.h>\n"
+        "int main(void) {\n"
+        f"    execl(\"/bin/sh\", \"sh\", {json.dumps(launcher, ensure_ascii=False)}, (char *)0);\n"
+        "    return 127;\n"
+        "}\n"
+    )
+
+
+def agent_plist(app_path: str, log: str) -> dict:
     """The launch agent's description, as launchd reads it: open the app at
     login, wait for it, and open it again if it ever stops. It goes through
     `open` so that macOS sees the app, and not launchd, as the one asking
@@ -636,6 +651,8 @@ def agent_plist(app_path: str) -> dict:
         "ThrottleInterval": 15,         # but not more than once every 15 seconds
         "ProcessType": "Interactive",   # it shows a window and listens live: don't throttle it
         "LimitLoadToSessionType": "Aqua",   # only in a logged-in desktop session, where the mic and screen are
+        "StandardOutPath": log,         # if macOS refuses to open the app, its reason lands in the log
+        "StandardErrorPath": log,
     }
 
 
@@ -711,13 +728,27 @@ def install_agent(args, argv: list) -> int:
     # and the launcher. Built fresh each time so old settings never linger.
     shutil.rmtree(app_path, ignore_errors=True)
     (app_path / "Contents" / "MacOS").mkdir(parents=True)
+    (app_path / "Contents" / "Resources").mkdir(parents=True)
     (app_path / "Contents" / "Info.plist").write_bytes(plistlib.dumps(app_info("ear")))
-    launcher = app_path / "Contents" / "MacOS" / "ear"
+    launcher = app_path / "Contents" / "Resources" / "launch.sh"
     launcher.touch(mode=0o700)
     launcher.write_text(launcher_script(
         sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv),
         {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log)))
     launcher.chmod(0o700)
+    # The app's main program: the compiled stand-in (see stub_source), built
+    # here with the Mac's own compiler. The C file is not kept.
+    program = app_path / "Contents" / "MacOS" / "ear"
+    source = home / "ear_stub.c"
+    source.write_text(stub_source(str(launcher)))
+    built = subprocess.run(["cc", "-O1", "-o", str(program), str(source)], capture_output=True, text=True) \
+        if shutil.which("cc") else None
+    source.unlink(missing_ok=True)
+    if built is None or built.returncode != 0:
+        print("could not build the app's program: this needs Apple's command line tools "
+              "(`xcode-select --install`).\n" + (built.stderr.strip() if built else "no C compiler found"),
+              file=sys.stderr)
+        return 1
     # Sign it "ad hoc" (no certificate, just a seal) where the tool exists:
     # macOS remembers a permission against the seal, so it is asked once
     # and not again after every reinstall of identical contents.
@@ -725,7 +756,7 @@ def install_agent(args, argv: list) -> int:
         subprocess.run(["codesign", "--force", "--sign", "-", str(app_path)], capture_output=True)
 
     plist_path.parent.mkdir(parents=True, exist_ok=True)
-    plist_path.write_bytes(plistlib.dumps(agent_plist(str(app_path))))
+    plist_path.write_bytes(plistlib.dumps(agent_plist(str(app_path), str(log))))
     # Ask launchd to take it, a few times if need be: right after an unload
     # launchd can still be letting go of the old one and answers "Input/output
     # error" (its code 5) for a moment.
