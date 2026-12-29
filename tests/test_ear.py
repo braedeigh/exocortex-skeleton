@@ -375,6 +375,38 @@ def test_send_it_with_nothing_drafted_closes_empty():
     assert closed.closed_by == "command" and closed.text == ""
 
 
+def test_her_edit_replaces_what_she_saw_and_speech_heard_since_stays_after_it():
+    entry = drafting.Draft(timeout_seconds=60)
+    entry.feed("Today the bred finaly rose.", now=1.0)
+    entry.feed("It was the warmer kitchen.", now=5.0)
+    seen = entry.parts                                  # what was in the box when she started typing
+    entry.feed("And the starter was older.", now=8.0)   # heard while she typed
+    entry.edit("Today the bread finally rose. It was the warm kitchen.", seen, now=9.0)
+    assert entry.text == "Today the bread finally rose. It was the warm kitchen. And the starter was older."
+    entry.edit("Today the bread finally rose. It was the warm kitchen. send it", entry.parts, now=10.0)
+    assert entry.pending, "typed words are taken as written, never as a close phrase"
+    closed = entry.close_now(11.0)
+    assert closed.text.endswith("warm kitchen. send it")
+    assert closed.spoken == "Today the bred finaly rose. It was the warmer kitchen. And the starter was older."
+    assert entry.feed("Next one.", now=20.0) is None and entry.close_now(21.0).spoken is None, \
+        "an entry she never touched has nothing extra to remember"
+
+
+def test_while_she_is_in_the_box_the_quiet_minute_does_not_save_it():
+    entry = drafting.Draft(timeout_seconds=60)
+    entry.feed("Thinking about this one.", now=0.0)
+    entry.touch(45.0)
+    assert entry.tick(100.0) is None
+    assert entry.tick(105.0).closed_by == "silence", "once the holds stop, the minute runs again"
+
+
+def test_deleting_every_word_empties_the_draft():
+    entry = drafting.Draft()
+    entry.feed("Never mind.", now=0.0)
+    entry.edit("", entry.parts, now=1.0)
+    assert not entry.pending and entry.close_now(2.0) is None
+
+
 # ---- the ear end to end, with fakes for the mic, whisper, server and voice --
 
 class FakeSender:
@@ -488,9 +520,12 @@ def windowed(ear):
     ear.window = ear_window.Window(ear.actions.put, port=0, device="kitchen-mac")
     ear.popup = object()        # stands in for the pop-up process, so no browser is opened
 
-    def look(door="/state", key=None, method="GET"):
+    def look(door="/state", key=None, method="GET", body=None):
         address = ear.window.url.replace("/?k=", f"{door}?k=").replace(ear.window.key, key or ear.window.key)
-        request = urllib.request.Request(address, method=method, data=b"" if method == "POST" else None)
+        data = (body if isinstance(body, bytes) else json.dumps(body).encode()) if body is not None \
+            else (b"" if method == "POST" else None)
+        request = urllib.request.Request(address, method=method, data=data,
+                                         headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=5) as response:
             return json.loads(response.read().decode())
 
@@ -510,7 +545,7 @@ def test_the_window_shows_words_as_not_sent_until_the_entry_is_in_the_journal(wi
 
     ear.handle_utterance("send it", now=20.0)
     picture = ear.look()
-    assert picture["draft"] == {"text": "", "saves_at": None}
+    assert (picture["draft"]["text"], picture["draft"]["saves_at"]) == ("", None)
     (entry,) = picture["entries"]
     assert (entry["status"], entry["card"], entry["closed_by"]) == ("sent", "x", "command")
     assert entry["reply"] == "I heard the bread rose." and picture["state"] == "sent"
@@ -575,7 +610,39 @@ def test_the_window_refuses_anyone_without_its_key(windowed):
         with pytest.raises(urllib.error.HTTPError) as refused:
             windowed.look(door, key="not-the-key", method=method)
         assert refused.value.code == 403
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        windowed.look("/do/edit", key="not-the-key", method="POST", body={"text": "planted", "seen": 9})
+    assert refused.value.code == 403
+    for bad in (b"{not json", b"[1, 2]", b"x" * (ear_window.BODY_LIMIT + 1)):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            windowed.look("/do/edit", method="POST", body=bad)
+        assert refused.value.code == 400
     assert windowed.actions.empty(), "a refused button press never reaches the ear"
+
+
+def test_typing_in_the_window_changes_the_draft_and_send_sends_exactly_her_words(windowed):
+    ear = windowed
+    paused_flag = ear.heard_log.parent / "paused"
+    ear.handle_utterance("Today the bred finaly rose.", now=1.0)
+    seen = ear.look()["draft"]["parts"]
+    ear.look("/do/edit", method="POST", body={"text": "Today the bread finally rose.", "seen": seen})
+    assert ear.look()["draft"]["text"] == "Today the bred finaly rose.", "the page only asks; the loop does it"
+    ear.handle_utterance("It was the warmer kitchen.", now=2.0)     # speech lands before the loop gets to the edit
+    ear.do_actions(3.0, paused_flag)
+    assert ear.look()["draft"]["text"] == "Today the bread finally rose. It was the warmer kitchen."
+
+    ear.look("/do/hold", method="POST")
+    ear.do_actions(50.0, paused_flag)
+    ear.tick(100.0)
+    assert ear.sender.sent == [], "she is in the box: the quiet minute waits"
+
+    words = "Today the bread finally rose. It was the warm kitchen."
+    ear.look("/do/send", method="POST", body={"text": words, "seen": ear.look()["draft"]["parts"]})
+    ear.do_actions(101.0, paused_flag)
+    payload, _timeout = ear.sender.sent[0]
+    assert (payload["text"], payload["closed_by"]) == (words, "command")
+    logged = json.loads(ear.heard_log.read_text())
+    assert logged["text"] == words and logged["spoken"] == "Today the bred finaly rose. It was the warmer kitchen."
 
 
 def test_an_open_page_is_sent_the_picture_at_once_and_again_on_every_change(windowed):

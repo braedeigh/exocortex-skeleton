@@ -21,7 +21,13 @@ Four doors, all refused without the key in the address:
   GET  /            the page
   GET  /events      the live picture, pushed on every change
   GET  /state       the same picture once, as JSON (what the tests read)
-  POST /do/<action> a button: send, pause, resume
+  POST /do/<action> something done in the page, with an optional JSON body:
+                    send {text, seen}   close the entry (with her last edit)
+                    edit {text, seen}   her typing in the draft box
+                    hold                she is in the box: don't save yet
+                    pause, resume       stop and start recording
+                    aloud-on, aloud-off read replies out loud, or don't
+                    The ear gets (action, body) and does it on its own loop.
 
 Prompt that produced this (technical part): "a UI specifically for this ...
 pull up something on my computer and show me the transcription as i speak
@@ -39,7 +45,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window.html"
-ACTIONS = ("send", "pause", "resume")
+ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off")
+BODY_LIMIT = 64 * 1024      # an entry is words, not a file
 ENTRIES_SHOWN = 40          # the page is today's talk, not the archive
 KEEPALIVE_SECONDS = 15.0    # a comment line this often keeps an idle stream open
 
@@ -59,7 +66,7 @@ class Window:
         self._next_entry = 1
         self._picture = {
             "state": "listening", "device": device, "dry_run": dry_run,
-            "draft": {"text": "", "saves_at": None}, "entries": [],
+            "draft": {"text": "", "saves_at": None, "parts": 0, "live": ""}, "entries": [],
         }
         self._server = self._bind(port)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
@@ -83,10 +90,18 @@ class Window:
     def set_state(self, state: str):
         self._change(lambda picture: picture.update(state=state))
 
-    def set_draft(self, text: str, saves_at: float | None):
+    def set_draft(self, text: str, saves_at: float | None, parts: int = 0):
         """The entry being spoken. `saves_at` is the clock time (seconds
-        since 1970) at which a minute of quiet will save it on its own."""
-        self._change(lambda picture: picture.update(draft={"text": text, "saves_at": saves_at}))
+        since 1970) at which a minute of quiet will save it on its own;
+        `parts` is how many pieces the draft holds (see Draft.parts), which
+        the page sends back with an edit."""
+        self._change(lambda picture: picture["draft"].update(text=text, saves_at=saves_at, parts=parts))
+
+    def set_live(self, words: str):
+        """The words of the utterance still being spoken, as far as they are
+        settled (see ear.LiveWords). Empty once its final transcript lands."""
+        if self._picture["draft"]["live"] != words:
+            self._change(lambda picture: picture["draft"].update(live=words))
 
     def add_entry(self, **fields) -> int:
         """A finished entry or command joins the list; returns its number,
@@ -199,8 +214,29 @@ def _handler_for(window: Window):
             action = url.path.removeprefix("/do/")
             if action not in ACTIONS:
                 return self._send(404, b"not found", "text/plain")
-            window.on_action(action)
+            payload = self._body()
+            if payload is None:
+                self.close_connection = True      # what's left of the body is never read
+                return self._send(400, b"bad body", "text/plain")
+            window.on_action((action, payload))
             self._send(200, b'{"ok": true}', "application/json")
+
+        def _body(self):
+            # Read the button's JSON body: {} when there is none, None when it
+            # is too big or isn't a JSON object (the request is then refused).
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            if length <= 0:
+                return {}
+            if length > BODY_LIMIT:
+                return None
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                return None
+            return payload if isinstance(payload, dict) else None
 
         def _stream(self):
             # Server-sent events: the picture now, then again on every

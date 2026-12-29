@@ -376,6 +376,8 @@ class Ear:
         heard = wake.Heard(kind="note", text=closed.text)
         print(f"[{_clock()}] entry ({closed.closed_by}): {closed.text}", flush=True)
         entry = self._log_entry(heard, closed_by=closed.closed_by)
+        if closed.spoken is not None and closed.spoken != closed.text:
+            entry["spoken"] = closed.spoken      # she edited it: keep what was heard too
         self._show_draft()
         shown = self._show_entry(heard, closed_by=closed.closed_by)
         if self.sender:
@@ -449,10 +451,11 @@ class Ear:
 
     def _show_draft(self):
         """The entry being spoken, and the clock time a minute of quiet
-        will save it. Called after every utterance and when an entry closes."""
+        will save it. Called after every utterance, every edit or hold from
+        the page, and when an entry closes."""
         if self.window:
             saves_at = time.time() + self.draft.timeout_seconds if self.draft.pending else None
-            self.window.set_draft(self.draft.text, saves_at)
+            self.window.set_draft(self.draft.text, saves_at, parts=self.draft.parts)
             # Without the pop-up window (popup.py needs pywebview), the next
             # best thing: open the page in the browser when she starts an
             # entry and no page is open on it.
@@ -489,22 +492,40 @@ class Ear:
             self.window.settle_waiting()
 
     def do_actions(self, now: float, paused_flag: pathlib.Path):
-        """Do what was pressed in the window. The page's requests arrive on
-        another thread, so they are only queued there; the loop calls this
-        every frame and the draft is only ever touched from the loop."""
+        """Do what was pressed or typed in the window. The page's requests
+        arrive on another thread, so they are only queued there, each as
+        (action, body); the loop calls this every frame and the draft is only
+        ever touched from the loop."""
         while True:
             try:
                 action = self.actions.get_nowait()
             except queue.Empty:
                 return
+            action, payload = action if isinstance(action, tuple) else (action, {})
+            # Her typing: her words take the place of what she saw. A Send
+            # that carries text is the same edit and then the close, in one
+            # request, so a last change still on its way isn't lost.
+            if action in ("edit", "send") and isinstance(payload.get("text"), str):
+                self.draft.edit(payload["text"], self._seen(payload), now)
+                self._show_draft()
             if action == "send":
                 closed = self.draft.close_now(now)
                 if closed:
                     self.send_entry(closed)
+            elif action == "hold":
+                self.draft.touch(now)
+                self._show_draft()
             elif action == "pause":
                 paused_flag.touch()
             elif action == "resume":
                 paused_flag.unlink(missing_ok=True)
+
+    @staticmethod
+    def _seen(payload: dict) -> int:
+        try:
+            return int(payload.get("seen") or 0)
+        except (TypeError, ValueError):
+            return 0
 
     # --- the local record ----------------------------------------------------
 

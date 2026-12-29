@@ -13,6 +13,13 @@ frame whether time has run out. The draft closes two ways:
 A third door, close_now(), is the Send button in the ear's window: it closes
 the entry by command without a phrase being spoken.
 
+She can also fix the words in the window while she talks: edit() puts her
+text in place of the utterances she had seen when she typed it, and keeps
+anything heard since on the end. touch() is the window saying "she is in
+the box, thinking": it restarts the minute without changing a word. An
+edited entry remembers what was actually transcribed (Closed.spoken), so the
+local log keeps both.
+
 Pauses shorter than the timeout are just pauses: the next utterance joins the
 same draft. Pure Python, tested in tests/test_ear.py.
 
@@ -73,6 +80,7 @@ class Closed:
     closed_by: str          # "command" | "silence"
     started_at: float
     ended_at: float
+    spoken: Optional[str] = None   # the words as transcribed, when she edited them; else None
 
 
 @dataclass
@@ -82,6 +90,8 @@ class Draft:
     timeout_seconds: float = 60.0
     close_phrases: Sequence[str] = DEFAULT_CLOSE_PHRASES
     _parts: List[str] = field(default_factory=list, init=False, repr=False)
+    _spoken: List[str] = field(default_factory=list, init=False, repr=False)
+    _edited: bool = field(default=False, init=False, repr=False)
     _started_at: float = field(default=0.0, init=False, repr=False)
     _last_at: float = field(default=0.0, init=False, repr=False)
 
@@ -93,16 +103,43 @@ class Draft:
     def text(self) -> str:
         return " ".join(self._parts).strip()
 
+    @property
+    def parts(self) -> int:
+        """How many pieces the text is made of. The window sends this back
+        with an edit, as `seen`, so the draft knows which pieces she saw."""
+        return len(self._parts)
+
     def feed(self, utterance: str, now: float) -> Optional[Closed]:
         closed, remainder = split_close_phrase(utterance, self.close_phrases)
         if not self._parts:
             self._started_at = now
+            self._spoken = []
+            self._edited = False
         if remainder:
             self._parts.append(remainder)
+            self._spoken.append(remainder)
         self._last_at = now
         if closed:
             return self._close("command", now)
         return None
+
+    def edit(self, text: str, seen: int, now: float):
+        """Her own words replace the first `seen` pieces (what was in the box
+        when she typed); pieces heard since stay after them, in order. Her
+        text is taken as written: never searched for "send it". Counts as
+        activity, so the quiet minute starts again."""
+        seen = max(0, int(seen))
+        if not self._parts and text.strip():
+            self._started_at = now
+            self._spoken = []
+        self._parts = ([text.strip()] if text.strip() else []) + self._parts[seen:]
+        self._edited = True
+        self._last_at = now
+
+    def touch(self, now: float):
+        """She is still at it (her cursor is in the box): restart the quiet
+        minute, change nothing else."""
+        self._last_at = now
 
     def tick(self, now: float) -> Optional[Closed]:
         if self._parts and now - self._last_at >= self.timeout_seconds:
@@ -116,6 +153,10 @@ class Draft:
         return self._close("command", now) if self._parts else None
 
     def _close(self, closed_by: str, now: float) -> Closed:
-        done = Closed(text=self.text, closed_by=closed_by, started_at=self._started_at, ended_at=now)
+        spoken = " ".join(self._spoken).strip() if self._edited else None
+        done = Closed(text=self.text, closed_by=closed_by, started_at=self._started_at, ended_at=now,
+                      spoken=spoken)
         self._parts = []
+        self._spoken = []
+        self._edited = False
         return done
