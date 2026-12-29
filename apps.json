@@ -85,7 +85,7 @@
       "short_name": "Ask",
       "glyph": "💬",
       "letter": "A",
-      "color": "#c96442",
+      "color": "#7c5cbf",
       "start": "/ask",
       "pages": ["/ask"],
       "borrows": [],

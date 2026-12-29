@@ -29,7 +29,7 @@ import styles from './AskPage.module.css';
  * search and the line or two in "About you" — not an exocortex agent, and
  * nothing here is journalled (askturn.py on the server says how).
  *
- * The colours are Ask's own (AskPage.module.css): warm paper and clay by
+ * The colours are Ask's own (AskPage.module.css): warm paper with the app's purple accent by
  * day, warm charcoal at night, switching with the app's Light/Dark/Auto.
  *
  * Touches: api.ts (the server, routes/ask.py), Sidebar, Composer, Messages,
@@ -175,7 +175,7 @@ export function AskPage() {
   const empty = messages.length === 0;
   const chatId = payload?.chat.id ?? draftChatId;
   const replying = Boolean(payload?.chat.running);
-  const currentModel = model ?? payload?.chat.model ?? profile.data?.model ?? 'sonnet';
+  const currentModel = model ?? payload?.chat.model ?? profile.data?.model ?? 'opus';
 
   // The input card's slide from the middle to the bottom: where it was is
   // noted just before the page changes shape, and it is moved from there to

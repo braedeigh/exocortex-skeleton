@@ -36,7 +36,7 @@ import store
 # The profile file's name in the data dir, and what it holds before she edits
 # it. Generic on purpose: her own words live in her data file, not here.
 PROFILE_NAME = "ask_profile"
-PROFILE_DEFAULTS = {"name": "", "about": "", "model": "sonnet"}
+PROFILE_DEFAULTS = {"name": "", "about": "", "model": "opus"}
 MODEL_CHOICES = ("sonnet", "opus", "haiku")
 _ABOUT_MAX = 600
 _NAME_MAX = 60

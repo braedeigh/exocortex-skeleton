@@ -1,10 +1,12 @@
 /*
- * AskPage.module.css — how Ask looks: warm paper, clay, and a lot of calm.
+ * AskPage.module.css — how Ask looks: warm paper, one purple accent, and a lot of calm.
  *
  * Ask wears its own colours rather than the app's lavender and indigo: a
  * soft off-white with a hint of sand by day, a warm charcoal at night, warm
- * near-black text (never pure black), and one clay-orange accent used almost
- * nowhere — the send button, the thinking mark, little else. They're tokens
+ * near-black text (never pure black), and one accent used almost nowhere —
+ * the send button, the thinking mark, little else. The accent is the app's
+ * own (--accent, the purple set in Settings), so Ask is warm like claude.ai
+ * but tied to the exocortex by that one colour. They're tokens
  * on the page's root (.ask), picked by its data-tone, which follows the
  * app's Light/Dark/Auto switch (hooks.ts useAskTone).
  *
@@ -18,7 +20,7 @@
  */
 
 .ask {
-  /* Day: warm paper and clay. */
+  /* Day: warm paper, with the app's accent. */
   --ask-bg: #faf9f5;
   --ask-side: #f3f1ea;
   --ask-surface: #ffffff;
@@ -30,8 +32,8 @@
   --ask-hover: rgba(66, 54, 32, 0.06);
   --ask-bubble: #efece3;
   --ask-code: #f2efe7;
-  --ask-accent: #c96442;
-  --ask-accent-text: #fffaf5;
+  --ask-accent: var(--accent, #7c5cbf);
+  --ask-accent-text: #ffffff;
   --ask-danger: #b4432f;
   --ask-shadow: 0 1px 2px rgba(66, 50, 25, 0.05), 0 6px 24px rgba(66, 50, 25, 0.07);
   --ask-shadow-lift: 0 2px 4px rgba(66, 50, 25, 0.06), 0 10px 32px rgba(66, 50, 25, 0.1);
@@ -63,8 +65,9 @@
   --ask-hover: rgba(255, 248, 235, 0.06);
   --ask-bubble: #1b1a18;
   --ask-code: #1f1e1c;
-  --ask-accent: #d97757;
-  --ask-accent-text: #1f1410;
+  /* The accent, lifted a little so it holds up on charcoal. */
+  --ask-accent: color-mix(in srgb, var(--accent, #7c5cbf) 78%, #ffffff);
+  --ask-accent-text: #1c1726;
   --ask-danger: #e07a64;
   --ask-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 24px rgba(0, 0, 0, 0.25);
   --ask-shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.3), 0 10px 32px rgba(0, 0, 0, 0.35);
