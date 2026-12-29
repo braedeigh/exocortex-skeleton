@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The ear's pop-up — a small window of its own that appears when you start
-talking and puts itself away when you're done.
+"""The ear's pop-up — a window that covers the screen when you start talking
+and puts itself away when you're done.
 
 It shows the same page the browser would (window.py serves it, window.html
 is it), but in a native window, because a browser tab cannot bring itself to
@@ -11,20 +11,32 @@ the listener and stops it when the listener stops. It touches
               shows its page inside the window
   pywebview   the library that makes the native window (on a Mac it is the
               system's own WebKit, the engine Safari uses)
+  AppKit      the Mac's own window calls, through pywebview's native window,
+              to come up without taking the keyboard (see show_quietly)
+
+The window has no title bar and is the size of the main screen, floating
+above everything — not macOS's own full-screen mode, which moves to a Space
+of its own with an animation. It comes up WITHOUT taking the keyboard from
+the app she is typing in; clicking into the page gives it the keyboard.
+Every Mac-only step prints what it did (the installed ear's log is
+~/.local/share/exo-ear/ear.log), and falls back loudly when it can't.
 
 When it shows and hides is decided by Popper below, which has no window and
 no clock of its own, so it is tested on its own in tests/test_ear.py:
 
-  show   an entry is open, an entry is being sent, the Keeper is thinking,
-         or a new entry just joined the list
+  show   an entry is open or words are arriving, an entry is being sent,
+         the Keeper is thinking, a reply is still playing on the page, or a
+         new entry just joined the list
   hide   nothing like that has been true for LINGER_SECONDS, so there is
          time to read "In the journal" and the Keeper's reply first
 
-Closing the window with its red button only hides it. It stays away for the
-rest of that entry and comes back with the next one.
+The page's Hide button and Esc put it away (through the `hide` the page is
+given, PageApi below); so does Cmd-W. It stays away for the rest of that
+entry and comes back with the next one.
 
 Prompt that produced this (technical part): "a process running all the time
-and it automatically pops up whenever it hears any speech."
+and it automatically pops up whenever it hears any speech"; "i want it to
+pop up as full screen"; "have to click into the popup".
 """
 from __future__ import annotations
 
@@ -112,7 +124,90 @@ def fetch_picture(state_url: str):
         return None
 
 
-def watch(window, state_url: str, popper: Popper):
+def log(message: str):
+    print(f"pop-up: {message}", flush=True)
+
+
+def show_quietly(window):
+    """Bring the window up without taking the keyboard from the app she is
+    in. pywebview's own show() makes it the key window and activates the
+    app (makeKeyAndOrderFront + activateIgnoringOtherApps), which would
+    steal her typing; this orders the native window to the front instead
+    (orderFrontRegardless) and leaves the keyboard where it was. If that
+    fails, it falls back to show() and says so."""
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+    except ImportError as exc:
+        log(f"no AppKit ({exc}); showing the usual way, which takes the keyboard")
+        window.show()
+        return
+
+    def front():
+        # AppKit calls belong on the main thread; AppHelper.callAfter runs this there.
+        try:
+            app = AppKit.NSApplication.sharedApplication()
+            app.unhideWithoutActivation()          # in case hide_quietly hid the app
+            window.native.orderFrontRegardless()
+            log("shown without taking the keyboard (orderFrontRegardless)")
+        except Exception as exc:
+            log(f"the quiet way failed ({exc!r}); showing the usual way, which takes the keyboard")
+            window.show()
+    AppHelper.callAfter(front)
+
+
+def hide_quietly(window):
+    """Put the window away and hand the keyboard back. If she had clicked in,
+    this app is the active one; hiding the app (not just the window) lets
+    macOS give the keyboard back to the app she was in before."""
+    window.hide()
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+    except ImportError:
+        return
+
+    def give_back():
+        try:
+            app = AppKit.NSApplication.sharedApplication()
+            if app.isActive():
+                app.hide_(None)
+                log("hidden, and the keyboard handed back")
+        except Exception as exc:
+            log(f"hidden, but handing the keyboard back failed ({exc!r})")
+    AppHelper.callAfter(give_back)
+
+
+def fill_screen(window):
+    """Size the window to the main screen, at its top left corner. Used when
+    the screen size wasn't known before the window started."""
+    import webview
+    try:
+        screen = webview.screens[0]
+        window.move(0, 0)
+        window.resize(int(screen.width), int(screen.height))
+        log(f"sized to the screen on first show: {int(screen.width)}x{int(screen.height)}")
+    except Exception as exc:
+        log(f"could not size it to the screen ({exc!r}); it stays the size it started")
+
+
+class PageApi:
+    """What the page may call: window.pywebview.api.hide(), from its Hide
+    button and the Esc key. The window has no title bar, so this is the
+    way it goes away. Only public methods are offered to the page."""
+
+    def __init__(self, popper: "Popper"):
+        self._popper = popper
+        self._window = None
+
+    def hide(self):
+        self._popper.dismiss()
+        if self._window is not None:
+            hide_quietly(self._window)
+            log("put away from the page (Hide or Esc)")
+
+
+def watch(window, state_url: str, popper: Popper, sized: bool = True):
     """Ask the ear for its picture a few times a second and show or hide
     the window as Popper says. Ends the whole program when the ear has been
     unreachable for a while, so a stopped ear never leaves a window behind."""
@@ -130,9 +225,12 @@ def watch(window, state_url: str, popper: Popper):
         last_reached = now
         move = popper.feed(picture, now)
         if move == "show":
-            window.show()
+            if not sized:
+                fill_screen(window)
+                sized = True
+            show_quietly(window)
         elif move == "hide":
-            window.hide()
+            hide_quietly(window)
 
 
 def main(argv=None):
@@ -145,22 +243,35 @@ def main(argv=None):
     import webview   # pywebview; imported here so the tests can use Popper without it
 
     popper = Popper()
-    # Starts hidden, floats above other windows, and is sized like a note:
-    # it is something to glance at, not a place to work.
-    window = webview.create_window("The ear", page_url, width=460, height=640, min_size=(360, 420),
-                                   hidden=True, on_top=True, background_color="#14101e")
+    api = PageApi(popper)
+    # The size of the main screen, if the library can say before the window
+    # exists; otherwise a guess now and the real size on first show.
+    try:
+        screen = webview.screens[0]
+        width, height, sized = int(screen.width), int(screen.height), True
+        log(f"covering the main screen: {width}x{height}")
+    except Exception as exc:
+        width, height, sized = 1280, 800, False
+        log(f"screen size not known yet ({exc!r}); starting at {width}x{height}, sized on first show")
+    # No title bar (frameless), not draggable by its page (easy_drag off, so
+    # selecting words in the box doesn't move the window), floating above
+    # other windows, hidden until she speaks.
+    window = webview.create_window("The ear", page_url, x=0, y=0, width=width, height=height,
+                                   frameless=True, easy_drag=False, on_top=True, hidden=True,
+                                   focus=True, js_api=api, background_color="#14101e")
+    api._window = window
 
     def closed_by_hand():
-        # The red button hides instead of quitting: returning False cancels
-        # the close, and the window is put away until the next entry.
+        # Cmd-W hides instead of quitting: returning False cancels the close,
+        # and the window is put away until the next entry.
         popper.dismiss()
-        window.hide()
+        hide_quietly(window)
         return False
 
     window.events.closing += closed_by_hand
     # The library runs the window on the main thread and `watch` beside it,
     # started only once the window exists.
-    webview.start(watch, (window, state_url, popper))
+    webview.start(watch, (window, state_url, popper, sized))
     return 0
 
 
