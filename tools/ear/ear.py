@@ -234,10 +234,11 @@ class Sender:
 # ---------------------------------------------------------------------------
 
 class Transcriber:
-    def __init__(self, model_name: str, language: str):
+    def __init__(self, model_name: str, language: str, cpu_threads: int = 0):
         from faster_whisper import WhisperModel   # imported here: the server never needs it
         print(f"loading whisper model '{model_name}' (first run downloads it)…", flush=True)
-        self.model = WhisperModel(model_name, device="cpu", compute_type="int8")
+        # cpu_threads 0 lets the library pick (all cores); the live words ask for fewer.
+        self.model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
         self.language = language
 
     def transcribe(self, samples) -> str:
@@ -250,6 +251,102 @@ class Transcriber:
         # chair-creaks the loudness gate let through.
         parts = [s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.text.strip()]
         return " ".join(parts).strip()
+
+
+# ---------------------------------------------------------------------------
+# Live words: a rough, fast transcript while she is still talking.
+# ---------------------------------------------------------------------------
+
+def _plain(word: str) -> str:
+    return "".join(ch for ch in word.lower() if ch.isalnum() or ch == "'")
+
+
+def settled_words(previous: list, current: list) -> list:
+    """The words two passes in a row agree on, from the start — this is the
+    "local agreement" rule for live transcripts. Whisper on half an utterance
+    keeps changing its mind about the last few words; a word only counts as
+    settled once the next pass says it too, so the word on screen doesn't
+    wobble. Compared without capitals or punctuation; returned as `current`
+    spells them."""
+    count = 0
+    for before, now in zip(previous, current):
+        if _plain(before) != _plain(now):
+            break
+        count += 1
+    return current[:count]
+
+
+class LiveWords:
+    """Transcribe the utterance in progress, off the listening loop.
+
+    The loop calls offer() every frame while she is talking; about every
+    EVERY_SECONDS it hands over a copy of the audio so far, unless the last
+    pass is still running (then it skips: the loop never waits for this).
+    A small model on its own thread transcribes it, and the settled words go
+    to `show` (the window's draft.live). finish() is called when the
+    utterance ends: anything still in flight for it is thrown away, and the
+    real transcript (the big model, on the loop) is what goes in the entry."""
+
+    EVERY_SECONDS = 0.8
+
+    def __init__(self, transcriber, show, start: bool = True):
+        self.transcriber = transcriber
+        self.show = show
+        self._lock = threading.Lock()
+        self._jobs: "queue.Queue" = queue.Queue(maxsize=1)
+        self._generation = 0          # which utterance; bumped by finish()
+        self._previous: list = []
+        self._busy = False
+        self._opened_at = None        # when this utterance was first offered
+        self._offered_at = 0.0
+        if start:
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def offer(self, peek, now: float) -> bool:
+        """Maybe start a pass. `peek` returns the audio so far (called only
+        when a pass will actually start). Never blocks; True if one started."""
+        if self._opened_at is None:
+            self._opened_at = self._offered_at = now
+            return False
+        if self._busy or now - self._offered_at < self.EVERY_SECONDS:
+            return False
+        samples = peek()
+        if not samples:
+            return False
+        self._busy = True
+        self._offered_at = now
+        self._jobs.put_nowait((self._generation, samples))
+        return True
+
+    def finish(self):
+        """The utterance is over: forget it, and drop any pass still running."""
+        with self._lock:
+            self._generation += 1
+            self._previous = []
+            self._opened_at = None
+
+    def step(self, block: bool = True):
+        """Run one pass: transcribe, settle, show. The thread loops on this;
+        a test calls it by hand."""
+        generation, samples = self._jobs.get(block=block)
+        try:
+            text = self.transcriber.transcribe(samples)
+        except Exception as exc:          # a failed pass must never stop the ear
+            print(f"  live words failed: {exc}", file=sys.stderr)
+            text = ""
+        finally:
+            self._busy = False
+        with self._lock:
+            if generation != self._generation:
+                return                    # that utterance is already over
+            current = text.split()
+            shown = settled_words(self._previous, current)
+            self._previous = current
+            self.show(" ".join(shown))
+
+    def _run(self):
+        while True:
+            self.step()
 
 
 def worth_keeping(text: str) -> bool:
@@ -290,6 +387,12 @@ class Ear:
         self.light = Light(args.light, on_change=self._show_state)
         self.heard_log = home / "heard.jsonl"
         self.transcriber = Transcriber(args.model, args.language)
+        # The live words: a second, small model on two threads, so the words
+        # on screen keep up without the laptop's fan and battery paying for it.
+        self.live = None
+        if getattr(args, "live_words", False):
+            self.live = LiveWords(Transcriber(args.live_model, args.language, cpu_threads=2), self._show_live)
+            print(f"live words: whisper '{args.live_model}', 2 threads", flush=True)
         self.sender = None if args.dry_run else Sender(args.url, args.secret, home)
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
@@ -328,20 +431,35 @@ class Ear:
     def handle_segment(self, segment, now: float):
         self.light.set("heard")
         text = self.transcriber.transcribe(segment.samples)
+        if self.live:
+            self.live.finish()
         seconds = segment.ended_at - segment.started_at
         if not worth_keeping(text):
             print(f"[{_clock()}] ({seconds:.1f}s, nothing worth keeping{': ' + text if text else ''})", flush=True)
+            self._show_live("")
             return
         self.handle_utterance(text, now)
+
+    def hear_live(self, cutter, now: float):
+        """Every frame while she talks: let the live words take a look."""
+        if self.live and cutter.listening:
+            self.live.offer(cutter.peek, now)
+
+    def drop_live(self):
+        """An utterance was thrown away (paused mid-word): clear its live words."""
+        if self.live:
+            self.live.finish()
+        self._show_live("")
 
     def handle_utterance(self, text: str, now: float):
         heard = wake.parse(text)
         if heard.kind == "command":
             print(f"[{_clock()}] command: {heard.text}", flush=True)
+            self._show_live("")
             self.send_command(heard)
             return
         closed = self.draft.feed(text, now)
-        self._show_draft()
+        self._show_draft(live="")       # the final words replace the live ones, in one picture
         if closed is None:
             print(f"[{_clock()}] + {text}", flush=True)
             return
@@ -449,13 +567,17 @@ class Ear:
         if self.window:
             self.window.set_state(state)
 
-    def _show_draft(self):
+    def _show_live(self, words: str):
+        if self.window:
+            self.window.set_live(words)
+
+    def _show_draft(self, live: str | None = None):
         """The entry being spoken, and the clock time a minute of quiet
         will save it. Called after every utterance, every edit or hold from
         the page, and when an entry closes."""
         if self.window:
             saves_at = time.time() + self.draft.timeout_seconds if self.draft.pending else None
-            self.window.set_draft(self.draft.text, saves_at, parts=self.draft.parts)
+            self.window.set_draft(self.draft.text, saves_at, parts=self.draft.parts, live=live)
             # Without the pop-up window (popup.py needs pywebview), the next
             # best thing: open the page in the browser when she starts an
             # entry and no page is open on it.
@@ -860,7 +982,8 @@ def listen(args):
             ear.do_actions(now, paused_flag)
             if paused_flag.exists():
                 ear.light.set("paused")
-                cutter.flush()
+                if cutter.flush() is not None:
+                    ear.drop_live()
                 continue
             # Deaf while talking: the reply would otherwise come straight
             # back in as her next utterance. Whatever she was mid-way through
@@ -872,6 +995,7 @@ def listen(args):
                 continue
             ear.tick(now)
             segment = cutter.feed(frame)
+            ear.hear_live(cutter, now)
             ear.light.set("hearing" if cutter.listening else ear.idle_state())
             if segment is None:
                 continue
@@ -901,6 +1025,10 @@ def main(argv=None):
                         help="seconds of quiet after which an entry is saved without a reply (default 60)")
     parser.add_argument("--close-phrase", action="append", default=[],
                         help="a phrase that ends an entry and asks for a reply (repeatable; default: send it, that's it, done…)")
+    parser.add_argument("--live-model", default=os.environ.get("EXO_EAR_LIVE_MODEL", "tiny"),
+                        help="the small whisper model for the words shown while you talk (default tiny)")
+    parser.add_argument("--no-live-words", dest="live_words", action="store_false",
+                        help="don't show words while you talk; only at each pause")
     parser.add_argument("--voice", default=os.environ.get("EXO_EAR_VOICE"),
                         help="the macOS voice to speak with (`say -v '?'` lists them)")
     parser.add_argument("--no-speak", dest="speak", action="store_false", help="don't speak command replies aloud")

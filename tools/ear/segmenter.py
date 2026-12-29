@@ -95,6 +95,12 @@ class Segmenter:
             return self._close()
         return None
 
+    def peek(self) -> Optional[List[float]]:
+        """The open segment's samples so far, as a copy, or None when no
+        segment is open. Read-only: the live words (ear.LiveWords)
+        transcribe this while she is still talking; the cutting is unchanged."""
+        return list(self._open) if self._open is not None else None
+
     def flush(self) -> Optional[Segment]:
         """Close whatever is open (the stream is stopping)."""
         return self._close() if self._open is not None else None

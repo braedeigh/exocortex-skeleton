@@ -663,6 +663,73 @@ def test_an_open_page_is_sent_the_picture_at_once_and_again_on_every_change(wind
         stream.close()
 
 
+# ---- live words: the rough transcript shown while she is still talking ------
+
+def test_live_words_only_show_what_two_passes_in_a_row_agree_on():
+    # what Whisper really does on a growing utterance: the tail keeps changing
+    passes = ["Today the", "Today the bred", "Today, the bread final", "today the bread finally rose",
+              "Today the bread finally rose in the"]
+    shown, previous = [], []
+    for text in passes:
+        current = text.split()
+        shown.append(" ".join(ear_tool.settled_words(previous, current)))
+        previous = current
+    assert shown == ["", "Today the", "Today, the", "today the bread", "Today the bread finally rose"]
+    assert all(later.lower().replace(",", "").startswith(earlier.lower().replace(",", ""))
+               for earlier, later in zip(shown, shown[1:])), "settled words never jump backwards here"
+
+
+class FakeLiveTranscriber:
+    """Answers each pass with the next partial; blocks while `gate` is shut."""
+    def __init__(self, partials):
+        self.partials = iter(partials)
+        self.gate = __import__("threading").Event()
+        self.gate.set()
+
+    def transcribe(self, samples):
+        self.gate.wait(5)
+        return next(self.partials)
+
+
+def test_live_words_appear_while_she_talks_and_give_way_to_the_final_words(windowed):
+    ear = windowed
+    fake = FakeLiveTranscriber(["Today the", "Today the bread", "Today the bread finally"])
+    ear.live = ear_tool.LiveWords(fake, ear._show_live, start=False)
+    cutter = segmenter.Segmenter(threshold=0.05)
+    clock = 0.0
+    for frame in voice(30):                       # ~0.9 s of talking
+        cutter.feed(frame)
+        clock += 0.03
+        ear.hear_live(cutter, clock)
+    for _ in range(3):
+        ear.live.step(block=False)
+        for frame in voice(30):
+            cutter.feed(frame)
+            clock += 0.03
+            ear.hear_live(cutter, clock)
+    assert ear.look()["draft"]["live"] == "Today the bread"
+    ear.handle_utterance("Today the bread finally rose.", now=clock)    # the pause: the big model's words
+    draft = ear.look()["draft"]
+    assert (draft["text"], draft["live"]) == ("Today the bread finally rose.", "")
+
+
+def test_the_listening_loop_never_waits_for_the_live_words(windowed):
+    ear = windowed
+    fake = FakeLiveTranscriber(["slow words", "slow words here"])
+    fake.gate.clear()                                # the live pass is stuck
+    ear.live = ear_tool.LiveWords(fake, ear._show_live)
+    cutter = segmenter.Segmenter(threshold=0.05)
+    started = time.monotonic()
+    for i, frame in enumerate(voice(200)):           # 6 s of talking, offered every frame
+        cutter.feed(frame)
+        ear.hear_live(cutter, i * 0.03)
+    assert time.monotonic() - started < 2.0, "200 frames went by while a live pass was stuck"
+    ear.live.finish()                                # the utterance ended before the pass came back
+    fake.gate.set()
+    time.sleep(0.2)
+    assert ear.look()["draft"]["live"] == "", "a late pass for a finished utterance is thrown away"
+
+
 def test_the_window_reopens_on_todays_entries_with_where_each_one_is(tmp_path):
     today = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0)
     lines = [

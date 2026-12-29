@@ -90,12 +90,18 @@ class Window:
     def set_state(self, state: str):
         self._change(lambda picture: picture.update(state=state))
 
-    def set_draft(self, text: str, saves_at: float | None, parts: int = 0):
+    def set_draft(self, text: str, saves_at: float | None, parts: int = 0, live: str | None = None):
         """The entry being spoken. `saves_at` is the clock time (seconds
         since 1970) at which a minute of quiet will save it on its own;
         `parts` is how many pieces the draft holds (see Draft.parts), which
-        the page sends back with an edit."""
-        self._change(lambda picture: picture["draft"].update(text=text, saves_at=saves_at, parts=parts))
+        the page sends back with an edit. `live=""` clears the live words in
+        the same picture, for when an utterance's final words land: the page
+        then sees one change, not the words vanishing and coming back."""
+        def update(picture):
+            picture["draft"].update(text=text, saves_at=saves_at, parts=parts)
+            if live is not None:
+                picture["draft"]["live"] = live
+        self._change(update)
 
     def set_live(self, words: str):
         """The words of the utterance still being spoken, as far as they are
