@@ -129,6 +129,25 @@ def log(message: str):
     print(f"pop-up: {message}", flush=True)
 
 
+def no_dock_icon():
+    """Keep the pop-up out of the Dock. pywebview makes its process a
+    regular app (a Python icon in the Dock); an "accessory" app has no Dock
+    icon but its windows still show and still take the keyboard on a click."""
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+    except ImportError:
+        return
+
+    def accessory():
+        try:
+            AppKit.NSApplication.sharedApplication().setActivationPolicy_(1)   # 1 = accessory
+            log("no Dock icon (accessory app)")
+        except Exception as exc:
+            log(f"could not take the Dock icon away ({exc!r})")
+    AppHelper.callAfter(accessory)
+
+
 def show_quietly(window):
     """Bring the window up without taking the keyboard from the app she is
     in. pywebview's own show() makes it the key window and activates the
@@ -253,11 +272,21 @@ def watch(window, state_url: str, popper: Popper, sized: bool = True):
     the window as Popper says. Ends the whole program when the ear has been
     unreachable for a while, so a stopped ear never leaves a window behind."""
     log("watching the ear")
+    no_dock_icon()
+    parent = os.getppid()         # the ear that started this pop-up
     last_reached = time.monotonic()
     reached_once = False          # the first answer, and the first silence, are logged once each
     missed_once = False
     while True:
         time.sleep(ASK_SECONDS)
+        # Leave with the ear that started us. A new ear comes back on the
+        # same address within seconds, so without this an old pop-up would
+        # keep watching it and every reinstall would add one more.
+        if os.getppid() != parent:
+            log("the ear that started this pop-up has stopped; so does this one")
+            window.destroy()
+            time.sleep(1.0)
+            os._exit(0)
         picture = fetch_picture(state_url)
         now = time.monotonic()
         if picture is None:

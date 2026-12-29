@@ -1026,6 +1026,9 @@ def listen(args):
     home = state_dir()
     paused_flag = home / "paused"
     (home / "ear.pid").write_text(str(os.getpid()))    # so --install / --uninstall can stop this one
+    # Being stopped (launchd, a reinstall) exits through the normal way out,
+    # so the atexit steps run and the pop-up is stopped with the ear.
+    signal.signal(signal.SIGTERM, lambda _signal, _frame: sys.exit(0))
     ear = Ear(args, home)
     if args.window:
         open_window(ear, args, home)
