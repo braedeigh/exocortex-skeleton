@@ -22,8 +22,9 @@ Four doors, all refused without the key in the address:
   GET  /events      the live picture, pushed on every change
   GET  /state       the same picture once, as JSON (what the tests read)
   POST /do/<action> something done in the page, with an optional JSON body:
-                    send {text, seen}   close the entry (with her last edit)
-                    edit {text, seen}   her typing in the draft box
+                    send {text, seen, id}  close the entry (with her last edit)
+                    edit {text, seen, id}  her typing in the draft box; the id
+                                        comes back as draft.edit_id once applied
                     hold                she is in the box: don't save yet
                     pause, resume       stop and start recording
                     aloud-on, aloud-off read replies out loud, or don't
@@ -66,7 +67,7 @@ class Window:
         self._next_entry = 1
         self._picture = {
             "state": "listening", "device": device, "dry_run": dry_run,
-            "draft": {"text": "", "saves_at": None, "parts": 0, "live": ""}, "entries": [],
+            "draft": {"text": "", "saves_at": None, "parts": 0, "live": "", "edit_id": None}, "entries": [],
             "speaking": None, "aloud": True,
         }
         self._server = self._bind(port)
@@ -91,17 +92,22 @@ class Window:
     def set_state(self, state: str):
         self._change(lambda picture: picture.update(state=state))
 
-    def set_draft(self, text: str, saves_at: float | None, parts: int = 0, live: str | None = None):
+    def set_draft(self, text: str, saves_at: float | None, parts: int = 0, live: str | None = None,
+                  edit_id=None):
         """The entry being spoken. `saves_at` is the clock time (seconds
         since 1970) at which a minute of quiet will save it on its own;
         `parts` is how many pieces the draft holds (see Draft.parts), which
         the page sends back with an edit. `live=""` clears the live words in
         the same picture, for when an utterance's final words land: the page
-        then sees one change, not the words vanishing and coming back."""
+        then sees one change, not the words vanishing and coming back.
+        `edit_id` is the id the page sent with an edit, echoed once it is in
+        the draft, so the page knows a picture already includes her typing."""
         def update(picture):
             picture["draft"].update(text=text, saves_at=saves_at, parts=parts)
             if live is not None:
                 picture["draft"]["live"] = live
+            if edit_id is not None:
+                picture["draft"]["edit_id"] = edit_id
         self._change(update)
 
     def set_live(self, words: str):

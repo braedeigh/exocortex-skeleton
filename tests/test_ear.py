@@ -656,11 +656,12 @@ def test_typing_in_the_window_changes_the_draft_and_send_sends_exactly_her_words
     paused_flag = ear.heard_log.parent / "paused"
     ear.handle_utterance("Today the bred finaly rose.", now=1.0)
     seen = ear.look()["draft"]["parts"]
-    ear.look("/do/edit", method="POST", body={"text": "Today the bread finally rose.", "seen": seen})
+    ear.look("/do/edit", method="POST", body={"text": "Today the bread finally rose.", "seen": seen, "id": "e1"})
     assert ear.look()["draft"]["text"] == "Today the bred finaly rose.", "the page only asks; the loop does it"
     ear.handle_utterance("It was the warmer kitchen.", now=2.0)     # speech lands before the loop gets to the edit
     ear.do_actions(3.0, paused_flag)
     assert ear.look()["draft"]["text"] == "Today the bread finally rose. It was the warmer kitchen."
+    assert ear.look()["draft"]["edit_id"] == "e1", "the page can tell its edit is in this picture"
 
     ear.look("/do/hold", method="POST")
     ear.do_actions(50.0, paused_flag)

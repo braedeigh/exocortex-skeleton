@@ -596,13 +596,13 @@ class Ear:
         if self.window:
             self.window.set_live(words)
 
-    def _show_draft(self, live: str | None = None):
+    def _show_draft(self, live: str | None = None, edit_id=None):
         """The entry being spoken, and the clock time a minute of quiet
         will save it. Called after every utterance, every edit or hold from
         the page, and when an entry closes."""
         if self.window:
             saves_at = time.time() + self.draft.timeout_seconds if self.draft.pending else None
-            self.window.set_draft(self.draft.text, saves_at, parts=self.draft.parts, live=live)
+            self.window.set_draft(self.draft.text, saves_at, parts=self.draft.parts, live=live, edit_id=edit_id)
             # Without the pop-up window (popup.py needs pywebview), the next
             # best thing: open the page in the browser when she starts an
             # entry and no page is open on it.
@@ -654,7 +654,7 @@ class Ear:
             # request, so a last change still on its way isn't lost.
             if action in ("edit", "send") and isinstance(payload.get("text"), str):
                 self.draft.edit(payload["text"], self._seen(payload), now)
-                self._show_draft()
+                self._show_draft(edit_id=payload.get("id"))
             if action == "send":
                 closed = self.draft.close_now(now)
                 if closed:

@@ -1,21 +1,38 @@
 <!doctype html>
 <!--
-  The ear's window — the page window.py serves on the listening machine.
+  The ear's window — the page window.py serves on the listening machine,
+  shown full screen by popup.py or in any browser tab.
 
-  It shows three things, top to bottom: what the ear is doing right now (the
-  dot and one word), the entry being spoken (large, with how long until it
-  saves on its own), and every finished entry with whether it is in the
-  journal yet and what the Keeper said back.
+  Top to bottom: what the ear is doing (the dot, one word, and the Pause,
+  "Read replies aloud" and Hide buttons); the word stage, where each word
+  lands in the centre and slides left as she speaks, and the same for what
+  the ear says back; the entry being spoken, in a box she can click into
+  and edit while speech keeps arriving; the Keeper's latest reply in full;
+  and every finished entry with whether it is in the journal yet.
+
+  The whole background is softly tinted with the ear's state colour, which
+  fades over a second and a half; the cards stay neutral. These colours match
+  the bulb in lifx_light.py, so the screen and the light in the room say the
+  same thing. Gentle on purpose: no flashing, and with "reduce motion" set
+  the words appear in place instead of sliding.
 
   No build step and no libraries: window.py reads this file and serves it
   as-is. The page keeps one request open to /events and redraws from the
   whole picture each time the ear pushes one (see window.py for why it is
-  the whole picture). The buttons POST to /do/<action>.
+  the whole picture). Everything she presses or types is POSTed to
+  /do/<action>.
 
   The colours are the app's own two palettes — lavender-grey by day
   (postDawn), indigo by night (twilight), following the Mac's light/dark
-  setting — and the state colours match the bulb in lifx_light.py, so the
-  dot on the screen and the light in the room say the same thing.
+  setting.
+
+  Prompt that produced this (technical part): "pop up as full screen and ...
+  the entire background color to change except for the cards where the text
+  is"; "not that strong just enough to see"; "modify the text as it's going
+  in from my laptop, and backspace words"; "show the keeper's response and
+  optionally read aloud the keeper's response"; "each word to show up
+  briefly, centered, and then move to the left, like in those fast reading
+  exercises. Same for the keeper voice."
 -->
 <html lang="en">
 <head>
@@ -40,16 +57,22 @@
     }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; }
+  html, body { margin: 0; min-height: 100%; overflow-x: hidden; }
+
+  /* The tint: the state colour, a little of it, mixed into the background.
+     --tint is set on the body from the state; it fades, it never flashes. */
   body {
-    background: var(--bg); color: var(--text);
+    --tint: var(--listening);
+    background-color: color-mix(in srgb, var(--tint) 14%, var(--bg));
+    transition: background-color 1.5s ease;
+    color: var(--text); min-height: 100vh;
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 640px; margin: 0 auto; padding: 32px 24px 64px; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 24px 64px; }
 
   /* The top line: the dot and one word say what the ear is doing. */
-  header { display: flex; align-items: center; gap: 16px; min-height: 40px; margin-bottom: 24px; }
+  header { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-bottom: 16px; flex-wrap: wrap; }
   .dot {
     width: 14px; height: 14px; border-radius: 50%; flex: none;
     background: var(--now); box-shadow: 0 0 0 6px color-mix(in srgb, var(--now) 22%, transparent);
@@ -57,10 +80,9 @@
   }
   .dot.breathing { animation: breathe 1400ms ease-in-out infinite; }
   @keyframes breathe { 50% { transform: scale(1.35); opacity: 0.75; } }
-  @media (prefers-reduced-motion: reduce) { .dot.breathing { animation: none; } }
-  .now { flex: 1; }
+  .now { flex: 1; min-width: 200px; margin-left: 4px; }
   .now strong { display: block; font-size: 18px; font-weight: 600; line-height: 1.3; }
-  .now span { font-size: 14px; color: var(--muted); }
+  .now span { font-size: 14px; color: var(--secondary); }
 
   button {
     font: inherit; font-size: 15px; font-weight: 600; min-height: 40px; padding: 0 16px;
@@ -69,26 +91,52 @@
   }
   button:active { transform: scale(0.97); }
   button:disabled { opacity: 0.4; cursor: default; }
-  .quiet { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  .quiet { background: var(--card); color: var(--text); border: 1px solid var(--border); }
   .primary { background: var(--accent); color: var(--on-accent); border: 1px solid transparent; }
+  .quiet[aria-pressed="true"] { border-color: var(--accent); }
+  [hidden] { display: none !important; }
 
-  /* The entry being spoken: the largest thing on the page. */
-  .draft {
-    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-    padding: 24px; margin-bottom: 48px;
+  /* The word stage: the newest word lands in the centre; the ones before it
+     slide left and fade. The track moves, not the words, so a slide is one
+     smooth step. */
+  .stage { position: relative; height: 112px; overflow: hidden; margin: 8px 0 24px calc(50% - 50vw); width: 100vw; }
+  .track {
+    position: absolute; left: 0; top: 0; height: 100%; display: flex; align-items: center; gap: 0.45em;
+    font-size: 48px; font-weight: 600; white-space: nowrap; will-change: transform;
+    transition: transform 180ms ease, opacity 1200ms ease;
   }
-  .draft p { margin: 0; font-size: 22px; line-height: 1.45; min-height: 64px; white-space: pre-wrap; }
-  .draft p.empty { color: var(--muted); }
+  .track.resting { opacity: 0; }
+  .w { transition: opacity 240ms ease; animation: land 160ms ease; }
+  .w.reply { color: var(--accent); }
+  @keyframes land { from { opacity: 0; } }
+
+  /* The entry being spoken: a box she can click into and fix. */
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; }
+  .draft { margin-bottom: 24px; }
+  .draft textarea {
+    display: block; width: 100%; min-height: 120px; resize: none; overflow: hidden;
+    background: transparent; color: var(--text); border: none; outline: none; padding: 0;
+    font: inherit; font-size: 22px; line-height: 1.45;
+  }
+  .draft textarea::placeholder { color: var(--muted); }
+  .draft:focus-within { border-color: var(--accent); }
+  .draft .live { margin: 8px 0 0; font-size: 18px; color: var(--muted); min-height: 27px; }
   .draft footer {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    margin-top: 24px; min-height: 40px;
+    margin-top: 16px; min-height: 40px;
   }
   .draft footer span { font-size: 14px; color: var(--secondary); }
+
+  /* The Keeper's latest reply, in full. */
+  .keeper-now { margin-bottom: 48px; border-left: 4px solid var(--accent); }
+  .keeper-now b { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
+  .keeper-now p { margin: 0; font-size: 20px; line-height: 1.5; white-space: pre-wrap; }
+  .keeper-now p.waiting { color: var(--secondary); }
 
   /* Finished entries, newest first. */
   h2 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 16px; letter-spacing: 0.02em; }
   ol { list-style: none; margin: 0; padding: 0; }
-  li { padding: 16px 0; border-top: 1px solid var(--border); animation: arrive 320ms ease; }
+  li { padding: 16px; margin-bottom: 8px; border-radius: 12px; background: var(--card); animation: arrive 320ms ease; }
   @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
   li .said { margin: 0 0 8px; white-space: pre-wrap; }
   .where { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--secondary); }
@@ -99,7 +147,13 @@
     font-size: 15px; color: var(--secondary); white-space: pre-wrap;
   }
   .keeper b { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
-  .nothing { color: var(--muted); font-size: 15px; padding: 16px 0; border-top: 1px solid var(--border); }
+  .nothing { color: var(--muted); font-size: 15px; padding: 16px; border-radius: 12px; background: var(--card); }
+
+  /* Reduce motion: colours still fade (a plain fade), nothing moves. */
+  @media (prefers-reduced-motion: reduce) {
+    .dot.breathing, .w, li { animation: none; }
+    .track { transition: opacity 1200ms ease; }
+  }
 </style>
 </head>
 <body>
@@ -107,15 +161,26 @@
   <header>
     <div class="dot" id="dot"></div>
     <div class="now"><strong id="word">Connecting</strong><span id="detail"></span></div>
+    <button class="quiet" id="aloud" aria-pressed="true">Read replies aloud: on</button>
     <button class="quiet" id="pause">Pause</button>
+    <button class="quiet" id="hide" hidden>Hide</button>
   </header>
 
-  <section class="draft">
-    <p id="draft" class="empty"></p>
+  <section class="stage" aria-hidden="true"><div class="track" id="track"></div></section>
+
+  <section class="card draft">
+    <textarea id="draft" rows="3" spellcheck="true"
+              placeholder="What you say appears here. Click in to fix a word."></textarea>
+    <p class="live" id="live"></p>
     <footer>
       <span id="draftNote"></span>
       <button class="primary" id="send" disabled>Send it</button>
     </footer>
+  </section>
+
+  <section class="card keeper-now" id="keeperNow" hidden>
+    <b id="keeperWho">Keeper</b>
+    <p id="keeperSaid"></p>
   </section>
 
   <h2>Earlier</h2>
@@ -127,6 +192,8 @@
 const key = new URLSearchParams(location.search).get("k") || "";
 const at = (path) => `${path}?k=${encodeURIComponent(key)}`;
 const el = (id) => document.getElementById(id);
+const wordsOf = (text) => (text || "").split(/\s+/).filter(Boolean);
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 // What each state means in plain words. The colour is the CSS variable of
 // the same name, which matches the bulb.
@@ -140,8 +207,11 @@ const STATES = {
   saved:     ["Saved quietly", "It’s in the journal."],
   offline:   ["Can’t reach the exocortex", "Kept on this Mac. It goes in when the server answers."],
   paused:    ["Paused", "Nothing is being recorded."],
-  stopped:   ["The ear isn’t running", "Start it again in the Terminal."],
+  stopped:   ["The ear isn’t running", "It starts again by itself, or start it in the Terminal."],
 };
+// The background tint for each state. "heard" (transcribing, at every pause)
+// keeps the "hearing" tint, so a pause changes the colour once, not twice.
+const TINT = { heard: "hearing", stopped: "paused" };
 
 // Where a finished entry is, in plain words, and which colour marks it.
 function whereIsIt(entry, dryRun) {
@@ -157,6 +227,183 @@ function whereIsIt(entry, dryRun) {
 let picture = null;
 let connected = false;
 
+// ---------------------------------------------------------------------------
+// The word stage.
+// ---------------------------------------------------------------------------
+
+// Play words one at a time onto the stage. Her words wait in a queue and go
+// at ~220 ms each, faster (~120 ms) when more than six are waiting, so the
+// stage catches up instead of falling behind. Reply words are timed by the
+// clock instead (see playReply). Old words fade; the fifth one back is gone.
+const stage = { queue: [], timer: null, x: 0, resting: null };
+const FADES = [1, 0.5, 0.3, 0.16, 0.07];
+
+function enqueueWords(words) {
+  stage.queue.push(...words.map((word) => ({ word, kind: "said" })));
+  if (!stage.timer) playNext();
+}
+
+function playNext() {
+  const item = stage.queue.shift();
+  if (!item) { stage.timer = null; return; }
+  showWord(item);
+  stage.timer = setTimeout(playNext, stage.queue.length > 6 ? 120 : 220);
+}
+
+function showWord({ word, kind }) {
+  const track = el("track");
+  const span = document.createElement("span");
+  span.className = `w ${kind}`;
+  span.textContent = word;
+  track.append(span);
+  // Drop the oldest word without a jump: take it out, move the track back
+  // by its width at once (no slide), then let the new word's slide run.
+  while (track.children.length > FADES.length) {
+    const [first, second] = track.children;
+    const width = second.offsetLeft - first.offsetLeft;
+    track.style.transition = "none";
+    first.remove();
+    stage.x += width;
+    track.style.transform = `translateX(${stage.x}px)`;
+    void track.offsetWidth;          // apply the jump before turning the slide back on
+    track.style.transition = "";
+  }
+  // Centre the newest word: the track slides left by the width it added.
+  const centre = track.parentElement.clientWidth / 2;
+  stage.x = centre - (span.offsetLeft + span.offsetWidth / 2);
+  track.style.transform = `translateX(${stage.x}px)`;
+  const spans = [...track.children].reverse();
+  spans.forEach((s, index) => { s.style.opacity = FADES[index]; });
+  // Words that are done fade away after a while, so the stage doesn't hold
+  // a stale word; the next one brings it back.
+  track.classList.remove("resting");
+  clearTimeout(stage.resting);
+  stage.resting = setTimeout(() => track.classList.add("resting"), 6000);
+}
+
+// Her words: the stream is the draft's text plus the live words. Play only
+// words beyond what has already been played. When the final words differ
+// from the live ones, carry on from min(played, length) — nothing replays.
+const heardStream = { played: 0 };
+
+function playHeard(draft) {
+  const words = wordsOf(draft.text).concat(wordsOf(draft.live));
+  if (!words.length) { heardStream.played = 0; return; }
+  if (box.editing()) { heardStream.played = words.length; return; }   // her typing isn't replayed
+  const from = Math.min(heardStream.played, words.length);
+  heardStream.played = words.length;
+  if (words.length > from) enqueueWords(words.slice(from));
+}
+
+// What the ear says: each word at its own moment, from when the voice began
+// at its pace. A page that opens late (or a reply already half said) starts
+// from the word being said now.
+const reply = { key: null, timers: [] };
+
+function playReply(speaking) {
+  const replyKey = speaking ? `${speaking.started_at}|${speaking.text}` : null;
+  if (replyKey === reply.key) return;
+  reply.key = replyKey;
+  reply.timers.forEach(clearTimeout);
+  reply.timers = [];
+  if (!speaking) return;
+  const words = wordsOf(speaking.text);
+  const perWord = 60000 / (speaking.words_per_minute || 185);
+  const startedMs = speaking.started_at * 1000;
+  const now = Date.now();
+  words.forEach((word, index) => {
+    const due = startedMs + index * perWord - now;
+    if (due < -perWord) return;      // already said
+    reply.timers.push(setTimeout(() => showWord({ word, kind: "reply" }), Math.max(0, due)));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The draft box: hers to edit while speech keeps arriving.
+// ---------------------------------------------------------------------------
+
+// The merge rule. `seen` is how many of the draft's pieces the box holds
+// (draft.parts when the box last matched the ear). While she has an edit
+// the ear hasn't applied yet, pictures never touch the box. Otherwise new
+// speech is added at the end without moving her cursor, and anything else
+// (the entry closed, another page edited it) replaces the box.
+const box = {
+  seen: 0, touched: false, pendingId: null, pendingSince: 0, debounce: null, holding: null, counter: 0,
+  editing() {
+    // An edit is unsent (still in its 300 ms) or sent and not yet seen back.
+    // After 3 s without the echo, stop waiting: the ear may have restarted.
+    if (this.debounce) return true;
+    if (this.pendingId && Date.now() - this.pendingSince < 3000) return true;
+    this.pendingId = null;
+    return false;
+  },
+};
+
+function mergeDraft(draft) {
+  const area = el("draft");
+  if (box.pendingId && draft.edit_id === box.pendingId) box.pendingId = null;   // the ear has her edit
+  if (box.editing()) return;
+  const text = draft.text || "";
+  const mine = area.value.trimEnd();
+  if (!text) box.touched = false;
+  if (text === area.value || (mine && text === mine)) {
+    // Already the same (the ear trims; a space she just typed stays put).
+  } else if (mine && text.startsWith(mine)) {
+    // New speech on the end: put it after her words, keep her cursor and selection.
+    area.setRangeText(text.slice(mine.length), mine.length, area.value.length, "preserve");
+  } else {
+    const { selectionStart, selectionEnd } = area;
+    area.value = text;
+    if (document.activeElement === area) {
+      area.setSelectionRange(Math.min(selectionStart, text.length), Math.min(selectionEnd, text.length));
+    }
+  }
+  box.seen = draft.parts || 0;
+  grow(area);
+}
+
+function grow(area) {
+  area.style.height = "auto";
+  area.style.height = `${area.scrollHeight}px`;
+}
+
+// Send her edit ~300 ms after the last keystroke (a debounce). Once sent,
+// the box holds one piece: her text (or none, if she cleared it).
+function postEdit(action = "edit") {
+  clearTimeout(box.debounce);
+  box.debounce = null;
+  const text = el("draft").value;
+  box.counter += 1;
+  box.pendingId = `${Date.now()}-${box.counter}`;
+  box.pendingSince = Date.now();
+  const body = { text, seen: box.seen, id: box.pendingId };
+  box.seen = text.trim() ? 1 : 0;
+  return press(action, body);
+}
+
+el("draft").addEventListener("input", () => {
+  box.touched = true;
+  grow(el("draft"));
+  clearTimeout(box.debounce);
+  box.debounce = setTimeout(() => postEdit(), 300);
+  heardStream.played = Infinity;     // her own typing isn't played back to her
+  draw();
+});
+
+// While she is in the box, tell the ear every 15 s, so thinking with the
+// cursor in it doesn't trip the one-minute quiet save. If the page goes
+// away, the holds stop and the minute runs again.
+el("draft").addEventListener("focus", () => {
+  clearInterval(box.holding);
+  box.holding = setInterval(() => { if (el("draft").value.trim()) press("hold"); }, 15000);
+  if (el("draft").value.trim()) press("hold");
+});
+el("draft").addEventListener("blur", () => { clearInterval(box.holding); box.holding = null; });
+
+// ---------------------------------------------------------------------------
+// Drawing the picture.
+// ---------------------------------------------------------------------------
+
 function draw() {
   if (!picture) return;
   const state = connected ? picture.state : "stopped";
@@ -165,17 +412,35 @@ function draw() {
   el("detail").textContent = picture.device && state === "listening" ? `${detail} This is ${picture.device}.` : detail;
   el("dot").style.setProperty("--now", `var(--${state === "stopped" ? "paused" : state})`);
   el("dot").classList.toggle("breathing", state === "hearing" || state === "thinking");
+  document.body.style.setProperty("--tint", `var(--${TINT[state] || state})`);
 
-  const paused = state === "paused";
-  el("pause").textContent = paused ? "Resume" : "Pause";
+  el("pause").textContent = state === "paused" ? "Resume" : "Pause";
   el("pause").disabled = !connected;
+  const aloud = picture.aloud !== false;
+  el("aloud").textContent = `Read replies aloud: ${aloud ? "on" : "off"}`;
+  el("aloud").setAttribute("aria-pressed", String(aloud));
+  el("aloud").disabled = !connected;
 
-  const text = picture.draft.text;
-  el("draft").textContent = text || "What you say appears here, a sentence at a time.";
-  el("draft").classList.toggle("empty", !text);
-  el("send").disabled = !text || !connected;
+  const draft = picture.draft || { text: "" };
+  el("live").textContent = draft.live ? `… ${draft.live}` : "";
+  el("send").disabled = !(el("draft").value.trim() || draft.text) || !connected;
   drawCountdown();
+  drawKeeper();
+  drawEntries();
+}
 
+// The Keeper's latest reply, in full: the newest entry that has one, or
+// that is still waiting for one.
+function drawKeeper() {
+  const latest = picture.entries.slice().reverse().find((entry) => entry.reply || entry.awaiting);
+  el("keeperNow").hidden = !latest;
+  if (!latest) return;
+  el("keeperWho").textContent = latest.kind === "command" ? "The ear" : "The Keeper";
+  el("keeperSaid").textContent = latest.reply || "Thinking…";
+  el("keeperSaid").classList.toggle("waiting", !latest.reply);
+}
+
+function drawEntries() {
   const list = el("entries");
   const shown = picture.entries.slice().reverse();
   // Redraw only when the entries changed, so a new one fades in once and
@@ -211,12 +476,12 @@ function draw() {
     where.append(mark, words, when);
     item.append(said, where);
     if (entry.reply) {
-      const reply = document.createElement("p");
-      reply.className = "keeper";
+      const answer = document.createElement("p");
+      answer.className = "keeper";
       const who = document.createElement("b");
       who.textContent = entry.kind === "command" ? "The ear" : "Keeper";
-      reply.append(who, entry.reply);
-      item.append(reply);
+      answer.append(who, entry.reply);
+      item.append(answer);
     }
     list.append(item);
   }
@@ -228,7 +493,11 @@ function draw() {
 function drawCountdown() {
   if (!picture) return;
   const { text, saves_at: savesAt } = picture.draft;
-  if (!text) { el("draftNote").textContent = ""; return; }
+  if (!text && !el("draft").value.trim()) { el("draftNote").textContent = ""; return; }
+  if (document.activeElement === el("draft")) {
+    el("draftNote").textContent = "Not in the journal yet. Waiting while you edit.";
+    return;
+  }
   const left = savesAt ? Math.max(0, Math.round(savesAt - Date.now() / 1000)) : null;
   el("draftNote").textContent = left === null
     ? "Not in the journal yet."
@@ -239,12 +508,53 @@ setInterval(drawCountdown, 1000);
 // One open request the ear writes the picture down. The browser reconnects
 // by itself if the ear restarts; while it is gone the page says so.
 const stream = new EventSource(at("/events"));
-stream.onmessage = (event) => { picture = JSON.parse(event.data); connected = true; draw(); };
-stream.onerror = () => { connected = false; picture = picture || { state: "stopped", draft: { text: "" }, entries: [] }; draw(); };
+stream.onmessage = (event) => {
+  picture = JSON.parse(event.data);
+  connected = true;
+  mergeDraft(picture.draft);
+  playHeard(picture.draft);
+  playReply(picture.speaking);
+  draw();
+};
+stream.onerror = () => {
+  connected = false;
+  picture = picture || { state: "stopped", draft: { text: "" }, entries: [] };
+  draw();
+};
 
-const press = (action) => fetch(at(`/do/${action}`), { method: "POST" });
-el("send").onclick = () => press("send");
+// ---------------------------------------------------------------------------
+// The buttons.
+// ---------------------------------------------------------------------------
+
+function press(action, body) {
+  return fetch(at(`/do/${action}`), {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+// Send it: with her words when she has touched them, so a change still in
+// its debounce goes in the same request and isn't lost.
+el("send").onclick = () => {
+  if (box.touched) postEdit("send");
+  else press("send");
+  box.touched = false;
+};
 el("pause").onclick = () => press(picture && picture.state === "paused" ? "resume" : "pause");
+el("aloud").onclick = () => press(picture && picture.aloud === false ? "aloud-on" : "aloud-off");
+
+// Hide: only inside the pop-up (popup.py gives the page window.pywebview).
+// The pop-up has no title bar, so this button and Esc are how it goes away.
+function hideWindow() {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.hide) window.pywebview.api.hide();
+}
+window.addEventListener("pywebviewready", () => { el("hide").hidden = false; });
+if (window.pywebview) el("hide").hidden = false;
+el("hide").onclick = hideWindow;
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") { el("draft").blur(); hideWindow(); }
+});
 </script>
 </body>
 </html>
