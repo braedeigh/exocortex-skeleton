@@ -108,7 +108,7 @@
 .popup {
   position: fixed;
   right: var(--space-4);
-  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
+  bottom: calc(var(--tap-target) + var(--safe-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
   z-index: 95;
   width: min(420px, calc(100vw - 2 * var(--space-4)));
   border-radius: var(--radius-xl);
@@ -144,7 +144,7 @@
 .pill {
   position: fixed;
   left: var(--space-4);
-  bottom: calc(var(--tap-target) + env(safe-area-inset-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
+  bottom: calc(var(--tap-target) + var(--safe-bottom) + var(--space-4) + var(--keyboard-inset, 0px));
   z-index: 95;
   display: flex;
   align-items: center;
