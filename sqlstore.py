@@ -44,7 +44,7 @@ import store
 import tablelog
 from tools.stream import journaldb, notebookdb
 
-_SCHEMA_VERSION = 62
+_SCHEMA_VERSION = 63
 
 
 def _db_path():
@@ -244,6 +244,8 @@ _EXPECTED_TABLES = (
     "build_notes",
     # Notebooks: notes kept word for word, outside the journal (rung 62).
     "notebooks", "notebook_entries", "notebook_entry_edits",
+    # Ask: the plain claude.ai-style chat page (askstore.py, rung 63).
+    "ask_chats", "ask_messages",
 )
 
 
@@ -3489,6 +3491,51 @@ def _run_ladder(conn):
         # Prompt: "make my notes kinda work the same as the journal" — in
         # their own section.
         notebookdb.create_schema(conn)
+    if version < 63:
+        # Ask (askstore.py): the plain chat page that works like claude.ai.
+        # One row per chat, one per message in it. Not Observatory sessions:
+        # no card, no journal, nothing else reads them.
+        #
+        # Prompt: "function as much like browser Claude as possible".
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS ask_chats ("
+            "  id TEXT PRIMARY KEY,"
+            "  title TEXT NOT NULL DEFAULT '',"
+            # 1 once she renames it, so the automatic title never overwrites hers.
+            "  titled_by_hand INTEGER NOT NULL DEFAULT 0,"
+            "  created_at TEXT NOT NULL,"
+            "  updated_at TEXT NOT NULL,"
+            # The model the chat's turns run on.
+            "  model TEXT,"
+            # While a reply is being written: 1, the host process's id, and
+            # whether she has pressed Stop.
+            "  running INTEGER NOT NULL DEFAULT 0,"
+            "  turn_pid INTEGER,"
+            "  stop_requested INTEGER NOT NULL DEFAULT 0"
+            ")"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS ask_messages ("
+            "  id INTEGER PRIMARY KEY,"
+            "  chat_id TEXT NOT NULL REFERENCES ask_chats(id) ON DELETE CASCADE,"
+            # 'user' or 'assistant'.
+            "  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),"
+            "  body TEXT NOT NULL DEFAULT '',"
+            # JSON lists: her attached files, and the web pages a reply drew on.
+            "  attachments TEXT NOT NULL DEFAULT '[]',"
+            "  sources TEXT NOT NULL DEFAULT '[]',"
+            # The Claude Code session as it stood after this reply: the next
+            # turn, a retry or an edit branches from here.
+            "  session_id TEXT,"
+            # 'pending' while it is being written, then 'done', 'stopped' or
+            # 'error'; the error's words, if any.
+            "  status TEXT NOT NULL DEFAULT 'done',"
+            "  error TEXT,"
+            "  created_at TEXT NOT NULL"
+            ")"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS ask_messages_by_chat"
+                     " ON ask_messages (chat_id, id)")
     if version < _SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 

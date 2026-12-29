@@ -236,6 +236,10 @@ def register(app):
     # to visitors (public_config.PUBLIC_PATHS); the page draws without the shell.
     @app.route("/share/recipes")
     @app.route("/share/r/<rest>")
+    # Ask, the plain claude.ai-style chat (routes/ask.py): a new chat, and one
+    # chat by its id.
+    @app.route("/ask")
+    @app.route("/ask/<rest>")
     def spa_shell(tab=None, slug=None, rest=None):
         return _spa_response()
 

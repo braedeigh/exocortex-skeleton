@@ -1,0 +1,1284 @@
+/*
+ * AskPage.module.css — how Ask looks: warm paper, clay, and a lot of calm.
+ *
+ * Ask wears its own colours rather than the app's lavender and indigo: a
+ * soft off-white with a hint of sand by day, a warm charcoal at night, warm
+ * near-black text (never pure black), and one clay-orange accent used almost
+ * nowhere — the send button, the thinking mark, little else. They're tokens
+ * on the page's root (.ask), picked by its data-tone, which follows the
+ * app's Light/Dark/Auto switch (hooks.ts useAskTone).
+ *
+ * Two typefaces: replies in Source Serif 4 (self-hosted, a free reading
+ * serif close in spirit to claude.ai's), everything else in the app's sans.
+ * One 720px column, spacing on the 4/8/16/24/32/48/64 scale, hovers that
+ * fade over 150ms, and nothing that bounces.
+ *
+ * House rules kept: tap targets about 40px, no text under 12px, a visible
+ * delete that asks first.
+ */
+
+.ask {
+  /* Day: warm paper and clay. */
+  --ask-bg: #faf9f5;
+  --ask-side: #f3f1ea;
+  --ask-surface: #ffffff;
+  --ask-text: #29261f;
+  --ask-text-2: #5e5a51;
+  --ask-text-3: #8c877c;
+  --ask-border: #e6e1d6;
+  --ask-border-strong: #d6d0c3;
+  --ask-hover: rgba(66, 54, 32, 0.06);
+  --ask-bubble: #efece3;
+  --ask-code: #f2efe7;
+  --ask-accent: #c96442;
+  --ask-accent-text: #fffaf5;
+  --ask-danger: #b4432f;
+  --ask-shadow: 0 1px 2px rgba(66, 50, 25, 0.05), 0 6px 24px rgba(66, 50, 25, 0.07);
+  --ask-shadow-lift: 0 2px 4px rgba(66, 50, 25, 0.06), 0 10px 32px rgba(66, 50, 25, 0.1);
+  --ask-serif: 'Source Serif 4 Variable', 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --ask-sans: var(--font-sans, system-ui, sans-serif);
+  --ask-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --ask-ease: 150ms ease;
+
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  background: var(--ask-bg);
+  color: var(--ask-text);
+  font-family: var(--ask-sans);
+  overflow: hidden;
+}
+
+.ask[data-tone='dark'] {
+  /* Night: a warm charcoal, not navy. */
+  --ask-bg: #262624;
+  --ask-side: #1f1e1c;
+  --ask-surface: #302f2c;
+  --ask-text: #ece9e2;
+  --ask-text-2: #bdb8ad;
+  --ask-text-3: #8f8a80;
+  --ask-border: #3b3a36;
+  --ask-border-strong: #4a4843;
+  --ask-hover: rgba(255, 248, 235, 0.06);
+  --ask-bubble: #1b1a18;
+  --ask-code: #1f1e1c;
+  --ask-accent: #d97757;
+  --ask-accent-text: #1f1410;
+  --ask-danger: #e07a64;
+  --ask-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 24px rgba(0, 0, 0, 0.25);
+  --ask-shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.3), 0 10px 32px rgba(0, 0, 0, 0.35);
+}
+
+.ask button {
+  font: inherit;
+  color: inherit;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.iconButton {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ask-text-2);
+  cursor: pointer;
+  transition: background var(--ask-ease), color var(--ask-ease);
+}
+
+.iconButton:hover {
+  background: var(--ask-hover);
+  color: var(--ask-text);
+}
+
+/* --- The sidebar ----------------------------------------------------------- */
+
+.sidebar {
+  width: 260px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--ask-side);
+  border-right: 1px solid var(--ask-border);
+  min-height: 0;
+}
+
+.sideTop {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+}
+
+.sideName {
+  font-family: var(--ask-serif);
+  font-size: 20px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+
+.newChat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background var(--ask-ease);
+}
+
+.newChat:hover {
+  background: var(--ask-hover);
+}
+
+.newChatPlus {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--ask-accent);
+  color: var(--ask-accent-text);
+}
+
+.newChatPlus svg {
+  width: 16px;
+  height: 16px;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin: 4px 0 8px;
+  padding: 0 10px;
+  border: 1px solid var(--ask-border);
+  border-radius: 10px;
+  background: var(--ask-bg);
+  color: var(--ask-text-3);
+  transition: border-color var(--ask-ease);
+}
+
+.search:focus-within {
+  border-color: var(--ask-border-strong);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ask-text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.chatList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.chatGroup h3 {
+  margin: 16px 8px 4px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ask-text-3);
+}
+
+.sideEmpty {
+  margin: 16px 8px;
+  font-size: 13px;
+  color: var(--ask-text-3);
+}
+
+.chatRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  transition: background var(--ask-ease);
+}
+
+.chatRow:hover,
+.chatRowMenu {
+  background: var(--ask-hover);
+}
+
+.chatRowActive {
+  background: var(--ask-hover);
+}
+
+.chatRowActive .chatTitle {
+  color: var(--ask-text);
+  font-weight: 550;
+}
+
+.chatOpen {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 4px 0 8px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chatTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--ask-text-2);
+}
+
+.chatLive {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ask-accent);
+  animation: askPulse 1.4s ease-in-out infinite;
+}
+
+.chatMore {
+  width: 36px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ask-text-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--ask-ease), color var(--ask-ease);
+}
+
+.chatRow:hover .chatMore,
+.chatRowActive .chatMore,
+.chatRowMenu .chatMore,
+.chatMore:focus-visible {
+  opacity: 1;
+}
+
+.chatMore:hover {
+  color: var(--ask-text);
+}
+
+@media (hover: none) {
+  .chatMore {
+    opacity: 1;
+  }
+}
+
+.renameInput {
+  flex: 1;
+  height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--ask-border-strong);
+  border-radius: 10px;
+  background: var(--ask-surface);
+  color: var(--ask-text);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.menu {
+  position: absolute;
+  z-index: 5;
+  top: 40px;
+  right: 0;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--ask-border);
+  border-radius: 12px;
+  background: var(--ask-surface);
+  box-shadow: var(--ask-shadow-lift);
+}
+
+.menu > button {
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.menu > button:hover {
+  background: var(--ask-hover);
+}
+
+.menu .menuDanger {
+  color: var(--ask-danger);
+}
+
+.menuAsk {
+  margin: 8px 8px 12px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.menuChoices {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.menuChoices button {
+  height: 40px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.menuChoices button:hover {
+  background: var(--ask-hover);
+}
+
+.menuChoices .menuDangerSolid {
+  background: var(--ask-danger);
+  color: #fff;
+}
+
+.menuChoices .menuDangerSolid:hover {
+  background: var(--ask-danger);
+  filter: brightness(1.08);
+}
+
+.sideFoot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 8px;
+  border: none;
+  border-top: 1px solid var(--ask-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ask-text-2);
+  font-size: 14px;
+  cursor: pointer;
+  transition: color var(--ask-ease);
+}
+
+.sideFoot:hover {
+  color: var(--ask-text);
+}
+
+/* On a phone the sidebar is a drawer over the page. */
+.drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.drawerShade {
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 16, 10, 0.32);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.drawerOpen {
+  pointer-events: auto;
+}
+
+.drawerOpen .drawerShade {
+  opacity: 1;
+}
+
+.drawer .sidebar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(300px, 85vw);
+  box-shadow: var(--ask-shadow-lift);
+  animation: askDrawerIn 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes askDrawerIn {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* --- The conversation -------------------------------------------------------- */
+
+.main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  flex: none;
+  padding: 0 8px;
+}
+
+.topTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 14px;
+  color: var(--ask-text-2);
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 24px 15vh;
+}
+
+.greeting {
+  margin: 0 0 32px;
+  font-family: var(--ask-serif);
+  font-size: clamp(30px, 5vw, 40px);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--ask-text);
+}
+
+.dockCentered {
+  width: 100%;
+  max-width: 720px;
+}
+
+.thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.column {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.dock {
+  flex: none;
+  padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to bottom, transparent, var(--ask-bg) 24px);
+}
+
+.dockColumn {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.problem {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--ask-danger);
+  text-align: center;
+}
+
+/* Her messages: soft bubbles on the right, in the sans. */
+.userTurn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.userBubble {
+  max-width: 85%;
+  padding: 10px 16px;
+  border-radius: 18px;
+  background: var(--ask-bubble);
+  font-size: 16px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.userEditing {
+  width: 100%;
+  max-width: 100%;
+  padding: 12px;
+  border: 1px solid var(--ask-border-strong);
+  background: var(--ask-surface);
+}
+
+.editInput {
+  width: 100%;
+  min-height: 48px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ask-text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.editBar,
+.dialogBar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.quietButton,
+.solidButton {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background var(--ask-ease), opacity var(--ask-ease);
+}
+
+.quietButton {
+  border: 1px solid var(--ask-border);
+  background: transparent;
+}
+
+.quietButton:hover {
+  background: var(--ask-hover);
+}
+
+.solidButton {
+  border: none;
+  background: var(--ask-text);
+  color: var(--ask-bg) !important;
+}
+
+.solidButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.userFiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 85%;
+}
+
+.userImage {
+  display: block;
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 12px;
+  border: 1px solid var(--ask-border);
+  object-fit: cover;
+}
+
+.userFile {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--ask-border);
+  border-radius: 12px;
+  background: var(--ask-surface);
+  color: var(--ask-text-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+/* Claude's replies: no bubble, set in the reading serif. */
+.assistantTurn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.prose {
+  font-family: var(--ask-serif);
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--ask-text);
+  overflow-wrap: break-word;
+  font-optical-sizing: auto;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose > :last-child {
+  margin-bottom: 0;
+}
+
+.prose p {
+  margin: 0 0 16px;
+}
+
+.prose h2,
+.prose h3,
+.prose h4,
+.prose h5,
+.prose h6 {
+  margin: 24px 0 8px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.prose h2 {
+  font-size: 22px;
+}
+
+.prose h3 {
+  font-size: 19px;
+}
+
+.prose h4,
+.prose h5,
+.prose h6 {
+  font-size: 17px;
+}
+
+.prose ul,
+.prose ol {
+  margin: 0 0 16px;
+  padding-left: 24px;
+}
+
+.prose li {
+  margin: 4px 0;
+}
+
+.prose li > ul,
+.prose li > ol {
+  margin: 4px 0 0;
+}
+
+.prose li > p {
+  margin: 0 0 8px;
+}
+
+.prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ask-border-strong);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--ask-ease);
+}
+
+.prose a:hover {
+  text-decoration-color: currentColor;
+}
+
+.prose blockquote {
+  margin: 0 0 16px;
+  padding-left: 16px;
+  border-left: 3px solid var(--ask-border-strong);
+  color: var(--ask-text-2);
+}
+
+.prose hr {
+  margin: 24px 0;
+  border: none;
+  border-top: 1px solid var(--ask-border);
+}
+
+.inlineCode {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ask-border);
+  background: var(--ask-code);
+  font-family: var(--ask-mono);
+  font-size: 0.84em;
+}
+
+.codeCard {
+  margin: 0 0 16px;
+  border: 1px solid var(--ask-border);
+  border-radius: 12px;
+  background: var(--ask-code);
+  overflow: hidden;
+}
+
+.codeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 4px 0 14px;
+  font-family: var(--ask-sans);
+  font-size: 12px;
+  color: var(--ask-text-3);
+}
+
+.codeCopy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ask-text-2) !important;
+  font-size: 12px !important;
+  cursor: pointer;
+  transition: background var(--ask-ease);
+}
+
+.codeCopy:hover {
+  background: var(--ask-hover);
+}
+
+.codeBody {
+  margin: 0;
+  padding: 4px 16px 16px;
+  overflow-x: auto;
+  font-family: var(--ask-mono);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.tableWrap {
+  margin: 0 0 16px;
+  overflow-x: auto;
+}
+
+.prose table {
+  border-collapse: collapse;
+  font-family: var(--ask-sans);
+  font-size: 15px;
+  line-height: 1.45;
+  min-width: 50%;
+}
+
+.prose th,
+.prose td {
+  padding: 8px 14px 8px 0;
+  border-bottom: 1px solid var(--ask-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.prose th {
+  font-weight: 600;
+  border-bottom-color: var(--ask-border-strong);
+}
+
+.replyNote,
+.replyError {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--ask-text-3);
+}
+
+.replyError {
+  color: var(--ask-danger);
+}
+
+/* The thinking mark: a soft pulsing dot, never a spinner. */
+.thinking {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 28px;
+  margin-top: 4px;
+}
+
+.thinkingMark {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ask-accent);
+  animation: askPulse 1.6s ease-in-out infinite;
+}
+
+.thinkingLabel {
+  font-size: 14px;
+  color: var(--ask-text-3);
+}
+
+@keyframes askPulse {
+  0%,
+  100% {
+    transform: scale(0.72);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Sources: small rounded chips under the reply. */
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.sourceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ask-border);
+  border-radius: 999px;
+  background: var(--ask-surface);
+  color: var(--ask-text-2);
+  font-size: 13px;
+  text-decoration: none;
+  transition: border-color var(--ask-ease), color var(--ask-ease);
+}
+
+.sourceChip:hover {
+  border-color: var(--ask-border-strong);
+  color: var(--ask-text);
+}
+
+.sourceChip > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sourceChip svg {
+  flex: none;
+  color: var(--ask-text-3);
+}
+
+.sourceSite {
+  flex: none;
+  color: var(--ask-text-3);
+  font-size: 12px;
+}
+
+/* Copy / Retry / Edit: faint until hover, always visible on touch. */
+.actions {
+  display: flex;
+  gap: 2px;
+  margin-top: 8px;
+  margin-left: -10px;
+  opacity: 0;
+  transition: opacity var(--ask-ease);
+}
+
+.assistantTurn:hover .actions,
+.userTurn:hover .actions,
+.actions:focus-within,
+.actionsLatest {
+  opacity: 1;
+}
+
+.userActions {
+  margin: 0 -8px 0 0;
+}
+
+.actionButton {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ask-text-3);
+  cursor: pointer;
+  transition: background var(--ask-ease), color var(--ask-ease);
+}
+
+.actionButton:hover:not(:disabled) {
+  background: var(--ask-hover);
+  color: var(--ask-text);
+}
+
+.actionButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
+}
+
+/* --- The input card ------------------------------------------------------------- */
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ask-border);
+  border-radius: 20px;
+  background: var(--ask-surface);
+  box-shadow: var(--ask-shadow);
+  transition: box-shadow var(--ask-ease), border-color var(--ask-ease);
+}
+
+.composerFocused {
+  border-color: var(--ask-border-strong);
+  box-shadow: var(--ask-shadow-lift);
+}
+
+.input {
+  width: 100%;
+  min-height: 56px;
+  padding: 16px 18px 4px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ask-text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.input::placeholder {
+  color: var(--ask-text-3);
+}
+
+.composerBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 8px;
+}
+
+.barSpacer {
+  flex: 1;
+}
+
+.roundButton {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ask-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ask-text-2);
+  cursor: pointer;
+  transition: background var(--ask-ease), color var(--ask-ease);
+}
+
+.roundButton:hover {
+  background: var(--ask-hover);
+  color: var(--ask-text);
+}
+
+.modelPick select {
+  height: 40px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ask-text-2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background var(--ask-ease);
+}
+
+.modelPick select:hover {
+  background: var(--ask-hover);
+}
+
+.modelPick option {
+  color: #29261f;
+}
+
+.sendButton {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--ask-accent);
+  color: var(--ask-accent-text) !important;
+  opacity: 0.35;
+  cursor: default;
+  transition: opacity var(--ask-ease), filter var(--ask-ease);
+}
+
+.sendLive {
+  opacity: 1;
+  cursor: pointer;
+}
+
+.sendLive:hover {
+  filter: brightness(1.06);
+}
+
+.attachRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 12px 0;
+}
+
+.attachChip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  height: 48px;
+  padding: 0 4px 0 6px;
+  border: 1px solid var(--ask-border);
+  border-radius: 12px;
+  background: var(--ask-bg);
+  font-size: 13px;
+}
+
+.attachError {
+  border-color: var(--ask-danger);
+  color: var(--ask-danger);
+}
+
+.attachThumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.attachIcon {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--ask-code);
+  color: var(--ask-text-3);
+}
+
+.attachName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachBusy {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ask-accent);
+  animation: askPulse 1.2s ease-in-out infinite;
+}
+
+.attachRemove {
+  width: 32px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ask-text-2);
+  cursor: pointer;
+}
+
+.attachRemove:hover {
+  background: var(--ask-hover);
+  color: var(--ask-text);
+}
+
+.dropOverlay {
+  position: absolute;
+  inset: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--ask-accent);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--ask-bg) 88%, transparent);
+  font-family: var(--ask-serif);
+  font-size: 22px;
+  color: var(--ask-text);
+  pointer-events: none;
+}
+
+/* --- About you ------------------------------------------------------------------- */
+
+.dialogBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(20, 16, 10, 0.35);
+}
+
+.dialog {
+  width: min(480px, 100%);
+  padding: 16px 24px 24px;
+  border: 1px solid var(--ask-border);
+  border-radius: 16px;
+  background: var(--ask-surface);
+  box-shadow: var(--ask-shadow-lift);
+}
+
+.dialogHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -12px;
+}
+
+.dialogHead h2 {
+  margin: 0;
+  font-family: var(--ask-serif);
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.dialogNote {
+  margin: 4px 0 16px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ask-text-2);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: var(--ask-text-2);
+}
+
+.field input,
+.field textarea,
+.field select {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--ask-border);
+  border-radius: 10px;
+  background: var(--ask-bg);
+  color: var(--ask-text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.45;
+  outline: none;
+  resize: vertical;
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus {
+  border-color: var(--ask-border-strong);
+}
+
+/* --- Phones ------------------------------------------------------------------------ */
+
+@media (max-width: 640px) {
+  .column {
+    padding: 8px 24px 32px;
+    gap: 24px;
+  }
+
+  .dock {
+    padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .stage {
+    padding: 16px 12px 12vh;
+  }
+
+  .userBubble {
+    max-width: 90%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinkingMark,
+  .chatLive,
+  .attachBusy {
+    animation: none;
+  }
+
+  .drawer .sidebar {
+    animation: none;
+  }
+}

@@ -691,6 +691,30 @@
         "usage"
       ]
     },
+    "ask": {
+      "name": "Ask",
+      "what": "A plain chat page that works like claude.ai: past chats, streamed replies, web search, attached files. Runs on the box's Claude login in an empty room, with no exocortex context: only one or two lines about the owner from a data file.",
+      "modules": [
+        "askstore.py",
+        "askturn.py"
+      ],
+      "routes": [
+        "ask.py"
+      ],
+      "frontend": [
+        "ask"
+      ],
+      "tools": [],
+      "scripts": [
+        "ask_turn.py"
+      ],
+      "tables": [
+        "ask_chats",
+        "ask_messages"
+      ],
+      "collections": [],
+      "dev_note_tabs": []
+    },
     "transcripts": {
       "name": "Transcripts",
       "what": "Anyone's chatbot history, organized: import a ChatGPT or Claude.ai data export, have the user's own AI subscription file each conversation under topics, and read it all as a pond. Standalone, built to ship beside Terrain; its data lives in its own transcripts.db, not exo.db.",
