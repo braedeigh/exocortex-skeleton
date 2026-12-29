@@ -273,6 +273,7 @@ class Ear:
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
         self.speaking = None      # the `say` process while the ear is talking
+        self.awaiting = 0         # entries the Keeper has and hasn't answered yet
 
     # --- state the loop asks about ---------------------------------------
 
@@ -283,7 +284,14 @@ class Ear:
         return False
 
     def idle_state(self) -> str:
-        return "drafting" if self.draft.pending else "listening"
+        # What the light shows between utterances. The loop sets this on every
+        # frame, so a wait for the Keeper has to be answered here: set once
+        # from the waiting thread, "thinking" was painted over a frame later
+        # and a reply on its way looked like nothing happening. An open draft
+        # still wins, because she is mid-entry and that is what she is doing.
+        if self.draft.pending:
+            return "drafting"
+        return "thinking" if self.awaiting else "listening"
 
     def tick(self, now: float):
         """Every frame: has silence closed the entry?"""
@@ -367,20 +375,29 @@ class Ear:
     def await_reply(self, pending: dict, sleep=time.sleep, clock=time.monotonic):
         """Poll the reply door until the Keeper has answered, then speak it.
         Gives up out loud after KEEPER_WAIT so the loop always closes; the
-        reply still lands in the journal when it comes."""
+        reply still lands in the journal when it comes. While this runs the
+        entry is counted in `awaiting`, which is what keeps the light on
+        "thinking" (see idle_state)."""
+        self.awaiting += 1
         self.light.set("thinking")
-        deadline = clock() + self.KEEPER_WAIT
-        while clock() < deadline:
-            sleep(self.POLL_SECONDS)
-            answer = self.sender.poll_reply(pending, self.args.device_name)
-            if answer is None:
-                continue                 # unreachable for a moment; keep asking
-            if answer.get("done"):
-                self.light.set("sent")
-                self.speak(answer.get("reply") or "Saved.")
-                return
-        self.light.set("sent")
-        self.speak("The Keeper is still thinking. The answer will be in the journal.")
+        print(f"[{_clock()}] the Keeper has it; the reply usually takes about half a minute. keep this running.", flush=True)
+        try:
+            deadline = clock() + self.KEEPER_WAIT
+            while clock() < deadline:
+                sleep(self.POLL_SECONDS)
+                answer = self.sender.poll_reply(pending, self.args.device_name)
+                if answer is None:
+                    continue                 # unreachable for a moment; keep asking
+                if answer.get("done"):
+                    reply = answer.get("reply") or "Saved."
+                    print(f"[{_clock()}] keeper: {reply}", flush=True)
+                    self.light.set("sent")
+                    self.speak(reply)
+                    return
+            self.light.set("sent")
+            self.speak("The Keeper is still thinking. The answer will be in the journal.")
+        finally:
+            self.awaiting -= 1
 
     def speak(self, text: str):
         if self.args.speak:

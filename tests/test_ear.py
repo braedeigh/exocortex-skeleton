@@ -429,12 +429,22 @@ def test_an_entry_sent_on_purpose_is_spoken_back_and_the_ear_goes_deaf_meanwhile
 def test_while_the_keeper_thinks_the_ear_keeps_asking_then_speaks_the_reply(ear):
     answers = iter([None, {"done": False}, {"done": True, "reply": "The kitchen was kind today."}])
     polled = []
-    ear.sender.poll_reply = lambda pending, device: polled.append((pending, device)) or next(answers)
+    shown_while_waiting = []
+
+    def poll(pending, device):
+        # what the listening loop would paint on its next frame, mid-wait
+        shown_while_waiting.append(ear.idle_state())
+        polled.append((pending, device))
+        return next(answers)
+
+    ear.sender.poll_reply = poll
     clock = iter(range(0, 1000, 2))
     ear.await_reply({"conv": "c", "offset": 5, "card": "k"}, sleep=lambda s: None, clock=lambda: next(clock))
     assert len(polled) == 3 and polled[0] == ({"conv": "c", "offset": 5, "card": "k"}, "kitchen-mac")
     assert ear.say.said == ["The kitchen was kind today."]
     assert ear.light.state == "sent"
+    assert shown_while_waiting == ["thinking"] * 3, "the wait must stay visible, not fall back to listening"
+    assert ear.idle_state() == "listening", "and it clears once the Keeper has answered"
 
 
 def test_if_the_keeper_takes_too_long_the_ear_says_so_and_moves_on(ear):
