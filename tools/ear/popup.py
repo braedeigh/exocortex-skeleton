@@ -254,17 +254,25 @@ def watch(window, state_url: str, popper: Popper, sized: bool = True):
     unreachable for a while, so a stopped ear never leaves a window behind."""
     log("watching the ear")
     last_reached = time.monotonic()
+    reached_once = False          # the first answer, and the first silence, are logged once each
+    missed_once = False
     while True:
         time.sleep(ASK_SECONDS)
         picture = fetch_picture(state_url)
         now = time.monotonic()
         if picture is None:
+            if not missed_once:
+                missed_once = True
+                log(f"the ear didn't answer at {state_url.split('?')[0]}; asking again")
             if now - last_reached > GONE_AFTER_SECONDS:
                 window.destroy()
                 time.sleep(1.0)
                 os._exit(0)      # in case the window library is still holding the program open
             continue
         last_reached = now
+        if not reached_once:
+            reached_once = True
+            log(f"reached the ear; it is {picture.get('state')!r}")
         move = popper.feed(picture, now)
         if move:
             log(f"{move}: {'something is in flight' if move == 'show' else 'quiet for a while'}")
