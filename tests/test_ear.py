@@ -849,6 +849,22 @@ def test_the_installed_ear_is_an_app_that_asks_for_the_microphone_and_hides_the_
     assert "s3cret" not in str(plist)
 
 
+def test_a_bare_reinstall_keeps_the_url_secret_and_options_the_installed_ear_has(tmp_path):
+    installed = tmp_path / "launch.sh"
+    installed.write_text(ear_tool.launcher_script(
+        "/venv/python3", "/ear folder/ear.py", ["--voice", "Ava Premium", "--light", "lifx {state}"],
+        {"EXO_EAR_URL": "https://exo", "EXO_EAR_SECRET": "s3 cret'x"}, "/logs/ear.log"))
+    args = __import__("argparse").Namespace(url="", secret="")
+    previous = ear_tool.reuse_installed(args, installed)
+    assert (args.url, args.secret) == ("https://exo", "s3 cret'x")
+    assert previous == ["--voice", "Ava Premium", "--light", "lifx {state}"]
+    given = __import__("argparse").Namespace(url="https://new", secret="")
+    ear_tool.reuse_installed(given, installed)
+    assert (given.url, given.secret) == ("https://new", "s3 cret'x"), "what she types wins"
+    nothing = __import__("argparse").Namespace(url="", secret="")
+    assert ear_tool.reuse_installed(nothing, tmp_path / "not-installed.sh") == [] and nothing.url == ""
+
+
 def test_the_apps_program_is_a_compiled_stand_in_that_becomes_the_launcher(tmp_path):
     """Built and run for real: the compiled program hands over to the script at a path with a space in it."""
     import shutil

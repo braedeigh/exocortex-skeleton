@@ -8,8 +8,8 @@ out loud.
 
 Pieces: `ear.py` (the loop), `segmenter.py` (when speech starts and stops),
 `draft.py` (when an entry is done), `wake.py` (the "hey exo" test), `window.py`
-and `window.html` (the live page), `popup.py` (that page as a window that pops
-up). The server side is `routes/ear.py`.
+and `window.html` (the live page), `popup.py` (that page full screen, popping
+up when you talk). The server side is `routes/ear.py`.
 
 ## Install on the listening machine (a Mac)
 
@@ -55,22 +55,40 @@ to `~/.local/share/exo-ear/heard.jsonl` on the listening machine.
 ## The window
 
 While the ear runs it serves one page, on this machine only, that shows what
-it is doing: the state, the entry being spoken (large, with a countdown to
-the quiet save), and every entry from today with where it is: in the journal,
-kept on this Mac until the server answers, or with the Keeper, and the
-Keeper's reply under it when it comes. Two buttons: **Send it** (the same as
-saying it) and **Pause**.
+it is doing. With `pywebview` installed (it is in `requirements.txt`) the
+page **covers the whole screen when you start talking** and puts itself away
+about twenty seconds after things settle. It comes up without taking the
+keyboard from whatever you're typing in; **click into it** to type there.
 
-With `pywebview` installed (it is in `requirements.txt`) the page lives in a
-small window of its own that **pops up when you start an entry** and puts
-itself away about twenty seconds after the entry is settled. Closing it by
-hand hides it for the rest of that entry. Without `pywebview` the page opens
-in your browser when you start an entry instead. The address is printed at
-start (`window: http://127.0.0.1:8765/?k=…`) and works in any browser on the
-same machine; `--no-window` turns all of this off.
+- **The background** is softly tinted with the ear's state (blue while it
+  hears you, teal while an entry is open, magenta while the Keeper thinks,
+  green when sent, amber when saved quietly). The cards stay plain. Same
+  colours as the bulb.
+- **The words** appear one at a time in the middle of the screen and slide
+  left as you speak, and the same for what the Keeper says back. While you
+  talk these come from a small, fast model and can be rough; at each pause
+  the proper transcript takes over. `--no-live-words` turns the rough ones
+  off (words then come at each pause); `--live-model base` uses a bigger one.
+- **The entry** is a box you can click into and fix: backspace, retype,
+  delete. Speech that arrives while you type is added to the end without
+  moving your cursor. While your cursor is in the box the quiet minute
+  waits. **Send it** sends exactly what's in the box. The local log keeps
+  what was actually heard as well, under `spoken`.
+- **The Keeper's reply** is shown in full under the entry.
+- **Read replies aloud: on/off** — off, the reply plays on screen only and
+  the ear keeps listening (it's only deaf while it talks). It stays as you
+  left it after a restart. `--speech-rate 200` changes how fast the voice
+  speaks, and the words on screen keep the same pace.
+- **Hide** or **Esc** puts the window away for the rest of that entry
+  (Cmd-W does too). **Pause** stops recording.
 
-Words appear a sentence at a time, at each pause, not letter by letter:
-Whisper transcribes a finished stretch of speech.
+Without `pywebview` the page opens in your browser when you start an entry
+instead. The address is printed at start (`window: http://127.0.0.1:8765/?k=…`)
+and works in any browser on the same machine; `--no-window` turns all of
+this off.
+
+Words in the box appear a stretch at a time, at each pause: the proper
+transcript needs a finished stretch of speech. The sliding words come sooner.
 
 ## Always running
 
@@ -84,6 +102,16 @@ again if it ever stops; nothing to keep open. Any other options you pass
 (`--voice`, `--light`, `--device`) are kept. What it is doing is in
 `~/.local/share/exo-ear/ear.log`. `ear.py --uninstall` stops it and removes
 both.
+
+To update it later, from `tools/ear`:
+
+```
+git pull
+./venv/bin/python3 ear.py --install
+```
+
+Typed with nothing else, `--install` keeps the url, secret and options the
+installed ear already has. Pass any option to replace the old ones.
 
 It is an app because of the microphone. macOS only asks "may this use the
 microphone?" for an app; a script run in the background is never asked and

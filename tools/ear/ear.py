@@ -11,9 +11,10 @@ nothing in the Flask app imports this. It touches
                  minute of quiet (pure, tested)
   wake.py        tells a "hey exo" command from a plain thought (pure, tested)
   window.py      the live page on this machine: the state, the entry being
-                 spoken, and whether each finished entry is in the journal
-  popup.py       that page in a small window of its own, started beside the
-                 listener; it pops up when she speaks and hides when done
+                 spoken (which she can edit there), the words as they come,
+                 what the ear says back, and whether each entry is in the journal
+  popup.py       that page full screen in a window of its own, started beside
+                 the listener; it pops up when she speaks and hides when done
   routes/ear.py  the server door it POSTs to — /api/ear/heard, shared secret
 
 and keeps these files of its own under ~/.local/share/exo-ear/:
@@ -21,6 +22,7 @@ and keeps these files of its own under ~/.local/share/exo-ear/:
   heard.jsonl    every transcript, sent or not — the local copy of everything
   spool.jsonl    transcripts the server didn't take (offline); replayed later
   paused         touch this file to stop recording, remove it to resume
+  quiet          exists = replies are shown, not read aloud (the page's switch)
   window_key     the key in the window's address, kept so an open page
                  finds the ear again after a restart
   ear.pid        the running ear's process number, so an install can stop it
@@ -31,7 +33,11 @@ Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Whisper
 "hey exo" command is sent at once and its reply spoken. Anything else joins
 the Draft (draft.py): pauses don't end an entry; "send it" does, and the
 exocortex answers out loud; a minute of silence does too, quietly. The ear
-is deaf while it speaks, so it never transcribes its own voice. A light hook
+is deaf while it speaks, so it never transcribes its own voice. While she
+talks, a second small model (LiveWords) gives the window rough words before
+each pause; the window can edit the draft too, through the actions queue
+the loop drains every frame. What the ear says is put in the window as
+words timed at the voice's pace, so the page can play them. A light hook
 (--light) runs a shell command on every state change so a bulb, a menu-bar
 icon, or a Shortcut can show listening / hearing / drafting / thinking /
 sent / saved / offline / paused.
@@ -848,6 +854,41 @@ def carried_arguments(argv: list) -> list:
     return kept
 
 
+def installed_settings(launcher: str) -> tuple:
+    """Read back what an installed launcher (launcher_script's output) was
+    given: its `export NAME=value` settings and the options on its exec
+    line. Returns (settings, arguments); both empty for anything else."""
+    settings, arguments = {}, []
+    for line in launcher.splitlines():
+        try:
+            parts = shlex.split(line)
+        except ValueError:
+            continue
+        if len(parts) == 2 and parts[0] == "export" and "=" in parts[1]:
+            name, value = parts[1].split("=", 1)
+            settings[name] = value
+        elif parts and parts[0] == "exec" and ">>" in parts:
+            arguments = parts[3:parts.index(">>")]        # after exec, python, ear.py
+    return settings, arguments
+
+
+def reuse_installed(args, launcher_path: pathlib.Path) -> list:
+    """For a reinstall typed bare (`ear.py --install`): take the url and
+    secret the installed ear already has when none were given, and return
+    the options it was installed with, so an update keeps her settings."""
+    try:
+        settings, arguments = installed_settings(launcher_path.read_text())
+    except OSError:
+        return []
+    if not args.url and settings.get("EXO_EAR_URL"):
+        args.url = settings["EXO_EAR_URL"]
+        print("using the url the installed ear already has", flush=True)
+    if not args.secret and settings.get("EXO_EAR_SECRET"):
+        args.secret = settings["EXO_EAR_SECRET"]
+        print("using the secret the installed ear already has", flush=True)
+    return arguments
+
+
 def stop_running(home: pathlib.Path):
     """Stop the ear that is running now, if one is. listen() writes its
     process number to ear.pid; before trusting an old number, check that
@@ -885,10 +926,11 @@ def _agent_paths():
     return plist_path, app_path
 
 
-def install_agent(args, argv: list) -> int:
+def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
     """Make the ear a process that is always running: build the little app,
     write the launch agent that keeps it open, and start it now. Running
-    this again replaces the old one."""
+    this again replaces the old one; typed with no other options, it keeps
+    the options the old one had (`previous_arguments`, see reuse_installed)."""
     if sys.platform != "darwin":
         print("--install sets up a macOS app and launch agent; this machine isn't a Mac.", file=sys.stderr)
         return 1
@@ -908,7 +950,7 @@ def install_agent(args, argv: list) -> int:
     launcher = app_path / "Contents" / "Resources" / "launch.sh"
     launcher.touch(mode=0o700)
     launcher.write_text(launcher_script(
-        sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv),
+        sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv) or list(previous_arguments),
         {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log)))
     launcher.chmod(0o700)
     # The app's main program: the compiled stand-in (see stub_source), built
@@ -1083,10 +1125,17 @@ def main(argv=None):
         import sounddevice as sd
         print(sd.query_devices())
         return 0
+    typed = sys.argv[1:] if argv is None else list(argv)
+    # Updating is `git pull` and then `ear.py --install` on its own: the
+    # installed ear's url, secret and options are read back from its launcher.
+    previous = reuse_installed(args, _agent_paths()[1] / "Contents" / "Resources" / "launch.sh") \
+        if args.install else []
     if not args.dry_run and not (args.url and args.secret):
         parser.error("--url and --secret are needed (or --dry-run to listen without a server)")
     if args.install:
-        return install_agent(args, sys.argv[1:] if argv is None else list(argv))
+        if previous and not carried_arguments(typed):
+            print("keeping the options it was installed with: " + " ".join(shlex.quote(a) for a in previous), flush=True)
+        return install_agent(args, typed, previous)
     if args.device is not None and args.device.isdigit():
         args.device = int(args.device)
     try:

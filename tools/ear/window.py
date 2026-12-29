@@ -1,14 +1,16 @@
-"""The ear's window — a small page on the listening machine that shows what
-the ear is doing right now: its state, the entry being spoken, and for every
+"""The ear's window — a page on the listening machine that shows what the
+ear is doing right now: its state, the entry being spoken (which she can
+edit here), the words as they arrive, what the ear says back, and for every
 finished entry whether it is in the journal yet.
 
 It is a web page served by the ear itself, on this machine only
-(http://127.0.0.1:8765), so it needs no app, no account and no network: the
-ear opens it in the browser when it starts. It touches
+(http://127.0.0.1:8765), so it needs no app, no account and no network:
+popup.py shows it full screen, or the ear opens it in the browser. It touches
 
   ear.py        builds one Window in listen(), tells it about every change
-                (set_state, set_draft, add_entry, update_entry) and reads the
-                buttons pressed in the page from its own `actions` queue
+                (set_state, set_draft, set_live, set_speaking, set_aloud,
+                add_entry, update_entry) and reads what was pressed or typed
+                in the page from its own `actions` queue
   window.html   the page itself — one file, no build step, read at start
 
 How the page stays live: this is "server-sent events". The page opens one
@@ -32,7 +34,8 @@ Four doors, all refused without the key in the address:
 
 Prompt that produced this (technical part): "a UI specifically for this ...
 pull up something on my computer and show me the transcription as i speak
-and whether or not i've sent it into the journal."
+and whether or not i've sent it into the journal"; "ability to modify the
+text as it's going in from my laptop, and backspace words".
 """
 from __future__ import annotations
 
