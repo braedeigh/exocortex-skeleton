@@ -56,6 +56,19 @@ def clone(model, text: str, reference_wav: str, reference_text: str):
     return _joined(model.generate(text=text, ref_audio=reference_wav, ref_text=reference_text), model)
 
 
+def forget_memory():
+    """Let go of a model that is no longer used and start the peak-memory
+    count again, so the next model's number is its own."""
+    try:
+        import gc
+        import mlx.core as mx
+        gc.collect()
+        (getattr(mx, "clear_cache", None) or mx.metal.clear_cache)()
+        (getattr(mx, "reset_peak_memory", None) or mx.metal.reset_peak_memory)()
+    except Exception:
+        pass
+
+
 def peak_memory_gb():
     """The most memory the model has used so far, in GB, if mlx can say."""
     try:
