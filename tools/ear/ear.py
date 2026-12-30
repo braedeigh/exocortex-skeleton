@@ -1026,6 +1026,13 @@ def listen(args):
     home = state_dir()
     paused_flag = home / "paused"
     (home / "ear.pid").write_text(str(os.getpid()))    # so --install / --uninstall can stop this one
+    # Stop tidily when something asks us to stop. launchd (and --install, and
+    # --uninstall) stop the ear with SIGTERM, which by default kills the
+    # process on the spot and skips every atexit handler — including the one
+    # that stops the pop-up, so each restart left another pop-up running and
+    # another Python in the Dock. Turning the signal into a normal exit runs
+    # those handlers.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     ear = Ear(args, home)
     if args.window:
         open_window(ear, args, home)
@@ -1067,6 +1074,13 @@ def listen(args):
         ear.light.set("listening")
         print(f"listening. talk; pauses are fine; say \"send it\" to finish an entry, or wait "
               f"{int(args.draft_timeout)}s and it saves quietly. (ctrl-c stops; touch {paused_flag} to pause)", flush=True)
+        # Say it plainly when we start up paused. A pause outlives a restart,
+        # so the ear can come back at login recording nothing; said once here,
+        # that is the first thing in the log instead of a lone "paused" line
+        # among the states. The pop-up comes up for it too (popup.py, Popper).
+        if paused_flag.exists():
+            print(f"PAUSED: nothing is being recorded. Press Resume in the window, "
+                  f"or delete {paused_flag}", flush=True)
         while True:
             frame = frames.get()
             now = time.monotonic()

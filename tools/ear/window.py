@@ -77,14 +77,26 @@ class Window:
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
-    def _bind(self, port: int):
-        # Take the usual port so the address is the same every run; if an
-        # earlier ear still holds it, any free port will do (0 asks for one).
+    def _bind(self, port: int, wait_seconds: float = 8.0):
+        # Take the usual port so the address is the same every run. A restart
+        # starts the new ear before the old one has let go of it, so the usual
+        # port is briefly busy and asking once lost it for that whole run —
+        # the address drifted to a random port, and a page open at the usual
+        # one sat there dead, looking like the ear had crashed. So wait for it
+        # to come free, and only then settle for any free port (0 asks for
+        # one) — saying so, because the address is no longer the usual one.
         handler = _handler_for(self)
-        try:
-            return ThreadingHTTPServer(("127.0.0.1", port), handler)
-        except OSError:
-            return ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                return ThreadingHTTPServer(("127.0.0.1", port), handler)
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.25)
+        print(f"window: port {port} is still taken after {int(wait_seconds)}s "
+              f"(an older ear may still be running); using another port this run", flush=True)
+        return ThreadingHTTPServer(("127.0.0.1", 0), handler)
 
     def close(self):
         self._server.shutdown()
