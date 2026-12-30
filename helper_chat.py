@@ -1030,7 +1030,7 @@ def grows(entry):
 
 def reset_tokens(entry):
     """The size at which this helper's chat starts over from a fresh seed.
-    Spark's is smaller than the others' (config.SPARK_RESET_TOKENS)."""
+    Spark has its own (config.SPARK_RESET_TOKENS)."""
     if entry.get("role") == "spark_helper":
         return config.SPARK_RESET_TOKENS
     return config.HELPER_RESET_TOKENS

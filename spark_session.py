@@ -27,8 +27,7 @@ How they reach it is paced, because a growing chat keeps every copy it is
 handed until its next reset. The tracker is given again at most every
 config.SPARK_TRACKER_MINUTES minutes, when it changed and only while some
 session in the room is working. The long lists are
-given only at a reset (Spark's comes sooner than other helpers',
-config.SPARK_RESET_TOKENS); between resets Spark runs scripts/spark_brief.py
+given only at a reset (Spark's own size, config.SPARK_RESET_TOKENS); between resets Spark runs scripts/spark_brief.py
 for this minute's picture. Its view of the room is short too: each session's
 summary and project, no file lists (helper_chat.sessions).
 

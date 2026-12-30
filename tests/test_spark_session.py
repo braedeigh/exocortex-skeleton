@@ -248,7 +248,7 @@ def test_sparks_view_of_a_session_is_its_summary_and_project_with_no_file_lists(
     assert "journal" in seed.split("# The build, in flight")[1].split("\n# ")[0]
 
 
-def test_spark_starts_over_sooner_than_the_other_helpers(spark, monkeypatch):
+def test_spark_starts_over_at_its_own_size_not_the_other_helpers(spark, monkeypatch):
     import config
     conv_id, _ = spark
     monkeypatch.setattr(config, "SPARK_RESET_TOKENS", 150_000)
