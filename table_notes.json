@@ -705,7 +705,7 @@
     }
   },
   "context_loads": {
-    "holds": "The tracker of what each session was handed: one row per load. A Keeper's boot package is one row; each person or thread whose cards loaded when the owner named them is one row, with the word that set it off, how many cards were handed over, which ones, and how many were left out because the session already had them.",
+    "holds": "The tracker of what each session was handed: one row per load. A Keeper's boot package is one row; each person or thread whose cards loaded when the owner named them (or, for a thread, when her message was near it in meaning) is one row, with the word that set it off, how many cards were handed over, which ones, and how many were left out because the session already had them.",
     "source": "Written by loadrecord.py, called from the wake (routes/observatory.py) and the context-on-mention hook (tools/mention_context.py). A record: nothing else holds it. A message sent off the record leaves no row. scripts/context_loads.py prints each load beside the reply that followed.",
     "kind": "record",
     "time_column": "at",
@@ -736,7 +736,7 @@
         "holds": "For a mention: the display name."
       },
       "matched": {
-        "holds": "For a mention: the word in the owner's message that set it off."
+        "holds": "For a mention: the word in the owner's message that set it off. For a thread loaded by meaning, with no word, '~meaning' and the similarity, e.g. '~meaning 0.71'."
       },
       "outcome": {
         "holds": "What happened.",
@@ -745,7 +745,8 @@
           "nothing new": "every card about them was already on the session's record, and they have no fact sheet",
           "no cards": "the journal has no cards about them, and they have no fact sheet",
           "no room": "the pack was full; it loads on the next mention",
-          "judged out": "her word fit more than one person and the name-judge picked another; nothing loaded, and naming them clearly later still loads them"
+          "judged out": "her word fit more than one person and another was picked (by meaning or by the name-judge); nothing loaded, and naming them clearly later still loads them",
+          "held back": "a thread was set off only by a busy ordinary word and her message was not near it in meaning; nothing loaded, and it still loads when she names it plainly or talks about it"
         }
       },
       "cards": {

@@ -5,8 +5,10 @@ a session, hand the agent her recent journal cards about them.
 **What this does, in plain English.** It is a Claude Code `UserPromptSubmit`
 hook: it runs by itself on every message the owner sends, before the agent
 reads it. It looks in the message for the name (or a filed alias) of anyone in
-the vault's `people/` folder or any thread in `Threads/`. For each one it has
-not already loaded in this session, it reads her own journal cards about them
+the vault's `people/` folder or any thread in `Threads/`, and it also checks
+which threads her message is close to in meaning (see **Meaning** below). For
+each one it has not already loaded in this session, it reads her own journal
+cards about them
 out of the database (`exo.db`: `cards`, `card_labels`, `labels`, `cards_fts`)
 and prints them. Whatever a hook of this kind prints lands in the agent's context,
 so the agent starts its reply already holding the history, without searching.
@@ -41,32 +43,65 @@ one taken off doesn't count), or a card whose text names them. Both, because
 labelling happens overnight: today's cards about someone are not labelled yet.
 
 **Names that can't be trusted as a bare word.** Some names are ordinary words
-(a person called Will, in a journal full of "I will"), and some are shared by
-two people. `namerisk.py` works out which, from the tagger's own verdicts. For
-those names the text match is dropped and only tagged cards count, so their
-cards from today load a day late. A common-word name also has to be written
-capitalised in the middle of a sentence before it counts as a mention at all.
+(a person called Will, in a journal full of "I will"; a thread called "Job"),
+and some are shared by two people. `namerisk.py` works out which, from the
+tagger's own verdicts: a word in many cards that the tagger rarely put the
+person or thread on. For those names the text match is dropped and only tagged
+cards count, so their cards from today load a day late. A person's common-word
+name also has to be written capitalised in the middle of a sentence before it
+counts as a mention at all. A thread's busy word counts only when her message
+is also near the thread in meaning.
+
+**Meaning.** A small model on this machine (`semantic.py`, all-MiniLM-L6-v2)
+turns her message into a vector, a list of numbers standing for what it is
+about, and compares it with one vector per thread and per person built each
+night from their tagged cards (`scripts/meaning_index.py`). The comparison is a
+similarity from 0 (unrelated) to 1. It does three things:
+
+- **A busy word is checked.** A thread set off only by a busy word loads only
+  when it is among the `MENTION_MEANING_RANK` (3) threads nearest her message.
+  Otherwise it is held back: the tracker gets a "held back" row, and it is not
+  put on the session's record, so it loads when she names it plainly or talks
+  about it. A thread named by a word that isn't busy loads as always.
+- **Shared names are placed.** See below.
+- **Near threads load with no word.** Up to `MENTION_MEANING_MAX` (2) threads no
+  word named load when the similarity reaches `MENTION_MEANING_THRESHOLD`
+  (0.65). Their section header says "loaded by meaning" with the score, and
+  the pack's opening says such a thread may be beside the point. People never
+  load on meaning alone.
+
+The vector is worked out on a thread of its own while the names and cards are
+read, and waited for at most `MENTION_MEANING_SECONDS`. No model, no index, an
+error or a slow answer all leave matching by word, as without it;
+`MENTION_MEANING=0` turns meaning off. The numbers were set by replaying her
+past messages (`scripts/meaning_replay.py`). Retired threads are matched like
+any other.
 
 **Names two people share.** When one word in her message fits more than one
 person (two people files that both answer to the same first name), the app
-doesn't load both blindly. It asks a small model (Haiku, through `llm.py`, given
-at most `JUDGE_SECONDS`, 8) which one she means. The model sees her message, the
+doesn't load both blindly. A person named in full ("Sam Okafor") settles it.
+Otherwise, when her message is nearer one of them in meaning by at least
+`MENTION_MEANING_MARGIN` (0.05), that one is picked, with a line saying
+"judged by meaning". Otherwise it asks a small model (Haiku, through `llm.py`,
+given at most `JUDGE_SECONDS`, 8) which one she means. The model sees her message, the
 last few turns of the conversation (read from the session's transcript file),
 and for each candidate their newest fact sheet, the date of their newest card
 and their two newest cards. If it names one person, only that person loads, with
 a line saying who was judged and where the other one's file is; the other is not
 put on the session's record, so naming them clearly later still loads them. If it
 can't tell, times out, fails or answers with anything else, both load with a line
-saying the app couldn't tell. A person named in full ("Sam Okafor") settles it
-without asking. Threads are never judged, and `MENTION_JUDGE=0` skips the judge.
+saying the app couldn't tell. Threads are never judged, and `MENTION_JUDGE=0`
+skips the whole step (meaning included): every person the word fits loads.
 
 **Once per session.** Which names have loaded is on the same record
 (`bot_chats/mention_context/<session>.json` in the data folder).
 
 **The tracker.** Each load is also written to the `context_loads` table: the
 name, the word in her message that set it off, the cards handed over, how many
-were left out. A person the judge ruled out gets a row too, outcome "judged out",
-so the decision can be read back. `scripts/context_loads.py` reads it back beside
+were left out. A person ruled out gets a row too, outcome "judged out", and a
+thread meaning held back gets one with outcome "held back", so each decision
+can be read back. A thread loaded by meaning has `~meaning 0.71` (its
+similarity) where the word would be. `scripts/context_loads.py` reads it back beside
 the replies. A message she sent off the record leaves no row there and no trace on the
 session's record.
 
@@ -97,7 +132,11 @@ from the database and is injected and the keeper will know this can happen.
 Same for threads that are auto tagging." / "load more context that doesn't
 overlap" / "a tracker to measure when a thread is loaded and to what response"
 / "a small model is called when a name fits more than one person and judges from
-context who is meant, from when each was mentioned last and recent entries"
+context who is meant, from when each was mentioned last and recent entries" /
+"matching by meaning, run on this machine: decide whether a word-matched thread
+should really load, which person she means when two share a name, and load
+threads her message is close to in meaning once the similarity crosses a
+threshold"
 """
 import json
 import os

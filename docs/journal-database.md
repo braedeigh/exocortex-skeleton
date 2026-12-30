@@ -328,6 +328,11 @@ files" above). Every reader below asks exo.db.
   (`scripts/boot_context.py`: no file sync), **new installs**
   (`standalone_journal.py`: a journal is started once `cards` has a row; no card
   folder is made), **voice** (`routes/ear.py`: no mirror echo).
+- **The meaning index** (`scripts/meaning_index.py`, rung 64): each night, after
+  thread tending, a local model's vector for every card of hers goes in
+  `card_vectors`, and one per thread and person, from their live `card_labels`
+  rows (plus a person's newest `person_sheets` row), in `label_vectors`. Both are
+  mirrors that can be rebuilt from the cards; the mention hook reads the second.
 - **The Rust `thread` tool** (`tools/thread/src/journal.rs`): card-id and bare-day
   sources, and `thread inbox`, read `<data-dir>/exo.db` read-only (rusqlite,
   bundled SQLite). A card that exists only as a file is not a source.

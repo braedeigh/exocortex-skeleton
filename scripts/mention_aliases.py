@@ -9,8 +9,9 @@ sentence can load a thread nobody meant. This script writes the whole list out
 as one markdown page for her to review: each thread and person, every word that
 counts as naming it, how many of her cards contain that word, and how many
 times it has actually set off a load. Words a person can't be trusted for on a
-bare match (namerisk.py's "weak" and "shared") are marked; threads have no such
-check, so every thread alias fires on any whole-word use.
+bare match (namerisk.py's "weak" and "shared") are marked, and so are a
+thread's **busy** words (the same test): those load the thread only when her
+message is also near it in meaning, and the times one was held back are counted.
 
     scripts/mention_aliases.py                       # print the page
     scripts/mention_aliases.py --out <vault>/docs/mention-aliases.md
@@ -63,22 +64,23 @@ def card_hits(conn, term):
     return sum(1 for row in rows if pattern.search(row[0] or ""))
 
 
-# Count the loads each word has set off, from the context tracker.
+# Count the loads each word has set off, and the times meaning held one back,
+# from the context tracker: ({(key, word): loads}, {(key, word): held back}).
 def load_counts(conn):
-    counts = {}
+    counts, held = {}, {}
     try:
         rows = conn.execute(
-            "SELECT kind, slug, lower(matched), count(*) FROM context_loads"
-            " WHERE source = 'mention' GROUP BY 1, 2, 3").fetchall()
+            "SELECT kind, slug, lower(matched), outcome = 'held back', count(*) FROM context_loads"
+            " WHERE source = 'mention' GROUP BY 1, 2, 3, 4").fetchall()
     except Exception:
-        return counts
-    for kind, slug, matched, count in rows:
-        counts[(f"{kind}:{slug}", matched)] = count
-    return counts
+        return counts, held
+    for kind, slug, matched, was_held, count in rows:
+        (held if was_held else counts)[(f"{kind}:{slug}", matched)] = count
+    return counts, held
 
 
 def render(names, conn):
-    loads = load_counts(conn)
+    loads, held = load_counts(conn)
     lines = [
         "# Mention aliases — review list",
         "",
@@ -91,10 +93,13 @@ def render(names, conn):
         " word; **loads** = how many times it has set off a load so far. A word with"
         " many cards is probably an ordinary word.",
         "",
-        "Threads match every word whole, in any case. People's words marked **weak**"
-        " (an ordinary word the tagger rarely tags) only count when written"
-        " capitalised mid-sentence; **shared** (two people list it) go to a small"
-        " model to pick which person.",
+        "Threads match every word whole, in any case. A thread's words marked **busy**"
+        " (an ordinary word the tagger rarely tags it on) load it only when her message"
+        " is also near the thread in meaning; **held** = how many times one was held"
+        " back. People's words marked **weak** (an ordinary word the tagger rarely"
+        " tags) only count when written capitalised mid-sentence; **shared** (two"
+        " people list it) are settled by meaning, then a small model, to pick which"
+        " person. Loads by meaning, with no word, show in the tracker as `~meaning`.",
         "",
     ]
     # Look at these first: the words in the most cards, which are the likeliest
@@ -120,12 +125,17 @@ def render(names, conn):
             lines.append("|---|---:|---:|---|")
             weak = {t.lower() for t in entry.get("weak") or []}
             shared = {t.lower() for t in entry.get("shared") or []}
+            busy = {t.lower() for t in entry.get("busy") or []}
             for term in entry["terms"]:
                 count = hits[(entry["key"], term)]
                 fired = loads.get((entry["key"], term.lower()), 0)
+                held_back = held.get((entry["key"], term.lower()), 0)
                 note = ", ".join(label for label, flagged in
                                  (("weak", term.lower() in weak),
-                                  ("shared", term.lower() in shared)) if flagged)
+                                  ("shared", term.lower() in shared),
+                                  ("busy", term.lower() in busy)) if flagged)
+                if held_back:
+                    note += f" (held {held_back})"
                 lines.append(f"| {term} | {'?' if count is None else count} | {fired} | {note} |")
             lines.append("")
     return "\n".join(lines)

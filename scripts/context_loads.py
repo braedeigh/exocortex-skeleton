@@ -8,7 +8,9 @@ in exo.db (written by loadrecord.py). This script prints those rows, and for
 each one looks in that conversation's chat log (`bot_chats/<conv>.jsonl`) for
 the message that set the load off and the reply that came after it. That is
 the material for judging the memory: was the thread worth loading, did the
-word that fired it mean the thread, did the reply use what it was given.
+word that fired it mean the thread, did the reply use what it was given. A
+thread loaded by meaning, with no word, shows as "by meaning 0.71" (its
+similarity); a thread meaning held back shows its word and "held back".
 
     scripts/context_loads.py                 # the last 7 days, as text
     scripts/context_loads.py --days 30 --slug the-move
@@ -129,8 +131,12 @@ def as_text(rows, length):
         if row["source"] == "boot":
             out.append(f"{row['at']}  {row['conv']}  BOOT — {row['cards']} cards")
             continue
+        # A load by meaning has no word: its `matched` is "~meaning 0.71".
+        trigger = (f"by meaning {row['matched'].split()[-1]}"
+                   if (row["matched"] or "").startswith("~meaning")
+                   else f"set off by \"{row['matched']}\"")
         out.append(f"{row['at']}  {row['conv']}  {row['kind']} {row['name']} ({row['slug']})"
-                   f" — set off by \"{row['matched']}\" — {row['outcome']}:"
+                   f" — {trigger} — {row['outcome']}:"
                    f" {row['cards']} cards, {row['skipped']} left out as already loaded")
         if row["card_ids"]:
             out.append(f"    cards: {row['card_ids'][0]} to {row['card_ids'][-1]}")
