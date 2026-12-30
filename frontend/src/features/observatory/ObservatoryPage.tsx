@@ -9,6 +9,7 @@ import { SchedulePanel } from '../../shell/SchedulePanel';
 import { TerrainBackdrop } from '../terrain/TerrainBackdrop';
 import { ConversationApprovals } from '../approvals/ConversationApprovals';
 import { ChatApprovalCard } from './ChatApprovalCard';
+import { ChatPrivateViews } from '../privateview/ChatPrivateViews';
 import { QuestionsBlock, QuestionsCard, QuestionsChip, QuestionsFloating, type QuestionsFloat } from './QuestionsCard';
 import { CloseSourcePrompt, PlanSessionLink, SpinoffOffer } from './SpinoffOffer';
 import { NotebookLine } from '../notebooks/NotebookLine';
@@ -1134,6 +1135,9 @@ export function ObservatoryPage({
           {/* ...and a command the gate stopped, Approve / Deny in place — the
               same card the room view shows. */}
           {convId ? <ChatApprovalCard convId={convId} /> : null}
+          {/* Files she asked this agent to pull up (a document from the Mac),
+              on screen for a few minutes: features/privateview. */}
+          {convId ? <ChatPrivateViews convId={convId} /> : null}
           {/* A /spinoff this agent staged shows up as a Go card here, under its
               latest words: features/observatory/SpinoffOffer. */}
           {convId ? <SpinoffOffer convId={convId} writing={writing} pinned={sessionPinned === true} /> : null}

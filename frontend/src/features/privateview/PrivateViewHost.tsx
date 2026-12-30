@@ -6,7 +6,8 @@
  * It behaves like the sudo popup: the oldest open view as an orange card, an
  * × that tucks it into a small pill, and a newer first view opening it again.
  * It stays hidden while the Observatory roster is showing the cards itself
- * and while a sudo request is up. It goes before a file-to-edit request
+ * or the chat that asked is showing it (ChatPrivateViews), and while a sudo
+ * request is up. It goes before a file-to-edit request
  * (FileRequestHost waits for it): she has just asked to see these, and they
  * delete themselves in minutes.
  */
@@ -14,7 +15,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { inlineShown, subscribeInline } from '../sudo/inlineClaim';
 import { useSudoRequests } from '../sudo/sudoApi';
 import { PrivateViewCard } from './PrivateViewCard';
-import { usePrivateViews } from './privateViewApi';
+import { subscribeInChat, usePrivateViews, viewsInChat } from './privateViewApi';
 import styles from '../sudo/Sudo.module.css';
 
 export function PrivateViewHost() {
@@ -23,7 +24,8 @@ export function PrivateViewHost() {
   const inline = useSyncExternalStore(subscribeInline, inlineShown);
   // Which view she tucked away — a newer first view pops it back open.
   const [tuckedId, setTuckedId] = useState<string | null>(null);
-  const open = data?.open ?? [];
+  const inChat = useSyncExternalStore(subscribeInChat, viewsInChat);
+  const open = (data?.open ?? []).filter((view) => !inChat.has(view.id));
   if (!open.length || inline || (sudo.data?.open.length ?? 0) > 0) return null;
   const first = open[0];
 

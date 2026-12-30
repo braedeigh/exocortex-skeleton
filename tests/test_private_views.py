@@ -51,8 +51,10 @@ def _files_under(folder):
     return sorted(p for p in folder.rglob("*") if p.is_file()) if folder.exists() else []
 
 
-def test_a_staged_document_reaches_her_page_and_done_deletes_it(client, staging, documents, data_dir):
+def test_a_staged_document_reaches_her_page_and_done_deletes_it(client, staging, documents, data_dir,
+                                                                monkeypatch):
     photo, pdf = documents
+    monkeypatch.setenv("EXOCORTEX_CONV_ID", "2026-12-30.keeper")   # the chat that asked
     before = _files_under(data_dir)
     assert show_private.main(["--label", "Driver's license?", str(photo), str(pdf)]) == 0
 
@@ -60,6 +62,7 @@ def test_a_staged_document_reaches_her_page_and_done_deletes_it(client, staging,
     assert listed.headers["Cache-Control"] == "no-store"
     [view] = listed.get_json()["open"]
     assert view["label"] == "Driver's license?"
+    assert view["conv"] == "2026-12-30.keeper"     # so the card shows in that chat
     assert [(i["name"], i["kind"], i["has_thumb"]) for i in view["items"]] == [
         ("IMG_4206.png", "image", True), ("scan.pdf", "pdf", False)]
 

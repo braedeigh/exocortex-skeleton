@@ -270,8 +270,9 @@ def sweep(now=None):
 
 
 def _public(manifest):
-    """What the page is told about a view: never where the files are kept."""
-    return {"id": manifest["id"], "label": manifest["label"],
+    """What the page is told about a view: never where the files are kept.
+    `conv` is the session that asked, so its chat can show the card."""
+    return {"id": manifest["id"], "label": manifest["label"], "conv": manifest.get("conv", ""),
             "created": manifest["created"], "expires": manifest["expires"],
             "items": [{"n": item["n"], "name": item["name"], "kind": item["kind"],
                        "mime": item["mime"], "size": item["size"],

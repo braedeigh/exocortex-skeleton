@@ -10,7 +10,7 @@
  * viewer holds the files only in memory while it is open.
  *
  * Touches: routes/private_view.py, PrivateViewCard.tsx, PrivateViewer.tsx,
- * PrivateViewHost.tsx, PrivateViews.tsx.
+ * PrivateViewHost.tsx, PrivateViews.tsx, ChatPrivateViews.tsx.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
@@ -28,6 +28,8 @@ export interface PrivateItem {
 export interface PrivateView {
   id: string;
   label: string;
+  /** The session that asked, whose chat shows the card ('' if none). */
+  conv: string;
   /** Seconds since 1970, like the server's clock. */
   created: number;
   expires: number;
@@ -73,4 +75,31 @@ export function fileUrl(view: PrivateView, item: PrivateItem): string {
 /** "gone in 12 min" — how long until the server deletes the view. */
 export function minutesLeft(view: PrivateView, nowMs = Date.now()): number {
   return Math.max(0, Math.ceil((view.expires * 1000 - nowMs) / 60000));
+}
+
+// Which views a chat is showing right now, so the bottom popup leaves them out.
+// A tiny shared set with the subscribe/snapshot shape useSyncExternalStore
+// wants, the same idea as sudo/inlineClaim.ts but per view.
+let shownInChat: ReadonlySet<string> = new Set();
+const chatListeners = new Set<() => void>();
+
+/** Mark views as shown in a chat; returns the undo, for a useEffect cleanup. */
+export function claimInChat(ids: string[]) {
+  shownInChat = new Set([...shownInChat, ...ids]);
+  chatListeners.forEach((listener) => listener());
+  return () => {
+    const next = new Set(shownInChat);
+    ids.forEach((id) => next.delete(id));
+    shownInChat = next;
+    chatListeners.forEach((listener) => listener());
+  };
+}
+
+export function subscribeInChat(listener: () => void) {
+  chatListeners.add(listener);
+  return () => chatListeners.delete(listener);
+}
+
+export function viewsInChat() {
+  return shownInChat;
 }
