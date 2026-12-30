@@ -26,8 +26,9 @@ When it shows and hides is decided by Popper below, which has no window and
 no clock of its own, so it is tested on its own in tests/test_ear.py:
 
   show   an entry is open or words are arriving, an entry is being sent,
-         the Keeper is thinking, a reply is still playing on the page, or a
-         new entry just joined the list
+         the Keeper is thinking, a reply is still playing on the page, a
+         new entry just joined the list, or the ear has just gone paused —
+         that last one so Resume, which lives on this page, can be reached
   hide   nothing like that has been true for LINGER_SECONDS, so there is
          time to read "In the journal" and the Keeper's reply first
 
@@ -63,6 +64,7 @@ class Popper:
         self.dismissed = False        # closed by hand; stays away until things go quiet
         self._active_until = 0.0
         self._entries_seen = None     # None until the first picture: old entries don't pop it
+        self._was_paused = None       # None until the first picture: a pause already on then still counts
 
     @staticmethod
     def busy(picture: dict, wall: float | None = None) -> bool:
@@ -91,8 +93,19 @@ class Popper:
         newest = max((entry.get("n", 0) for entry in picture.get("entries") or []), default=0)
         arrived = self._entries_seen is not None and newest > self._entries_seen
         self._entries_seen = newest
+        # Come up when the ear falls silent, so Resume can be reached. While
+        # paused nothing is ever in flight, so nothing below would ever pop the
+        # window again — and the Resume button lives on that page. A pause left
+        # on also outlives a restart, which made a paused ear look like a
+        # broken one: it came back at login recording nothing, with the only
+        # sign of it in the log. So a pause that is new to us — including one
+        # already on in the very first picture — shows the window for the usual
+        # linger, long enough to read "Paused" and press Resume, then it goes.
+        paused = picture.get("state") == "paused"
+        just_paused = paused and paused != self._was_paused
+        self._was_paused = paused
         busy = self.busy(picture, wall)
-        if busy or arrived:
+        if busy or arrived or just_paused:
             self._active_until = now + self.linger_seconds
         active = now < self._active_until
         # A window closed by hand stays closed while the same entry is still

@@ -827,6 +827,27 @@ def test_a_popup_closed_by_hand_stays_away_for_that_entry_and_returns_for_the_ne
     assert popper.feed(talking, 40.0) == "show"
 
 
+def test_a_paused_ear_pops_the_window_up_once_so_resume_can_be_reached():
+    """The trap this closes: while paused nothing is ever in flight, so nothing
+    else in Popper would pop the window up — and Resume is a button on that
+    page. A pause also outlives a restart, so a paused ear comes back at login
+    recording nothing. It must show itself, once, and then leave."""
+    popper = ear_popup.Popper(linger_seconds=20)
+    paused = {"state": "paused", "draft": {"text": ""}, "entries": [{"n": 3, "status": "sent", "awaiting": False}]}
+    # it was already paused when the pop-up started: that still counts
+    assert popper.feed(paused, 0.0) == "show"
+    assert popper.feed(paused, 19.0) is None, "long enough to read it and press Resume"
+    assert popper.feed(paused, 21.0) == "hide"
+    for moment in (22.0, 300.0, 9000.0):
+        assert popper.feed(paused, moment) is None, "a pause left on doesn't sit on the screen"
+    # resumed and talking again: the ordinary pop-up still works
+    talking = {"state": "hearing", "draft": {"text": "Hello"}, "entries": paused["entries"]}
+    assert popper.feed(talking, 9001.0) == "show"
+    # and pausing from the window shows it again, confirming the pause
+    assert popper.feed({"state": "paused", "draft": {"text": ""}, "entries": paused["entries"]}, 9002.0) is None
+    assert popper.feed(talking, 9400.0) is None, "still up: the new pause renewed the linger"
+
+
 # ---- always running: the launch agent ---------------------------------------
 
 def test_the_installed_ear_is_an_app_that_asks_for_the_microphone_and_hides_the_secret():
