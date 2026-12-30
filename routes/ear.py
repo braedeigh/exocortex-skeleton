@@ -476,7 +476,7 @@ def _record_reply(reply: str, answering: str, tags: list) -> None:
 # ---------------------------------------------------------------------------
 
 def receive(data: dict, device) -> tuple:
-    """Take one finished entry — {text, kind, closed_by, heard_at} — and send
+    """Take one finished entry — {text, kind, closed_by, heard_at, record} — and send
     it where it belongs. Returns (answer, status): {ok, id, reply} or
     {ok, id, pending: {conv, offset, card}} for a reply still being made."""
     text = str(data.get("text") or "").strip()
@@ -490,32 +490,117 @@ def receive(data: dict, device) -> tuple:
         answer = {"ok": True, "id": None, "kind": kind, "closed_by": closed_by or "command", "reply": ""}
         how, what = _ask_house(text) if kind == "house" else _ask_spark(text, closed_by)
         if how == "pending":
-            answer["pending"] = {**what, "card": None, "kind": kind}
+            answer["pending"] = {**what, "card": None, "kind": kind, "since": _now_ms()}
         else:
             answer["reply"] = what
         return answer, 200
-    tags = ["voice", _device_tag(device)] + (["exo-command"] if kind == "command" else [])
-    body = text or "(hey exo, then nothing)"
-    try:
-        cid = stream.record(who="B", body=body, tags=tags, ts=_parse_heard_at(data.get("heard_at")))
-    except stream.StreamError as exc:
-        return {"error": str(exc)}, 400
+    # Off the record (`record: false`, the phone's switch): the same as the
+    # Keeper chat's — no card in the journal, and none for the Keeper's
+    # answer, but the Keeper still hears it and answers. Since there is no
+    # card to keep a silent entry, the Keeper is asked whichever way it closed.
+    on_record = data.get("record") is not False
+    cid = None
+    if on_record:
+        tags = ["voice", _device_tag(device)] + (["exo-command"] if kind == "command" else [])
+        body = text or "(hey exo, then nothing)"
+        try:
+            cid = stream.record(who="B", body=body, tags=tags, ts=_parse_heard_at(data.get("heard_at")))
+        except stream.StreamError as exc:
+            return {"error": str(exc)}, 400
     answer = {"ok": True, "id": cid, "kind": kind, "closed_by": closed_by, "reply": ""}
+    if not on_record:
+        answer["off_record"] = True
     if _route(kind, closed_by) == "earbot":
         answer["reply"] = _answer_command(text)
-    elif closed_by == "command":
+    elif closed_by == "command" or not on_record:
         how, what = _ask_keeper(text)
         if how == "pending":
-            answer["pending"] = {**what, "card": cid}
+            answer["pending"] = {**what, "card": cid, "since": _now_ms()}
         else:
             answer["reply"] = what
     return answer, 200
 
 
+# ---------------------------------------------------------------------------
+# What a fairy is doing while she waits: its newest steps, in plain words.
+# ---------------------------------------------------------------------------
+# The ear's window shows them as a rolling line under "Spark is on it…", the
+# way Claude Code shows each tool call as it happens. They come from the
+# tool_calls table (every tool call every session makes, written while the
+# turn runs, the same calls the Observatory's activity pane shows), read on
+# each reply poll since the entry was sent. Prompt: "some kind of rolling
+# movement of what Spark is doing, kind of like how Claude Code does, where
+# you get to see that it's accessing files or loading something".
+
+STEPS_SHOWN = 3
+
+
+def _now_ms() -> str:
+    """Now, in the same shape as tool_calls.at."""
+    return datetime.now().isoformat(timespec="milliseconds")
+
+
+def _short(text: str, limit: int = 48) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def step_words(name: str, target: str) -> str:
+    """One tool call as a few plain words: "Reading ear.py", "Searching for
+    LEAVE_MARKER", "Messaging a session". A command it doesn't recognise is
+    shown as its first words."""
+    import os
+    target = str(target or "")
+    first_path = target.split(" in ")[-1] if " in " in target else target
+    file_name = os.path.basename(first_path.split()[0]) if first_path.split() else ""
+    if name == "Read":
+        return f"Reading {file_name}" if file_name else "Reading a file"
+    if name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
+        return f"Editing {file_name}" if file_name else "Editing a file"
+    if name in ("Grep", "Glob"):
+        pattern = target.split(" in ")[0] if " in " in target else target
+        return f"Searching for {_short(pattern, 32)}" if pattern else "Searching"
+    if name in ("WebSearch", "WebFetch"):
+        return "Looking something up online"
+    if name in ("Task", "Agent"):
+        return "Asking a helper"
+    if name == "Bash":
+        for needle, words in (("peers.py send", "Messaging a session"), ("peers.py", "Looking at the other sessions"),
+                              ("spinoff_open", "Starting a session"), ("spinoff_brief", "Writing a brief for a session"),
+                              ("build_log.py add", "Filing it in the build log"), ("build_log.py", "Reading the build log"),
+                              ("request_input", "Writing her a question"), ("exo_query", "Looking in the database"),
+                              ("git ", "Checking the code's history"), ("pytest", "Running the tests")):
+            if needle in target:
+                return words
+        command = re.sub(r"^(?:cd \S+ && )?(?:\S*/)?(?:venv/bin/)?python3? (?:-m )?(?:scripts/)?", "", target.strip())
+        return f"Running {_short(command, 40)}" if command else "Running a command"
+    return _short(name, 32)
+
+
+def working_steps(conv_id: str, since: str) -> list:
+    """The newest STEPS_SHOWN steps the session has taken since `since`,
+    oldest first, each {"words", "done"}. Empty if the table can't be read:
+    this is a nicety, never a reason the reply poll fails."""
+    try:
+        import sqlstore
+        conn = sqlstore.open_db()
+        try:
+            rows = conn.execute(
+                "SELECT name, target, result_at FROM tool_calls WHERE conv = ? AND at >= ?"
+                " AND parent_tool_use_id IS NULL ORDER BY at DESC LIMIT ?",
+                (conv_id, since, STEPS_SHOWN)).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return []
+    return [{"words": step_words(name, target), "done": bool(result_at)} for name, target, result_at in reversed(rows)]
+
+
 def reply(data: dict, device) -> tuple:
     """Whether the reply to an entry sent earlier — {conv, offset, card}, or
     {conv, offset, mail} for one sent through the mailbox (Spark) — has
-    been made yet: ({done: false}, 200) or ({done: true, reply}, 200), with
+    been made yet: ({done: false, steps}, 200) — `steps` what it's doing now,
+    when the pending carried `since` — or ({done: true, reply}, 200), with
     `leave: true` when the fairy asked the ear to go back to journaling."""
     conv_id = str(data.get("conv") or "")
     card = str(data.get("card") or "")
@@ -526,7 +611,10 @@ def reply(data: dict, device) -> tuple:
     else:
         words = _keeper_reply(conv_id, data.get("offset") or 0)
     if words is None:
-        return {"done": False}, 200
+        waiting = {"done": False}
+        if data.get("since"):
+            waiting["steps"] = working_steps(conv_id, str(data["since"]))
+        return waiting, 200
     words, leave = _take_leave(words)
     # Keep the Keeper's answer under the entry — never House's or Spark's:
     # those conversations stay out of the journal (a Spark entry has no card).

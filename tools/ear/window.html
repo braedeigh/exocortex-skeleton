@@ -14,7 +14,9 @@
   While the Keeper speaks, its reply takes the middle of the window instead,
   each word lighting as it is said (showAnswer). House's and Spark's the
   same. When it's done, the words glide up into the latest-reply card at the
-  top of the window, shrinking as they go (settleAnswer).
+  top of the window, shrinking as they go (settleAnswer). While a reply is
+  being made, that card shows what the fairy is doing, step by step, as a
+  rolling line (drawSteps).
 
   Talking to a mode ("hi house", "hey Spark", picture.mode; MODE_WORDS
   says what each is called): the state line says so the whole time
@@ -232,6 +234,15 @@
   .keeper-now b { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
   .keeper-now p { margin: 0; font-size: 20px; line-height: 1.5; white-space: pre-wrap; }
   .keeper-now p.waiting { color: var(--secondary); }
+  /* What it's doing while she waits, rolling: the newest step at the
+     bottom, easing in; the ones before it fade back. */
+  .steps { list-style: none; margin: 12px 0 0; padding: 0; font-size: 16px; line-height: 1.5; color: var(--secondary); }
+  .steps li { opacity: 0.5; transition: opacity 400ms ease; }
+  .steps li:last-child { opacity: 1; }
+  .steps li.new { animation: roll-in 400ms ease; }
+  .steps li.going::after { content: " …"; }
+  @keyframes roll-in { from { opacity: 0; transform: translateY(8px); } }
+  body.small .steps { font-size: 14px; }
 
   /* Finished entries, newest first. */
   h2 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 16px; letter-spacing: 0.02em; }
@@ -332,6 +343,7 @@
   <section class="card keeper-now" id="keeperNow" hidden>
     <b id="keeperWho">Keeper</b>
     <p id="keeperSaid"></p>
+    <ul class="steps" id="keeperSteps" hidden></ul>
   </section>
 
   <section class="stage empty" aria-hidden="true"><div class="track" id="track"></div></section>
@@ -812,6 +824,26 @@ function drawKeeper() {
   el("keeperWho").textContent = answeredBy(latest);
   el("keeperSaid").textContent = latest.reply || "Thinking…";
   el("keeperSaid").classList.toggle("waiting", !latest.reply);
+  drawSteps(latest.reply ? [] : latest.steps || []);
+}
+
+// The rolling line of what it is doing (entry.steps, from the reply poll:
+// routes/ear.py working_steps). Redrawn only when the steps change; a step
+// that wasn't there before eases in.
+function drawSteps(steps) {
+  const list = el("keeperSteps");
+  const signature = JSON.stringify(steps);
+  if (list.dataset.signature === signature) return;
+  const before = new Set(JSON.parse(list.dataset.signature || "[]").map((step) => step.words));
+  list.dataset.signature = signature;
+  list.hidden = !steps.length;
+  list.replaceChildren(...steps.map((step) => {
+    const item = document.createElement("li");
+    item.textContent = step.words;
+    item.classList.toggle("going", !step.done);
+    if (!before.has(step.words) && !reduceMotion.matches) item.classList.add("new");
+    return item;
+  }));
 }
 
 function drawEntries() {

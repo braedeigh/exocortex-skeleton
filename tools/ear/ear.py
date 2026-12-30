@@ -1581,15 +1581,21 @@ class Ear:
             self.voice.warm()
         try:
             deadline = clock() + (mode.wait if mode is not None else self.KEEPER_WAIT)
+            steps_shown = None
             while clock() < deadline:
                 sleep(self.POLL_SECONDS)
                 answer = self.sender.poll_reply(pending, self.args.device_name)
                 if answer is None:
                     continue                 # unreachable for a moment; keep asking
+                # What it is doing meanwhile, for the rolling line on the
+                # page (routes/ear.py working_steps); sent only when it changes.
+                if not answer.get("done") and answer.get("steps") is not None and answer["steps"] != steps_shown:
+                    steps_shown = answer["steps"]
+                    self._show_change(shown, steps=steps_shown)
                 if answer.get("done"):
                     reply = answer.get("reply") or ("Done." if mode is not None else "Saved.")
                     print(f"[{_clock()}] {speaker}: {reply}", flush=True)
-                    self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
+                    self._show_change(shown, awaiting=False, reply=answer.get("reply") or "", steps=[])
                     self._log_change(pending.get("card"), reply=answer.get("reply") or "")
                     if answer.get("leave") and mode is not None and self.mode is mode:
                         print(f"[{_clock()}] {mode.label.lower()}: she wants the journal back; "

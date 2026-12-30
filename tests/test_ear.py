@@ -236,7 +236,8 @@ def test_an_entry_sent_on_purpose_goes_to_the_keeper_off_the_record(client, monk
         "closed_by": "command", "device": "kitchen-mac",
     })
     body = resp.get_json()
-    assert body["pending"] == {"conv": conv_id, "offset": 1234, "card": body["id"]}
+    since = body["pending"].pop("since")             # when it went: the working steps count from here
+    assert body["pending"] == {"conv": conv_id, "offset": 1234, "card": body["id"]} and since.startswith("20")
     assert body["reply"] == ""
     (cid, text, record), = started
     assert cid == conv_id and record is False, "the ear minted the B card; the turn must not mint another"
@@ -256,7 +257,7 @@ def test_the_keepers_reply_is_fetched_once_the_turn_ends_and_kept_under_the_entr
     # still thinking: no result past the offset, and the turn is running
     monkeypatch.setattr(observatory, "_effective_running", lambda cid, meta: True)
     poll = {"secret": ear_route._secret(), "conv": conv_id, "offset": offset, "card": entry["id"], "device": "kitchen-mac"}
-    assert client.post("/api/ear/reply", json=poll).get_json() == {"done": False}
+    assert client.post("/api/ear/reply", json=poll).get_json() == {"done": False}, "no `since`, no steps"
 
     with log.open("a") as fh:
         fh.write('{"type": "assistant", "text": ""}\n{"type": "result", "result": " The kitchen was kind today. "}\n')
@@ -414,11 +415,11 @@ def test_words_for_spark_reach_it_verbatim_through_its_mailbox_and_the_reply_is_
     # not the answer to hers. Until her message is in the chat, keep waiting.
     with log.open("a") as fh:
         fh.write('{"type": "result", "result": "The answer to something else."}\n')
-    assert poll() == {"done": False}
+    assert poll() == {"done": False, "steps": []}
     with log.open("a") as fh:
         fh.write(json.dumps({"type": "user", "text": row["text"], "mail_id": row["id"], "off_record": True}) + "\n")
         fh.write('{"type": "assistant", "message": {"content": []}}\n')
-    assert poll() == {"done": False}
+    assert poll() == {"done": False, "steps": []}
     with log.open("a") as fh:
         fh.write('{"type": "result", "result": " Passed it on to the phone session, in your words. "}\n')
     assert poll() == {"done": True, "reply": "Passed it on to the phone session, in your words."}
@@ -449,6 +450,30 @@ def test_a_fairy_can_send_the_ear_back_to_journaling_by_understanding_her(client
     assert body == {"done": True, "reply": "Sounds good, back to your journal.", "leave": True}
     # House is told the same rule.
     assert ear_route.LEAVE_MARKER in ear_route.HOUSE_FRAME
+
+
+def test_while_spark_works_the_reply_door_says_what_it_is_doing_in_plain_words(client, tmp_path, monkeypatch):
+    import sqlstore
+    conv, _log, _drained = _spark_chat(tmp_path, monkeypatch)
+    pending = client.post("/api/ear/heard", json={"secret": ear_route._secret(), "text": "check the ear page",
+                                                  "kind": "spark", "closed_by": "command"}).get_json()["pending"]
+    conn = sqlstore.open_db()
+    def step(tool_id, at, name, target, done=True, parent=None):
+        conn.execute("INSERT INTO tool_calls (tool_use_id, source, conv, at, day, hour, name, target, result_at,"
+                     " parent_tool_use_id) VALUES (?, 'test', ?, ?, '2026-12-30', 16, ?, ?, ?, ?)",
+                     (tool_id, conv, at, name, target, at if done else None, parent))
+    step("before", "2000-01-01T00:00:00.000", "Read", "/old/thing.py")       # before she spoke: not hers
+    step("a", "2999-01-01T00:00:01.000", "Read", "/opt/exocortex/skeleton/tools/ear/window.html")
+    step("b", "2999-01-01T00:00:02.000", "Grep", "drawKeeper in /opt/x/window.html")
+    step("sub", "2999-01-01T00:00:02.500", "Read", "/deep/inside/a/helper.py", parent="b")
+    step("c", "2999-01-01T00:00:03.000", "Bash", "./venv/bin/python3 scripts/peers.py send 2026 \"…\"", done=False)
+    conn.commit(); conn.close()
+    body = client.post("/api/ear/reply", json={"secret": ear_route._secret(), **pending}).get_json()
+    assert body == {"done": False, "steps": [
+        {"words": "Reading window.html", "done": True},
+        {"words": "Searching for drawKeeper", "done": True},
+        {"words": "Messaging a session", "done": False},
+    ]}
 
 
 def test_empty_text_is_refused_unless_it_is_a_bare_wake_word(client):
@@ -934,18 +959,25 @@ def test_hey_spark_keeps_the_whole_hour_for_spark_until_she_says_back_to_journal
     assert ear.draft.text == "Something for the journal first."
     ear.handle_utterance("send it", now=9.0)
     assert [p["text"] for p, _ in ear.sender.sent][1] == "And make the label bigger too."
-    until(lambda: len(ear.say.said) == 2)
+    # The second answer, if it comes while the first still plays, waits its
+    # turn and is read after five quiet seconds.
+    until(lambda: len(ear.say.said) == 2 or (ear.say.said and ear._held))
+    if ear._held:
+        ear.say.alive = False
+        ear.tick(14.5)
+    # (The fake server hands its two answers to whichever wait asks first.)
+    assert sorted(ear.say.said) == ["Added that too.", "Passed it on to the phone session."]
     assert ear.say.voice == "Karen", "Spark's Mac voice is its own"
     assert ear.look()["speaking"]["speaker"] == "spark"
 
     # The hour starts when the reply has played, and runs out only after a
     # whole hour of quiet.
     ear.say.alive = False
-    ear.tick(12.0)
-    assert ear.follow_up_until == 12.0 + 3600
-    ear.tick(12.0 + 3599)
+    ear.tick(15.0)
+    assert ear.follow_up_until == 15.0 + 3600
+    ear.tick(15.0 + 3599)
     assert ear.mode is not None
-    ear.handle_utterance("Back to journaling.", now=12.0 + 3599.5)
+    ear.handle_utterance("Back to journaling.", now=15.0 + 3599.5)
     assert ear.mode is None and ear.look()["mode"] is None
     # The journal entry she had open underneath was saved quietly after its
     # own minute, as always: it is in the journal, and nothing of Spark's is.
@@ -1027,6 +1059,28 @@ def test_talking_over_spark_holds_its_reply_until_five_quiet_seconds_then_sends_
     ear.say.alive = False
     ear.tick(14.0)
     assert ear.say.said == ["Passed the chip on.", "Bigger label, noted."]
+
+
+def test_what_spark_is_doing_rolls_on_the_page_while_she_waits_and_clears_with_the_reply(windowed):
+    ear = windowed
+    ear.POLL_SECONDS = 0
+    answers = iter([
+        {"done": False, "steps": [{"words": "Reading ear.py", "done": False}]},
+        {"done": False, "steps": [{"words": "Reading ear.py", "done": False}]},
+        {"done": False, "steps": [{"words": "Reading ear.py", "done": True}, {"words": "Messaging a session", "done": False}]},
+        {"done": True, "reply": "Passed it on."},
+    ])
+    seen = []
+    def poll(pending, device):
+        entry = next(e for e in ear.look()["entries"] if e["kind"] == "spark")
+        seen.append([step["words"] for step in entry.get("steps") or []])
+        return next(answers)
+    ear.sender.poll_reply = poll
+    ear.handle_utterance("Hey Spark, tell the ear session the chip is small, send it", now=5.0)
+    until(lambda: ear.say.said == ["Passed it on."])
+    assert seen[2] == ["Reading ear.py"] and seen[3] == ["Reading ear.py", "Messaging a session"]
+    entry = next(e for e in ear.look()["entries"] if e["kind"] == "spark")
+    assert entry["steps"] == [] and entry["reply"] == "Passed it on."
 
 
 def test_a_soft_breath_plays_while_a_reply_is_on_its_way_and_stops_when_it_comes(ear):
