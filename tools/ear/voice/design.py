@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Design the Keeper's voice, once: make a few voices from its description,
-listen, and keep the one that sounds right.
+"""Design a voice, once — the Keeper's, or House's: make a few voices from
+its description, listen, and keep the one that sounds right.
 
 Run it from tools/ear with the voice's own python:
 
-    voice/venv/bin/python3 voice/design.py
+    voice/venv/bin/python3 voice/design.py                 the Keeper's
+    voice/venv/bin/python3 voice/design.py --voice house   House's
 
-The description and the sample sentence are in voices.json (under "keeper");
+The description and the sample sentence are in voices.json (under the
+voice's name);
 `--description "…"` tries different words without editing the file. Each
 round makes four candidates of the sample sentence with the VoiceDesign
 model and plays each one with macOS `afplay`. Then it asks: a number keeps
 that one, p plays them again, r makes four more, q stops without keeping
 anything.
 
-The one kept is written to ~/.local/share/exo-ear/voice/:
+The one kept is written to ~/.local/share/exo-ear/voice/ under the voice's
+name (keeper or house):
 
-  keeper.wav    the clip; every reply is cloned from it (serve.py), which is
+  <name>.wav    the clip; every reply is cloned from it (serve.py), which is
                 what keeps the voice the same from one day to the next
-  keeper.json   what it says (the clone needs the exact words), the
+  <name>.json   what it says (the clone needs the exact words), the
                 description, the model, and when it was made
 
 Doing this again replaces both. The design model is big (1.7B): on a Mac
@@ -74,7 +77,7 @@ def memory_advice(memory_bytes, ear_running: bool):
 
 
 def keeper_record(sample: str, description: str, model: str, language: str, when: datetime) -> dict:
-    """keeper.json: everything needed to clone from keeper.wav later."""
+    """<voice>.json: everything needed to clone from <voice>.wav later."""
     return {"sample": sample, "description": description, "model": model,
             "language": language, "made_at": when.isoformat(timespec="seconds")}
 
@@ -104,13 +107,18 @@ def play(path: pathlib.Path):
 
 
 def main(argv=None):
-    keeper = json.loads((HERE / "voices.json").read_text())["keeper"]
-    parser = argparse.ArgumentParser(description="Design the Keeper's voice and keep the one you like.")
-    parser.add_argument("--description", default=keeper["description"], help="the voice, in words")
-    parser.add_argument("--sample", default=keeper["sample"], help="the sentence each candidate says")
-    parser.add_argument("--model", default=keeper["design_model"])
+    voices = json.loads((HERE / "voices.json").read_text())
+    parser = argparse.ArgumentParser(description="Design a voice (the Keeper's, or House's) and keep the one you like.")
+    parser.add_argument("--voice", default="keeper", choices=sorted(voices), help="whose voice (default keeper)")
+    parser.add_argument("--description", help="the voice, in words (default: from voices.json)")
+    parser.add_argument("--sample", help="the sentence each candidate says (default: from voices.json)")
+    parser.add_argument("--model", help="the design model (default: from voices.json)")
     args = parser.parse_args(argv)
-    language = keeper.get("language", "English")
+    chosen = voices[args.voice]
+    args.description = args.description or chosen["description"]
+    args.sample = args.sample or chosen["sample"]
+    args.model = args.model or chosen["design_model"]
+    language = chosen.get("language", "English")
     home = voice_home()
 
     warning = memory_advice(memory_bytes(), ear_is_running(home))
@@ -120,7 +128,7 @@ def main(argv=None):
             return 1
     import engine
     model = engine.load(args.model)
-    print(f"the voice: {args.description}\nthe sentence: {args.sample}\n", flush=True)
+    print(f"designing the {args.voice} voice\nthe voice: {args.description}\nthe sentence: {args.sample}\n", flush=True)
     folder = home / "candidates"
     folder.mkdir(exist_ok=True)
     while True:
@@ -143,10 +151,10 @@ def main(argv=None):
             return 0
         if choice == "again":
             continue
-        shutil.copyfile(made[choice - 1], home / "keeper.wav")
+        shutil.copyfile(made[choice - 1], home / f"{args.voice}.wav")
         record = keeper_record(args.sample, args.description, args.model, language, datetime.now())
-        (home / "keeper.json").write_text(json.dumps(record, indent=2) + "\n")
-        print(f"kept number {choice}: {home / 'keeper.wav'}\n"
+        (home / f"{args.voice}.json").write_text(json.dumps(record, indent=2) + "\n")
+        print(f"kept number {choice}: {home / (args.voice + '.wav')}\n"
               f"the ear uses it after a reinstall: ./venv/bin/python3 ear.py --install")
         return 0
 

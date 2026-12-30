@@ -8,7 +8,8 @@ your entries out loud in a voice of its own, made on this machine; the ear
 itself speaks only in soft sounds.
 
 Pieces: `ear.py` (the loop), `segmenter.py` (when speech starts and stops),
-`draft.py` (when an entry is done), `wake.py` (the "hey exo" test), `window.py`
+`draft.py` (when an entry is done), `wake.py` (the "hey exo" test), `modes.py`
+(talking to the house instead of the journal), `window.py`
 and `window.html` (the live page), `popup.py` (that page in a window, popping
 up when you talk), `sounds.py` (the ear's chimes), and `voice/` (the Keeper's
 voice, in its own venv). The server side is `routes/ear.py`.
@@ -330,7 +331,7 @@ silence it says so out loud, and the log says why.
 
 `--light` takes a shell command run on every state change, with `{state}`
 replaced by one of `listening`, `hearing`, `drafting`, `heard`, `thinking`,
-`sent`, `saved`, `offline`, `paused`.
+`sent`, `saved`, `offline`, `paused`, `house`.
 
 **A LIFX bulb** works over the local network, no account. With the Mac on
 the same Wi-Fi as the bulbs:
@@ -371,6 +372,35 @@ The light is soft teal while an entry is open and waiting.
 `--voice Ava` picks the Mac voice the Keeper falls back to when its own
 voice can't answer, unless `--keeper-voice` names another (`say -v '?'` lists them; better ones download in System Settings
 under Accessibility, Spoken Content).
+
+## Talking to the house
+
+Say **"hi house"** (or "hello house") and the ear stops journaling and talks
+to the house, the home fairy that keeps the lights. The house cue plays (three
+low rising notes), and the window says **Talking to the house**.
+
+- Say what you want, with any pauses: "hi house, dim the lamp… and make it
+  warm". Then **"send it"**, the same as for an entry. The whole thing goes
+  to the house.
+- House answers in a voice of its own. After it finishes, the ear **listens
+  for the house for 20 seconds**: just talk, no need to say "hi house" again,
+  and finish with "send it".
+- Twenty seconds of quiet and it's back to journaling (the listening chime
+  plays). **"Thanks house"** or "bye house" goes back at once.
+- Nothing you say to the house goes in the journal. It's in the house's own
+  chat in the Observatory, and in `heard.jsonl` on this Mac.
+- A house request left without "send it" for a minute is **not** sent, so the
+  lights never change on their own. The notice tap plays, and the ear goes
+  back to journaling.
+
+House's voice is designed like the Keeper's. Until you do this, it speaks in
+the Mac voice Moira (`--house-voice` picks another):
+
+```
+voice/venv/bin/python3 voice/design.py --voice house
+```
+
+Then reinstall (`./venv/bin/python3 ear.py --install`).
 
 ## Pausing
 

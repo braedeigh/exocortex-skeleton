@@ -15,6 +15,10 @@ Three things that can silently break, each proven the way it's used:
     record, the Keeper's reply comes back through the polled reply door and
     is kept as a K card under the entry; a silent save asks nobody;
   - the LIFX light's packets read back as what was sent;
+  - "hi house" switches the ear to the house: words gather until "send it",
+    go to the house fairy off the record (never a card), are answered in
+    House's own voice, and the ear listens for the house a while after; a
+    house entry left in silence is never sent;
   - a transcript the server couldn't take is spooled and replayed, in order.
 No microphone, no Whisper: frames are synthetic, the network is a fake.
 """
@@ -108,6 +112,16 @@ def test_threshold_is_measured_from_the_room_but_never_below_the_floor():
     ("Hey exo", "command", ""),
     ("I think the exo should remember this.", "note", "I think the exo should remember this."),
     ("Hey, it's getting dark early now.", "note", "Hey, it's getting dark early now."),
+    # "hi house" opens a conversation with the home, as the transcribers spell it.
+    ("Hi house, dim the lamp.", "house", "dim the lamp."),
+    ("Hello, House. Make it warm.", "house", "Make it warm."),
+    ("hello house", "house", ""),
+    ("Hiya house lights off", "house", "lights off"),
+    ("Okay, house, turn on the living room.", "house", "turn on the living room."),
+    ("hi haus", "house", ""),
+    ("Hi, how's it going?", "note", "Hi, how's it going?"),
+    ("Hi, how is the house so cold", "note", "Hi, how is the house so cold"),
+    ("Hello householders of the world.", "note", "Hello householders of the world."),
 ])
 def test_wake_phrase_tells_commands_from_thoughts(line, kind, text):
     assert wake.parse(line) == wake.Heard(kind=kind, text=text)
@@ -502,9 +516,14 @@ def test_deleting_every_word_empties_the_draft():
 class FakeSender:
     def __init__(self):
         self.sent = []
+        self.kept = []          # whether each send would be spooled if the server were away
 
-    def send(self, payload, timeout=None):
+    def send(self, payload, timeout=None, keep=True):
         self.sent.append((payload, timeout))
+        self.kept.append(keep)
+        if payload["kind"] == "house":
+            return {"ok": True, "id": None, "kind": "house", "reply": "",
+                    "pending": {"conv": "house-conv", "offset": 0, "card": None, "kind": "house"}}
         return {"ok": True, "id": "x", "reply": "I heard the bread rose." if payload.get("closed_by") == "command"
                 or payload["kind"] == "command" else ""}
 
@@ -516,6 +535,7 @@ class FakeSay:
 
     def __call__(self, text, voice=None, rate=None):
         self.said.append(text)
+        self.voice = voice
         self.rate = rate
         self.alive = True
         return self
@@ -700,6 +720,123 @@ def test_a_hey_exo_command_is_answered_at_once_without_touching_the_draft(ear):
     assert payload["kind"] == "command" and payload["text"] == "what time is it"
     assert ear.say.said == [] and ear.player.cues == ["sent"], "the ear bot's answer is the sent sound and words"
     assert ear.draft.pending and ear.draft.text == "First thought of the morning."
+
+
+# ---- talking to the house ----------------------------------------------------
+
+def until(condition, seconds=3.0):
+    """Wait for something a reply's own thread does (await_reply runs off
+    the listening loop, as it does for real)."""
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.01)
+
+
+def house_answers(ear, *replies):
+    ear.POLL_SECONDS = 0
+    answers = iter(replies)
+    ear.sender.poll_reply = lambda pending, device: {"done": True, "reply": next(answers)}
+
+
+def test_hi_house_gathers_words_until_send_it_then_listens_for_more_and_never_touches_the_journal(windowed):
+    ear = windowed
+    house_answers(ear, "Dimmed it, and warm.", "The living room's off.")
+    ear.handle_utterance("A thought for the journal first.", now=1.0)
+    ear.handle_utterance("Hi house, dim the lamp", now=5.0)
+    assert ear.player.cues == ["house"] and ear.idle_state() == "house"
+    picture = ear.look()
+    assert picture["mode"]["label"] == "House" and picture["mode"]["open"]
+    assert picture["draft"]["text"] == "dim the lamp", "the box is the house entry now"
+
+    # Pauses are fine; nothing goes until "send it".
+    ear.handle_utterance("and make it warm.", now=9.0)
+    assert ear.sender.sent == []
+    ear.handle_utterance("send it", now=11.0)
+    (payload, timeout), = ear.sender.sent
+    assert (payload["kind"], payload["text"], payload["closed_by"]) == ("house", "dim the lamp and make it warm.", "command")
+    assert ear.sender.kept == [False], "a house request is never sent later from the spool"
+    until(lambda: ear.say.said == ["Dimmed it, and warm."])
+    assert ear.say.voice == "Moira", "House's Mac voice is its own, not the Keeper's"
+    assert ear.look()["speaking"]["speaker"] == "house"
+
+    # While House talks the follow-up hasn't started; once it ends, she can
+    # just talk: no wake phrase, and it is still the house's.
+    ear.tick(14.0)
+    assert ear.follow_up_until is None
+    ear.say.alive = False
+    ear.tick(15.0)
+    assert ear.follow_up_until == 35.0 and ear.look()["mode"]["listening_until"]
+    ear.handle_utterance("Now turn off the living room.", now=25.0)
+    ear.handle_utterance("send it", now=27.0)
+    assert [p["kind"] for p, _ in ear.sender.sent] == ["house", "house"]
+    assert ear.sender.sent[1][0]["text"] == "Now turn off the living room."
+    until(lambda: len(ear.say.said) == 2)
+
+    # Twenty seconds of quiet after that reply, and she is journaling again.
+    ear.say.alive = False
+    ear.tick(30.0)
+    ear.tick(49.0)
+    assert ear.mode is not None
+    ear.tick(50.0)
+    assert ear.mode is None and ear.look()["mode"] is None and ear.idle_state() == "drafting"
+    ear.handle_utterance("Back to my day.", now=52.0)
+    assert ear.draft.text == "A thought for the journal first. Back to my day."
+    assert len(ear.sender.sent) == 2, "the journal entry waits for its own send it"
+    entries = [e for e in ear.look()["entries"] if e["kind"] == "house"]
+    assert [e["reply"] for e in entries] == ["Dimmed it, and warm.", "The living room's off."]
+
+
+def test_a_house_entry_left_in_silence_is_kept_here_but_never_sent(ear):
+    ear.handle_utterance("Hello house, turn on the", now=5.0)
+    ear.tick(64.0)
+    assert ear.mode is not None
+    ear.tick(65.0)
+    assert ear.sender.sent == [], "lights must not change unasked"
+    assert ear.mode is None and ear.player.cues == ["house", "notice"]
+    logged = json.loads(ear.heard_log.read_text())
+    assert (logged["kind"], logged["text"], logged["dropped"], logged["sent"]) == ("house", "turn on the", True, False)
+    ear.handle_utterance("I had a long walk.", now=70.0)
+    assert ear.draft.text == "I had a long walk.", "and the ear is journaling again"
+    (shown,) = ear_tool.earlier_entries(ear.heard_log, ear.home / "spool.jsonl")
+    assert (shown["kind"], shown["status"]) == ("house", "dropped"), "a restart says it was never sent"
+
+
+def test_thanks_house_ends_the_conversation_at_once(ear):
+    house_answers(ear, "Done.")
+    ear.handle_utterance("Hi house. Lights off. Send it.", now=5.0)
+    until(lambda: ear.say.said == ["Done."])
+    ear.say.alive = False
+    ear.tick(8.0)
+    assert ear.follow_up_until == 28.0
+    ear.handle_utterance("Thanks, house.", now=9.0)
+    assert ear.mode is None and len(ear.sender.sent) == 1
+    ear.handle_utterance("Hi, how's it going in here?", now=11.0)
+    assert ear.draft.text == "Hi, how's it going in here?"
+
+
+def test_houses_reply_asks_for_its_own_designed_voice_and_falls_back_to_a_mac_voice_saying_why(
+        windowed, voice_server, capsys):
+    ear = windowed
+    ear.voice.server_url = voice_server.url
+    # No house voice designed: the server refuses, and House speaks in its Mac voice.
+    house_answers(ear, "The lamp is on.")
+    ear.await_reply({"conv": "h", "offset": 0, "card": None}, sleep=lambda s: None,
+                    clock=iter(range(0, 1000)).__next__, speaker="house")
+    out = capsys.readouterr().out
+    assert "house voice: the voice server answered 404; using the Mac voice instead" in out
+    assert ear.say.said == ["The lamp is on."] and ear.say.voice == "Moira" and voice_server.made == []
+
+    # Designed: the same server, the house's own clip.
+    ear.say.alive = False
+    house_voice = []
+    speaker = voice_server.speaker
+    speaker.add("house", lambda text: house_voice.append(text) or (tone(1.0), 16000))
+    house_answers(ear, "Both off.")
+    ear.await_reply({"conv": "h", "offset": 0, "card": None}, sleep=lambda s: None,
+                    clock=iter(range(0, 1000)).__next__, speaker="house")
+    assert house_voice == ["Both off."] and voice_server.made == [], "the Keeper's clip is not used for House"
+    assert ear.look()["speaking"]["voice"] == "house"
 
 
 # ---- the window: what the page is told, read back through its own doors ------
@@ -1364,6 +1501,7 @@ def voice_server():
         return tone(2.0), 16000
     speaker = voice_serve.Speaker(synthesize)
     server = voice_serve.make_server(speaker, port=0)
+    server.speaker = speaker
     server.slow = 0
     server.made = made
     server.url = f"http://127.0.0.1:{server.server_address[1]}"

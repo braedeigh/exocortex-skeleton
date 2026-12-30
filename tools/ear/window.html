@@ -12,7 +12,13 @@
   journal yet.
 
   While the Keeper speaks, its reply takes the middle of the window instead,
-  each word lighting as it is said (showAnswer).
+  each word lighting as it is said (showAnswer). House's replies the same.
+
+  Talking to the house ("hi house", picture.mode): the state line says so
+  the whole time (modeLine), counting down the after-reply listening; the
+  entry box is House's, edged in the house colour, and says it isn't going
+  in the journal; things said to the house are listed without a Delete,
+  since nothing of them is in the journal.
 
   Two sizes, and the page follows the window rather than being told: it adds
   `small` to the body whenever the window is narrower than PANEL_AT_MOST, and
@@ -67,6 +73,7 @@
     --on-accent: #ffffff;
     --listening: #6b6474; --hearing: #1f6fb5; --drafting: #1f7d74; --heard: #7a3fb0;
     --thinking: #a0338f; --sent: #23783a; --saved: #96600a; --offline: #b3312b; --paused: #6b6474;
+    --house: #b0603a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -75,6 +82,7 @@
       --on-accent: #14101e;
       --listening: #8d8499; --hearing: #5aa9e6; --drafting: #4fc2b4; --heard: #b98be8;
       --thinking: #e07fd0; --sent: #63c57a; --saved: #e0a84a; --offline: #f0766e; --paused: #8d8499;
+      --house: #f0a080;
     }
   }
   * { box-sizing: border-box; }
@@ -144,6 +152,11 @@
      the ear has no voice, so they are shown here, with a sound, for a while. */
   .notice { margin: -4px 0 16px; font-size: 18px; color: var(--secondary); }
   .notice.warning { color: var(--offline); font-weight: 600; font-size: 22px; }
+
+  /* Talking to the house: the draft box is House's entry, not the
+     journal's, and says so on its edge in the house colour. */
+  body.in-mode .card.draft { border-left: 4px solid var(--house); }
+  body.in-mode #draftNote { color: var(--house); font-weight: 600; }
 
   /* The word stage: the newest word lands in the centre; the ones before it
      slide left and fade. The track moves, not the words, so a slide is one
@@ -352,6 +365,7 @@ const STATES = {
   heard:     ["Writing that down", "Turning what you said into words."],
   drafting:  ["Entry open", "Say “send it” when you’re done, or just stop."],
   thinking:  ["The Keeper is thinking", "The reply usually takes about ten seconds."],
+  house:     ["Talking to the house", "Say “send it” when you’re done. Nothing here goes in the journal."],
   sent:      ["Sent", "It’s in the journal."],
   saved:     ["Saved quietly", "It’s in the journal."],
   offline:   ["Can’t reach the exocortex", "Kept on this Mac. It goes in when the server answers."],
@@ -367,12 +381,13 @@ const TINT = { heard: "hearing", stopped: "paused" };
 // paused and stopped are dim, because nothing is being recorded.
 const MIX = {
   listening: [24, 0.32], hearing: [36, 0.5], heard: [36, 0.5], drafting: [26, 0.34],
-  thinking: [26, 0.36], sent: [26, 0.36], saved: [26, 0.36], offline: [28, 0.38],
+  thinking: [26, 0.36], sent: [26, 0.36], saved: [26, 0.36], offline: [28, 0.38], house: [28, 0.4],
   paused: [10, 0.08], stopped: [8, 0.04],
 };
 
 // Where a finished entry is, in plain words, and which colour marks it.
 function whereIsIt(entry, dryRun) {
+  if (entry.kind === "house") return whereIsHouse(entry, dryRun);
   if (entry.status === "deleting") return ["Taking it out of the journal…", "heard"];
   if (dryRun) return ["Dry run. Not sent anywhere.", "listening"];
   if (entry.status === "sending") return ["Sending…", "heard"];
@@ -382,6 +397,20 @@ function whereIsIt(entry, dryRun) {
   if (entry.late) return ["In the journal. The Keeper’s answer will be there when it comes.", "sent"];
   return [entry.closed_by === "silence" ? "In the journal. Saved quietly." : "In the journal.", "sent"];
 }
+
+// The same for something said to the house, which never goes in the journal.
+function whereIsHouse(entry, dryRun) {
+  if (dryRun) return ["Dry run. Not sent anywhere.", "listening"];
+  if (entry.status === "sending") return ["Sending to the house…", "heard"];
+  if (entry.status === "dropped") return ["Not sent: it was left in silence, so nothing was changed.", "saved"];
+  if (entry.status === "unsent") return ["Not sent: the house couldn’t be reached.", "offline"];
+  if (entry.status === "refused") return ["The server refused this one.", "offline"];
+  if (entry.awaiting) return ["House is on it…", "thinking"];
+  return ["Said to the house. Not in the journal.", "house"];
+}
+
+// Whose words a reply is, by who spoke it.
+const SPEAKERS = { keeper: "The Keeper", house: "House" };
 
 let picture = null;
 let connected = false;
@@ -483,7 +512,7 @@ function wordEnds(words) {
 }
 
 function showAnswer(speaking) {
-  if (!speaking || speaking.speaker !== "keeper" || !speaking.text) return hideAnswer();
+  if (!speaking || !SPEAKERS[speaking.speaker] || !speaking.text) return hideAnswer();
   // `n` is the entry it answers, so the same words twice are two answers.
   const answerKey = `${speaking.n}|${speaking.text}`;
   if (answerKey === answer.dismissed) return;
@@ -648,7 +677,13 @@ el("draft").addEventListener("blur", () => { clearInterval(box.holding); box.hol
 function draw() {
   if (!picture) return;
   const state = connected ? picture.state : "stopped";
-  const [word, detail] = connected && answer.speaking ? ["The Keeper", ""] : STATES[state] || [state, ""];
+  let [word, detail] = connected && answer.speaking
+    ? [SPEAKERS[answer.speaking.speaker] || "The Keeper", ""] : STATES[state] || [state, ""];
+  // Talking to the house: whatever the ear is doing, the line says so, so
+  // she always knows her words aren't going to the journal.
+  const mode = connected && picture.mode;
+  document.body.classList.toggle("in-mode", Boolean(mode));
+  if (mode && !answer.speaking) [word, detail] = modeLine(mode, state);
   el("word").textContent = word;
   el("detail").textContent = picture.device && state === "listening" ? `${detail} This is ${picture.device}.` : detail;
   el("dot").style.setProperty("--now", `var(--${state === "stopped" ? "paused" : state})`);
@@ -673,6 +708,19 @@ function draw() {
   drawNotice();
   drawKeeper();
   drawEntries();
+}
+
+// The state line while the ear is talking to the house (or another mode):
+// [the words, the detail]. The after-reply listening counts down.
+function modeLine(mode, state) {
+  const who = mode.label === "House" ? "the house" : mode.label;
+  if (state === "thinking") return [`${mode.label} is on it`, "Nothing here goes in the journal."];
+  if (state === "hearing" || state === "heard") return [`Talking to ${who}`, "Say “send it” when you’re done."];
+  if (mode.listening_until && !mode.open) {
+    const left = Math.max(0, Math.round(mode.listening_until - Date.now() / 1000));
+    return [`Listening for ${who}`, `Just talk, no need to say its name. Back to the journal in ${left}s.`];
+  }
+  return [`Talking to ${who}`, "Say “send it” when you’re done. Nothing here goes in the journal."];
 }
 
 // The ear's own words, under the state line: shown while they play on the
@@ -706,7 +754,7 @@ function drawKeeper() {
   const latest = picture.entries.slice().reverse().find((entry) => entry.reply || entry.awaiting);
   el("keeperNow").hidden = !latest;
   if (!latest) return;
-  el("keeperWho").textContent = latest.kind === "command" ? "The ear" : "The Keeper";
+  el("keeperWho").textContent = latest.kind === "command" ? "The ear" : latest.kind === "house" ? "House" : "The Keeper";
   el("keeperSaid").textContent = latest.reply || "Thinking…";
   el("keeperSaid").classList.toggle("waiting", !latest.reply);
 }
@@ -734,7 +782,7 @@ function drawEntries() {
     if (known.has(String(entry.n))) item.style.animation = "none";
     const said = document.createElement("p");
     said.className = "said";
-    said.textContent = (entry.kind === "command" ? "hey exo, " : "") + entry.text;
+    said.textContent = (entry.kind === "command" ? "hey exo, " : entry.kind === "house" ? "to the house: " : "") + entry.text;
     const [label, colour] = whereIsIt(entry, picture.dry_run);
     const where = document.createElement("div");
     where.className = "where";
@@ -745,6 +793,8 @@ function drawEntries() {
     const when = document.createElement("time");
     when.textContent = new Date(entry.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     where.append(mark, words, when);
+    // Nothing said to the house is in the journal, so there is nothing to delete.
+    if (entry.kind === "house") { item.append(said, where); appendReply(item, entry); list.append(item); continue; }
     // Delete: asked for from here, done by the ear (it knows which journal
     // card this became). Pressed once it asks; pressed again it sends.
     const remove = document.createElement("button");
@@ -779,16 +829,20 @@ function drawEntries() {
       trouble.textContent = entry.trouble;
       item.append(trouble);
     }
-    if (entry.reply) {
-      const answer = document.createElement("p");
-      answer.className = "keeper";
-      const who = document.createElement("b");
-      who.textContent = entry.kind === "command" ? "The ear" : "Keeper";
-      answer.append(who, entry.reply);
-      item.append(answer);
-    }
+    appendReply(item, entry);
     list.append(item);
   }
+}
+
+// The answer under an entry in the list, labelled with who gave it.
+function appendReply(item, entry) {
+  if (!entry.reply) return;
+  const answer = document.createElement("p");
+  answer.className = "keeper";
+  const who = document.createElement("b");
+  who.textContent = entry.kind === "command" ? "The ear" : entry.kind === "house" ? "House" : "Keeper";
+  answer.append(who, entry.reply);
+  item.append(answer);
 }
 
 // The line under the open entry: not in the journal yet, and how long until
@@ -797,6 +851,12 @@ function drawEntries() {
 function drawCountdown() {
   if (!picture) return;
   const { text, saves_at: savesAt } = picture.draft;
+  if (picture.mode) {
+    // The house entry is never saved on its own: left in silence, it is dropped.
+    el("draftNote").textContent = (text || el("draft").value.trim())
+      ? "To the house, not the journal. Goes when you say “send it”." : "";
+    return;
+  }
   if (!text && !el("draft").value.trim()) { el("draftNote").textContent = ""; return; }
   if (document.activeElement === el("draft")) {
     el("draftNote").textContent = "Not in the journal yet. Waiting while you edit.";
@@ -807,7 +867,7 @@ function drawCountdown() {
     ? "Not in the journal yet."
     : `Not in the journal yet. Saves on its own in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`;
 }
-setInterval(() => { drawCountdown(); drawNotice(); }, 1000);
+setInterval(() => { drawCountdown(); drawNotice(); if (picture && picture.mode) draw(); }, 1000);
 
 // One open request the ear writes the picture down. The browser reconnects
 // by itself if the ear restarts; while it is gone the page says so.
@@ -855,7 +915,7 @@ stream.addEventListener("level", (event) => {
 // Who is talking now, and how loudly: [level 0..1, colour name or null].
 function voiceNow() {
   const speaking = picture && picture.speaking;
-  if (speaking && speaking.speaker === "keeper" && speaking.aloud && speaking.levels) {
+  if (speaking && SPEAKERS[speaking.speaker] && speaking.aloud && speaking.levels) {
     const index = Math.floor((Date.now() / 1000 - speaking.started_at) * (speaking.levels_per_second || 20));
     if (index >= 0 && index < speaking.levels.length) return [speaking.levels[index], "accent"];
   }
