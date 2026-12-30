@@ -14,7 +14,7 @@
     "clone_model": "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit"
   },
   "spark": {
-    "description": "A bright, quick young woman's voice, clear and light, a little above middle pitch. Crisp and friendly, briskly paced, with a lift of good humour, never loud or shrill. Like a sharp friend at the next desk.",
+    "description": "An androgynous voice, neither clearly a man's nor a woman's, in the middle of the range. Smooth and even, with a soft buzz in its tone, a little electric, like a warm hum running under the words. Fresh and green-sounding: bright but soft. Quick, precise and friendly, lightly playful, never loud or harsh.",
     "sample": "Got it. I've passed that to the session working on the ear, in your words, and I'll tell you when it's done.",
     "language": "English",
     "design_model": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
