@@ -25,6 +25,9 @@ from tests.test_observatory_routes import (  # noqa: F401  (bot_client is a fixt
 
 STREAM_STUB = """#!/usr/bin/env python3
 import json, sys, select, time
+# Unbuffered: a buffered first read could swallow a second message that is
+# already waiting, and select() would then never report it.
+sys.stdin = open(0, "rb", buffering=0)
 def say(obj):
     print(json.dumps(obj), flush=True)
 first = json.loads(sys.stdin.readline())["message"]["content"]
@@ -231,6 +234,9 @@ def test_her_inbox_route_starts_an_idle_session_and_lists_waiting(bot_client, mo
 # then reads whatever arrived, echoes it and answers it.
 SLOW_READ_STUB = """#!/usr/bin/env python3
 import json, sys, select, time
+# Unbuffered: a buffered first read could swallow a second message that is
+# already waiting, and select() would then never report it.
+sys.stdin = open(0, "rb", buffering=0)
 from datetime import datetime, timezone
 def say(obj):
     print(json.dumps(obj), flush=True)
