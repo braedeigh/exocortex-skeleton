@@ -21,6 +21,8 @@ nothing in the Flask app imports this. It touches
                  from sine tones, and reading a sound's length and shape
   reply_stream.py  the player that starts the Keeper's reply while the rest of
                  it is still being made
+  voice/hear.py  the hearing: a server on this machine that turns speech into
+                 words, a few times a second while she talks
   voice/         the Keeper's own designed voice: its own venv (Python 3.11+),
                  and serve.py, a server on this machine started beside the
                  listener, that turns a reply into a wav (see voice/*.py)
@@ -41,8 +43,9 @@ and keeps these files of its own under ~/.local/share/exo-ear/:
   ear.pid        the running ear's process number, so an install can stop it
   ear.log        what the installed ear prints (the app has no Terminal)
 
-Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Whisper
-(faster-whisper, on this machine; no audio leaves it) -> wake.parse. A
+Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Parakeet
+(voice/hear.py, or Whisper where that can't run; no audio leaves this machine)
+-> wake.parse. A
 "hey exo" command is sent at once and its reply shown. Anything else joins
 the Draft (draft.py): pauses don't end an entry; "send it" does, and the
 Keeper answers out loud in its own voice (Voice; the Mac voice when that
@@ -51,8 +54,7 @@ voice: it speaks in sounds (Cues) — a chime when it is ready, a blip when it
 starts hearing her, a chime when it goes to the Keeper, a done sound — and
 its few words go on the page. The ear is deaf while the Keeper speaks, so
 it never transcribes that voice; a sound never makes it deaf. While she
-talks, a second small model (LiveWords) gives the window rough words before
-each pause; the window can edit the draft too, through the actions queue
+talks, LiveWords gives the window the words so far, before each pause; the window can edit the draft too, through the actions queue
 the loop drains every frame. What the ear says is put in the window as
 words timed at the voice's pace, so the page can play them. A light hook
 (--light) runs a shell command on every state change so a bulb, a menu-bar
@@ -353,7 +355,7 @@ class Sender:
 
 
 # ---------------------------------------------------------------------------
-# Transcribing: Whisper on this machine.
+# Transcribing: Parakeet, with Whisper behind it. Both on this machine.
 # ---------------------------------------------------------------------------
 
 class Transcriber:
@@ -374,6 +376,62 @@ class Transcriber:
         # chair-creaks the loudness gate let through.
         parts = [s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.text.strip()]
         return " ".join(parts).strip()
+
+
+class FastTranscriber:
+    """Hear with Parakeet (voice/hear.py, a server beside the ear), and with
+    Whisper only when that can't answer. Whisper is loaded the first time it
+    is needed and let go when Parakeet is back, because this Mac hasn't the
+    memory to keep both."""
+
+    def __init__(self, make_whisper, url: str | None = None, timeout: float = 15.0):
+        self._make_whisper = make_whisper
+        self._whisper = None
+        self.url = url                # set by start_hearing; None means Whisper
+        self.timeout = timeout
+
+    def ask(self, samples) -> str:
+        """Parakeet's words for these samples (-1..1); raises if it can't."""
+        try:
+            import numpy as np        # only for speed: pcm16 also takes a plain list
+            samples = np.asarray(samples, dtype=np.float32)
+        except ImportError:
+            pass
+        sound = sounds.pcm16(samples)
+        request = urllib.request.Request(self.url + "/hear", data=sound, method="POST",
+                                         headers={"Content-Type": "application/octet-stream"})
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return str(json.loads(response.read().decode()).get("text") or "")
+
+    def transcribe(self, samples) -> str:
+        if self.url:
+            try:
+                text = self.ask(samples)
+                self._whisper = None
+                return text
+            except Exception as exc:
+                print(f"  hearing: no answer ({exc}); using Whisper for this one", flush=True)
+        if self._whisper is None:
+            self._whisper = self._make_whisper()
+        return self._whisper.transcribe(samples)
+
+    def ready(self) -> bool:
+        try:
+            with urllib.request.urlopen(self.url + "/health", timeout=2.0) as response:
+                return bool(json.loads(response.read().decode()).get("ready"))
+        except Exception:
+            return False
+
+
+class LiveHearing:
+    """The same Parakeet for the words while she talks. It never falls back:
+    a missed pass costs nothing, since the final words come separately."""
+
+    def __init__(self, fast: FastTranscriber):
+        self._fast = fast
+
+    def transcribe(self, samples) -> str:
+        return self._fast.ask(samples)
 
 
 # ---------------------------------------------------------------------------
@@ -412,8 +470,12 @@ class LiveWords:
 
     EVERY_SECONDS = 0.8
 
-    def __init__(self, transcriber, show, start: bool = True):
+    def __init__(self, transcriber, show, start: bool = True, every: float | None = None, eager: bool = False):
         self.transcriber = transcriber
+        self.every = every or self.EVERY_SECONDS
+        # Eager, for a model that seldom changes its mind: show every word but
+        # the last, which may be only half said, without waiting for a second pass.
+        self.eager = eager
         self.show = show
         self._lock = threading.Lock()
         self._jobs: "queue.Queue" = queue.Queue(maxsize=1)
@@ -431,7 +493,11 @@ class LiveWords:
         if self._opened_at is None:
             self._opened_at = self._offered_at = now
             return False
-        if self._busy or now - self._offered_at < self.EVERY_SECONDS:
+        if self._busy or now - self._offered_at < self.every:
+            return False
+        # Less than a second of sound is guessed at ("Mm-hmm"), and eager
+        # shows a guess at once.
+        if self.eager and now - self._opened_at < 1.0:
             return False
         samples = peek()
         if not samples:
@@ -464,6 +530,8 @@ class LiveWords:
                 return                    # that utterance is already over
             current = text.split()
             shown = settled_words(self._previous, current)
+            if self.eager:
+                shown = current[:max(len(shown), len(current) - 1)]
             self._previous = current
             self.show(" ".join(shown))
 
@@ -773,13 +841,9 @@ class Ear:
         self.home = home
         self.heard_log = home / "heard.jsonl"
         self._entry_audio: list = []    # the sound of each utterance in the open entry
-        self.transcriber = Transcriber(args.model, args.language)
-        # The live words: a second, small model on two threads, so the words
-        # on screen keep up without the laptop's fan and battery paying for it.
-        self.live = None
-        if getattr(args, "live_words", False):
-            self.live = LiveWords(Transcriber(args.live_model, args.language, cpu_threads=2), self._show_live)
-            print(f"live words: whisper '{args.live_model}', 2 threads", flush=True)
+        # Parakeet when it can run here (start_hearing turns it on), else Whisper.
+        self.transcriber = FastTranscriber(lambda: Transcriber(args.model, args.language))
+        self.live = None          # the words while she talks; start_hearing sets it
         self.sender = None if args.dry_run else Sender(args.url, args.secret, home)
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
@@ -1541,6 +1605,39 @@ def _report_voice_exit(process):
     print(f"keeper voice: the voice server stopped (exit code {code}); replies use the Mac voice now", flush=True)
 
 
+def start_hearing(ear: "Ear", args, wait_seconds: float = 20.0):
+    """Start Parakeet (voice/hear.py) and have the ear hear with it, both for
+    the words as she talks and the final ones. Where it can't run — no voice
+    venv, `--hearing whisper`, or still not ready after `wait_seconds` — the
+    ear hears with Whisper, as it does later on if Parakeet ever stops."""
+    python = VOICE_DIR / "venv" / "bin" / "python3"
+    wants_live = getattr(args, "live_words", False)
+    if getattr(args, "hearing", "parakeet") == "parakeet" and python.exists():
+        port = getattr(args, "hearing_port", 8767)
+        process = subprocess.Popen([str(python), str(VOICE_DIR / "hear.py"), "--port", str(port)])
+        atexit.register(process.terminate)
+        ear.transcriber.url = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + wait_seconds
+        while process.poll() is None and time.monotonic() < deadline and not ear.transcriber.ready():
+            time.sleep(0.2)
+        if process.poll() is None:
+            print(f"hearing: Parakeet, as process {process.pid}"
+                  + ("" if ear.transcriber.ready() else " (still loading; Whisper until it is ready)"), flush=True)
+            if wants_live:
+                ear.live = LiveWords(LiveHearing(ear.transcriber), ear._show_live, every=0.25, eager=True)
+            return process
+        ear.transcriber.url = None
+        print("hearing: Parakeet stopped while starting; using Whisper", flush=True)
+    else:
+        print("hearing: Whisper (for the faster one: sh voice/setup.sh)", flush=True)
+    if wants_live:
+        # A second, small model on two threads, so the words on screen keep up
+        # without the laptop's fan and battery paying for it.
+        ear.live = LiveWords(Transcriber(args.live_model, args.language, cpu_threads=2), ear._show_live)
+        print(f"live words: whisper '{args.live_model}', 2 threads", flush=True)
+    return None
+
+
 def start_voice(ear: "Ear", args, home: pathlib.Path):
     """Start the Keeper's voice server (voice/serve.py) beside the ear, in
     the voice's own venv, and point the ear's Voice at it. Only when that
@@ -1908,6 +2005,7 @@ def listen(args):
     ear = Ear(args, home)
     if args.window:
         open_window(ear, args, home)
+    start_hearing(ear, args)
     start_voice(ear, args, home)
     if ear.sender:
         replayed = ear.sender.replay()
@@ -1996,7 +2094,11 @@ def main(argv=None):
                         help="the shared secret from /api/ear/setup (or env EXO_EAR_SECRET)")
     parser.add_argument("--dry-run", action="store_true", help="listen and print only; no server")
     parser.add_argument("--model", default=os.environ.get("EXO_EAR_MODEL", "small"),
-                        help="whisper model: tiny, base, small (default), medium")
+                        help="the backup whisper model: tiny, base, small (default), medium")
+    parser.add_argument("--hearing", choices=("parakeet", "whisper"), default=os.environ.get("EXO_EAR_HEARING", "parakeet"),
+                        help="what turns speech into words: parakeet (default; needs the voice venv) or whisper")
+    parser.add_argument("--hearing-port", type=int, default=int(os.environ.get("EXO_EAR_HEARING_PORT", 8767)),
+                        help="the port Parakeet uses, this machine only (default 8767)")
     parser.add_argument("--language", default="en")
     parser.add_argument("--device", default=None, help="input device index or name (see --list-devices)")
     parser.add_argument("--device-name", default=os.environ.get("EXO_EAR_DEVICE_NAME", os.uname().nodename),

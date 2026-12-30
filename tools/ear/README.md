@@ -36,6 +36,10 @@ python3 -m venv venv
 ```
 
 The first run downloads the Whisper `small` model (about half a gigabyte).
+That is the backup. With the voice's venv set up (`sh voice/setup.sh`) on an
+Apple-chip Mac, the ear hears with **Parakeet** instead: more accurate, and
+fast enough to write the words as you say them (a 2.5 GB download, once).
+`--hearing whisper` goes back.
 Then it measures the room for a second, prints `listening`, and from there
 every sentence you say prints as `note: …` or `command: …`. macOS will ask
 for microphone permission the first time. Ctrl-C stops it.
@@ -150,10 +154,10 @@ the way once you start typing. Little never grows on its own.
   off.
 - **The words** land in the box as you speak, faint until they are settled,
   and the box grows with them. In the big view they also appear one at a time
-  in the middle of the screen and slide left. While you
-  talk these come from a small, fast model and can be rough; at each pause
-  the proper transcript takes over. `--no-live-words` turns the rough ones
-  off (words then come at each pause); `--live-model base` uses a bigger one.
+  in the middle of the screen and slide left. The
+  words so far are heard afresh a few times a second, so an earlier one can
+  still change; at each pause they settle. `--no-live-words` turns that off
+  (words then come at each pause).
 - **The entry** is a box you can click into and fix: backspace, retype,
   delete. Speech that arrives while you type is added to the end without
   moving your cursor. While your cursor is in the box the quiet minute
