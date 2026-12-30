@@ -75,6 +75,7 @@ import argparse
 import atexit
 import importlib.util
 import json
+import math
 import os
 import pathlib
 import plistlib
@@ -371,6 +372,15 @@ class LiveWords:
             self.step()
 
 
+def level_of(rms: float, threshold: float) -> float:
+    """A frame's loudness as the page's wave draws it, 0..1: nothing at the
+    voice threshold (the room's own noise stays flat), 1 at twenty times
+    it, on a log scale the way ears hear loudness."""
+    if rms <= threshold or threshold <= 0:
+        return 0.0
+    return round(min(1.0, math.log10(rms / threshold) / math.log10(20.0)), 3)
+
+
 def worth_keeping(text: str) -> bool:
     """A transcript worth recording: not empty, not one of Whisper's
     silence sign-offs."""
@@ -576,6 +586,9 @@ class Ear:
         self.window = None        # the live page (window.py); listen() opens it
         self.popup = None         # the pop-up window's process (popup.py), when there is one
         self.actions: "queue.Queue" = queue.Queue()   # buttons pressed in the window, done by the loop
+        self._levels: list = []         # her voice's loudness since the last send to the page
+        self._level_open = False
+        self._level_sent = 0.0
 
     # --- state the loop asks about ---------------------------------------
 
@@ -674,6 +687,28 @@ class Ear:
         """Every frame while she talks: let the live words take a look."""
         if self.live and cutter.listening:
             self.live.offer(cutter.peek, now)
+
+    LEVEL_EVERY = 0.1      # seconds between level sends: about ten a second
+
+    def hear_level(self, frame, cutter, now: float):
+        """Every frame: while she talks, note the frame's loudness, and
+        about ten times a second send what has gathered to the page (the
+        background wave). When she stops, one last 0 lets the wave settle.
+        Nothing is sent between utterances."""
+        if not self.window:
+            return
+        if cutter.listening:
+            self._levels.append(level_of(seg.frame_rms(frame), cutter.threshold))
+            self._level_open = True
+        elif self._level_open:
+            self._levels.append(0.0)
+            self._level_open = False
+        else:
+            return
+        if self._levels and (now - self._level_sent >= self.LEVEL_EVERY or not self._level_open):
+            self.window.set_level(self._levels)
+            self._levels = []
+            self._level_sent = now
 
     def drop_live(self):
         """An utterance was thrown away (paused mid-word): clear its live words."""
@@ -1411,6 +1446,7 @@ def listen(args):
             ear.tick(now)
             segment = cutter.feed(frame)
             ear.hear_live(cutter, now)
+            ear.hear_level(frame, cutter, now)
             ear.light.set("hearing" if cutter.listening else ear.idle_state())
             ear.maybe_chime(now)
             if segment is None:

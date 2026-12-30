@@ -24,6 +24,7 @@ import pathlib
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
@@ -1157,3 +1158,66 @@ def test_the_light_command_still_runs_once_per_state_change(monkeypatch):
     for state in ("listening", "listening", "hearing", "hearing", "heard", "drafting", "thinking", "sent"):
         light.set(state)
     assert ran == ["bulb listening", "bulb hearing", "bulb heard", "bulb drafting", "bulb thinking", "bulb sent"]
+
+
+# ---- the living background: her voice's loudness on the page ------------------
+
+def open_stream(ear):
+    """An /events request held open, read line by line, the way the page reads it."""
+    import http.client
+    address = urllib.parse.urlparse(ear.window.url)
+    connection = http.client.HTTPConnection(address.hostname, address.port, timeout=5)
+    connection.request("GET", f"/events?{address.query}")
+    return connection, connection.getresponse()
+
+
+def next_event(response):
+    """One server-sent event: (its name or None, its data)."""
+    name, data = None, None
+    while True:
+        line = response.fp.readline().decode().rstrip("\n")
+        if line.startswith("event: "):
+            name = line[7:]
+        elif line.startswith("data: "):
+            data = line[6:]
+        elif line == "" and data is not None:
+            return name, json.loads(data)
+
+
+def test_her_voice_reaches_the_page_as_level_events_that_are_never_in_the_picture(windowed):
+    ear = windowed
+    connection, response = open_stream(ear)
+    assert next_event(response)[0] is None, "the whole picture first, unnamed"
+    cutter = segmenter.Segmenter(threshold=0.01)
+    frames = quiet(5) + voice(20) + quiet(60)
+    seen = []
+    for index, frame in enumerate(frames):        # read each send as it goes, as a page in real time does
+        cutter.feed(frame)
+        sent_before = ear._level_sent
+        ear.hear_level(frame, cutter, now=0.03 + index * 0.03)
+        if ear._level_sent != sent_before:
+            name, data = next_event(response)
+            assert name == "level", "levels change nothing in the picture, so no picture is sent"
+            seen.append(data["levels"])
+    assert seen[-1] == [0.0], "when she stops, the wave is told to settle"
+    assert max(max(levels) for levels in seen) > 0.5, "speech shows as a shape"
+    # open for about 1.8 s (0.6 s of voice, then 1.2 s of quiet closes it): ~18 sends, not ~60 frames
+    assert 14 <= len(seen) <= 20, "about ten a second, not one per frame"
+    assert "levels" not in json.dumps(ear.look()), "/state is the picture only"
+    connection.close()
+
+
+def test_a_page_that_stops_reading_is_never_dropped_for_levels_and_still_gets_the_next_picture(windowed):
+    ear = windowed
+    connection, response = open_stream(ear)
+    next_event(response)
+    for _ in range(5000):                         # the page reads nothing meanwhile
+        ear.window.set_level([0.5, 0.6, 0.4])
+    ear.window.set_state("hearing")
+    assert ear.window.watched(), "levels never fill the queue that drops a page"
+    while True:
+        name, data = next_event(response)
+        if name is None:
+            break
+    assert data["state"] == "hearing"
+    connection.close()

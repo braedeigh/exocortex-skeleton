@@ -10,6 +10,11 @@
   and edit while speech keeps arriving; the Keeper's latest reply in full;
   and every finished entry with whether it is in the journal yet.
 
+  Behind the cards, a soft wide wave shows the shape of whoever is talking:
+  her voice while she speaks (the `level` events), the Keeper's while it
+  replies (the loudness shape of its reply), settling to a still line
+  between. Eased and faint; "reduce motion" turns it off.
+
   The whole background is tinted with the ear's state colour, strongly
   enough to see from across the room (from bed): a clear steady glow from
   the top edge while it listens, a stronger one while it hears her. It
@@ -171,14 +176,20 @@
   .keeper b { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
   .nothing { color: var(--muted); font-size: 15px; padding: 16px; border-radius: 12px; background: var(--card); }
 
+  /* The wave: the shape of whoever is talking, drawn on a canvas that fills
+     the screen behind the cards (main sits above it). Faint on purpose. */
+  #wave { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+
   /* Reduce motion: colours still fade (a plain fade), nothing moves. */
   @media (prefers-reduced-motion: reduce) {
     .dot.breathing, .w, li { animation: none; }
     .track { transition: opacity 1200ms ease; }
+    #wave { display: none; }
   }
 </style>
 </head>
 <body>
+<canvas id="wave" aria-hidden="true"></canvas>
 <main>
   <header>
     <div class="dot" id="dot"></div>
@@ -570,6 +581,136 @@ stream.onerror = () => {
   picture = picture || { state: "stopped", draft: { text: "" }, entries: [] };
   draw();
 };
+
+// ---------------------------------------------------------------------------
+// The wave: the shape of whoever is talking, behind the cards.
+// ---------------------------------------------------------------------------
+
+// Her voice comes as `level` events (window.py), about ten a second while
+// she talks; the Keeper's is the loudness shape of its reply, in the picture
+// (speaking.levels), played from when the voice started. Every tenth of a
+// second the newest value joins the right end of a row of WAVE_POINTS and
+// the row moves left, so the screen holds the last few seconds of voice.
+// Each frame every point eases a little toward its value (slow easing, so
+// nothing jumps), and the shape is drawn as one soft, mirrored band: her
+// colour while she talks, the Keeper's while it speaks, settling to a still
+// line between. Its own animation loop, never draw(): a level never touches
+// the entries or the draft box. With "reduce motion" set it isn't drawn.
+const WAVE_POINTS = 64;
+const waveState = {
+  targets: new Array(WAVE_POINTS).fill(0), shown: new Array(WAVE_POINTS).fill(0),
+  her: 0, herAt: 0, colour: null, target: "hearing", lastStep: 0, running: false,
+};
+
+stream.addEventListener("level", (event) => {
+  const { levels } = JSON.parse(event.data);
+  waveState.her = Math.max(0, ...levels);
+  waveState.herAt = Date.now();
+});
+
+// Who is talking now, and how loudly: [level 0..1, colour name or null].
+function voiceNow() {
+  const speaking = picture && picture.speaking;
+  if (speaking && speaking.speaker === "keeper" && speaking.aloud && speaking.levels) {
+    const index = Math.floor((Date.now() / 1000 - speaking.started_at) * (speaking.levels_per_second || 20));
+    if (index >= 0 && index < speaking.levels.length) return [speaking.levels[index], "accent"];
+  }
+  if (Date.now() - waveState.herAt < 400) return [waveState.her, "hearing"];
+  return [0, null];
+}
+
+// A theme colour as [r, g, b], looked up once per name (and again after a
+// switch between light and dark), so the animation loop never restyles the page.
+const colourCache = {};
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  Object.keys(colourCache).forEach((name) => delete colourCache[name]);
+});
+
+function cssColour(name) {
+  if (colourCache[name]) return colourCache[name];
+  const probe = document.createElement("span");
+  probe.style.color = `var(--${name})`;
+  document.body.append(probe);
+  const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+  probe.remove();
+  colourCache[name] = [r, g, b];
+  return colourCache[name];
+}
+
+function sizeWave(canvas) {
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(canvas.clientWidth * ratio);
+  canvas.height = Math.round(canvas.clientHeight * ratio);
+}
+
+function drawWave(time) {
+  const canvas = el("wave");
+  if (!waveState.running) return;
+  if (time - waveState.lastStep >= 100) {
+    waveState.lastStep = time;
+    const [level, colour] = voiceNow();
+    if (colour) waveState.target = colour;
+    waveState.targets.shift();
+    waveState.targets.push(level);
+  }
+  // Ease every point and the colour toward where they are going.
+  // Each point is also tapered by its place along the row (a sine arch), so
+  // the band swells in the middle and thins to nothing at both screen edges.
+  const shown = waveState.shown;
+  for (let i = 0; i < WAVE_POINTS; i += 1) {
+    const arch = Math.pow(Math.sin(Math.PI * i / (WAVE_POINTS - 1)), 0.8);
+    shown[i] += (waveState.targets[i] * arch - shown[i]) * 0.06;
+  }
+  const goal = cssColour(waveState.target);
+  waveState.colour = waveState.colour ? waveState.colour.map((c, i) => c + (goal[i] - c) * 0.04) : goal;
+
+  const context = canvas.getContext("2d");
+  const { width, height } = canvas;
+  const middle = height * 0.62;
+  const reach = height * 0.11;
+  const stepX = width / (WAVE_POINTS - 1);
+  context.clearRect(0, 0, width, height);
+  // The band: along the top edge from left to right, back along the bottom
+  // edge (the same shape, mirrored), with curves between the points.
+  context.beginPath();
+  context.moveTo(0, middle - shown[0] * reach);
+  for (let i = 1; i < WAVE_POINTS; i += 1) {
+    const x = i * stepX, previousX = (i - 1) * stepX;
+    context.quadraticCurveTo(previousX, middle - shown[i - 1] * reach, (x + previousX) / 2,
+                             middle - (shown[i] + shown[i - 1]) / 2 * reach);
+  }
+  context.lineTo(width, middle - shown[WAVE_POINTS - 1] * reach);
+  context.lineTo(width, middle + shown[WAVE_POINTS - 1] * reach);
+  for (let i = WAVE_POINTS - 2; i >= 0; i -= 1) {
+    const x = i * stepX, nextX = (i + 1) * stepX;
+    context.quadraticCurveTo(nextX, middle + shown[i + 1] * reach, (x + nextX) / 2,
+                             middle + (shown[i] + shown[i + 1]) / 2 * reach);
+  }
+  context.lineTo(0, middle + shown[0] * reach);
+  context.closePath();
+  const [r, g, b] = waveState.colour.map(Math.round);
+  context.fillStyle = `rgba(${r}, ${g}, ${b}, 0.14)`;
+  context.fill();
+  context.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
+  context.lineWidth = Math.max(1, (window.devicePixelRatio || 1) * 1.5);
+  context.stroke();
+  requestAnimationFrame(drawWave);
+}
+
+// Run the wave only when motion is welcome; stop it if that changes.
+function startWave() {
+  const wanted = !reduceMotion.matches;
+  if (wanted && !waveState.running) {
+    waveState.running = true;
+    sizeWave(el("wave"));
+    requestAnimationFrame(drawWave);
+  } else if (!wanted) {
+    waveState.running = false;
+  }
+}
+window.addEventListener("resize", () => sizeWave(el("wave")));
+reduceMotion.addEventListener("change", startWave);
+startWave();
 
 // ---------------------------------------------------------------------------
 // The buttons.

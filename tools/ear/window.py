@@ -8,7 +8,7 @@ It is a web page served by the ear itself, on this machine only
 popup.py shows it full screen, or the ear opens it in the browser. It touches
 
   ear.py        builds one Window in listen(), tells it about every change
-                (set_state, set_draft, set_live, set_speaking, set_aloud,
+                (set_state, set_draft, set_live, set_speaking, set_aloud, set_level,
                 add_entry, update_entry) and reads what was pressed or typed
                 in the page from its own `actions` queue
   window.html   the page itself — one file, no build step, read at start
@@ -19,9 +19,18 @@ something changes. Each line is the WHOLE picture (state, draft, the recent
 entries), not a change to apply, so a page that connects late or reconnects
 is right at once and there is no way for it to drift out of step.
 
+Her voice's loudness is the one thing that is not in the picture: about ten
+times a second while she talks, the ear sends the newest few levels
+(set_level), and they go down the same /events request as a NAMED event,
+"event: level", which the page draws as a soft wave behind the cards. Each
+open page keeps only the newest level, in a slot of its own, never in the
+queue of pictures: a page that reads slowly (a hidden pop-up's browser
+does) would otherwise fill that queue with levels and be dropped.
+
 Four doors, all refused without the key in the address:
   GET  /            the page
-  GET  /events      the live picture, pushed on every change
+  GET  /events      the live picture, pushed on every change, and the
+                    `level` events between
   GET  /state       the same picture once, as JSON (what the tests read)
   POST /do/<action> something done in the page, with an optional JSON body:
                     send {text, seen, id}  close the entry (with her last edit)
@@ -41,10 +50,10 @@ from __future__ import annotations
 
 import json
 import pathlib
-import queue
 import secrets
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -53,6 +62,46 @@ ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off")
 BODY_LIMIT = 64 * 1024      # an entry is words, not a file
 ENTRIES_SHOWN = 40          # the page is today's talk, not the archive
 KEEPALIVE_SECONDS = 15.0    # a comment line this often keeps an idle stream open
+PICTURES_HELD = 200         # pictures a page may fall behind by before it is dropped
+
+
+class Watcher:
+    """One open page, as the server sees it: the pictures it hasn't been
+    sent yet, in order (at most PICTURES_HELD; more means the page has
+    stopped reading), and the newest voice level, alone in a slot of its own,
+    so levels can come as often as they like and never pile up."""
+
+    def __init__(self):
+        self._ready = threading.Condition()
+        self._pictures: deque = deque()
+        self._level = None
+
+    def put_picture(self, snapshot: str) -> bool:
+        """Queue a picture; False when the page is too far behind to keep."""
+        with self._ready:
+            if len(self._pictures) >= PICTURES_HELD:
+                return False
+            self._pictures.append(snapshot)
+            self._ready.notify()
+            return True
+
+    def put_level(self, level: str):
+        """Replace the waiting level with this newer one."""
+        with self._ready:
+            self._level = level
+            self._ready.notify()
+
+    def next(self, timeout: float):
+        """What to send next: ("picture", json), ("level", json), or None
+        after `timeout` seconds of nothing. Pictures go first."""
+        with self._ready:
+            self._ready.wait_for(lambda: self._pictures or self._level is not None, timeout)
+            if self._pictures:
+                return "picture", self._pictures.popleft()
+            if self._level is not None:
+                level, self._level = self._level, None
+                return "level", level
+            return None
 
 
 class Window:
@@ -66,7 +115,7 @@ class Window:
         # disk, so the address survives a restart; without one it is new.
         self.key = key or secrets.token_urlsafe(16)
         self._lock = threading.Lock()
-        self._watchers: list = []       # one queue per open page
+        self._watchers: list = []       # one Watcher per open page
         self._next_entry = 1
         self._picture = {
             "state": "listening", "device": device, "dry_run": dry_run,
@@ -142,6 +191,15 @@ class Window:
         """The 'Read replies aloud' switch, as the ear has it now."""
         self._change(lambda picture: picture.update(aloud=aloud))
 
+    def set_level(self, levels: list):
+        """Her voice's loudness just now, each 0..1, oldest first: sent to
+        every open page as a `level` event, never into the picture."""
+        level = json.dumps({"levels": levels, "at": time.time()})
+        with self._lock:
+            watchers = list(self._watchers)
+        for watcher in watchers:
+            watcher.put_level(level)
+
     def add_entry(self, **fields) -> int:
         """A finished entry or command joins the list; returns its number,
         which update_entry takes to change it later."""
@@ -186,9 +244,7 @@ class Window:
             snapshot = json.dumps(self._picture)
             watchers = list(self._watchers)
         for watcher in watchers:
-            try:
-                watcher.put_nowait(snapshot)
-            except queue.Full:
+            if not watcher.put_picture(snapshot):
                 self._unwatch(watcher)
 
     def watched(self) -> bool:
@@ -197,7 +253,7 @@ class Window:
             return bool(self._watchers)
 
     def _watch(self):
-        watcher: "queue.Queue" = queue.Queue(maxsize=200)
+        watcher = Watcher()
         with self._lock:
             self._watchers.append(watcher)
         return watcher
@@ -291,11 +347,13 @@ def _handler_for(window: Window):
                 self.wfile.write(f"data: {window.picture()}\n\n".encode())
                 self.wfile.flush()
                 while True:
-                    try:
-                        snapshot = watcher.get(timeout=KEEPALIVE_SECONDS)
-                        self.wfile.write(f"data: {snapshot}\n\n".encode())
-                    except queue.Empty:
+                    waiting = watcher.next(timeout=KEEPALIVE_SECONDS)
+                    if waiting is None:
                         self.wfile.write(b": still here\n\n")
+                    elif waiting[0] == "level":
+                        self.wfile.write(f"event: level\ndata: {waiting[1]}\n\n".encode())
+                    else:
+                        self.wfile.write(f"data: {waiting[1]}\n\n".encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
