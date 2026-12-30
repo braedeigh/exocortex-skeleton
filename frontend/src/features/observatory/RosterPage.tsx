@@ -48,6 +48,7 @@ import { useRooms } from './roomsApi';
 import { WorktreeMapDoor } from './WorktreeMapDoor';
 import { SudoRequests } from '../sudo/SudoRequests';
 import { FileRequests } from '../fileedit/FileRequests';
+import { PrivateViews } from '../privateview/PrivateViews';
 import { MemoryMeter } from '../runqueue/MemoryMeter';
 import { useTerrain } from '../terrain/api';
 import { NotesPill } from '../todos/NotesPill';
@@ -671,6 +672,8 @@ export function RosterPage() {
           {/* Sessions waiting on her to edit a file — the same orange. Not in
               the desktop app: its server has no such door. */}
           {isStandalone() ? null : <FileRequests />}
+          {/* Files she asked an agent to find, on screen for a few minutes. */}
+          {isStandalone() ? null : <PrivateViews />}
           {failed ? <div className={styles.pageError}>Couldn&rsquo;t load sessions.</div> : null}
 
           {keeper.length > 0 ? (

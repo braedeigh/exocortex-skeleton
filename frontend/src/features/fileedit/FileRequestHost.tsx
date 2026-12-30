@@ -7,11 +7,13 @@
  * an × that tucks it into a small pill, and a newer first request opening it
  * again. It stays hidden while the Observatory roster is showing the cards
  * itself, and while a sudo request is up — that popup sits in the same corner,
- * so they take turns, sudo first.
+ * so they take turns: sudo first, then a private view (PrivateViewHost),
+ * then these.
  */
 import { useState, useSyncExternalStore } from 'react';
 import { inlineShown, subscribeInline } from '../sudo/inlineClaim';
 import { useSudoRequests } from '../sudo/sudoApi';
+import { usePrivateViews } from '../privateview/privateViewApi';
 import { FileRequestCard } from './FileRequestCard';
 import { useFileRequests } from './fileEditApi';
 import styles from '../sudo/Sudo.module.css';
@@ -19,11 +21,12 @@ import styles from '../sudo/Sudo.module.css';
 export function FileRequestHost() {
   const { data } = useFileRequests();
   const sudo = useSudoRequests();
+  const views = usePrivateViews();
   const inline = useSyncExternalStore(subscribeInline, inlineShown);
   // Which request she tucked away — a newer first request pops it back open.
   const [tuckedId, setTuckedId] = useState<string | null>(null);
   const open = data?.open ?? [];
-  if (!open.length || inline || (sudo.data?.open.length ?? 0) > 0) return null;
+  if (!open.length || inline || (sudo.data?.open.length ?? 0) > 0 || (views.data?.open.length ?? 0) > 0) return null;
   const first = open[0];
 
   if (tuckedId === first.id) {

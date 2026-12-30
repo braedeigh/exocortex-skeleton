@@ -49,6 +49,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { agentPointerProps } from '../../shell/panels/agentHoverBus';
 import type { TerrainData } from '../terrain/api';
 import { FileRequests } from '../fileedit/FileRequests';
+import { PrivateViews } from '../privateview/PrivateViews';
 import { SudoRequests } from '../sudo/SudoRequests';
 import type { RoomInfo, SessionMeta } from './api';
 import { DoneDrawer } from './DoneDrawer';
@@ -421,6 +422,7 @@ function NeedsSummary({
     <>
       <SudoRequests />
       <FileRequests />
+      <PrivateViews />
       <h3 className={styles.detailName}>What needs you</h3>
       <div className={styles.group}>
         {needs.map(({ room, groups }) => {
@@ -479,6 +481,7 @@ function NeedsYou({
     <>
       <SudoRequests />
       <FileRequests />
+      <PrivateViews />
       {groups.asking.length > 0 ? <div className={styles.group}>{groups.asking.map(card)}</div> : null}
       {groups.plans.length > 0 ? <div className={styles.group}>{groups.plans.map(card)}</div> : null}
       {groups.errors.length > 0 ? <div className={styles.group}>{groups.errors.map(card)}</div> : null}

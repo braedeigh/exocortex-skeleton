@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { createRootRoute, Outlet, redirect, useRouterState } from '@tanstack/react-router';
 import { SudoHost } from '../features/sudo/SudoHost';
 import { FileRequestHost } from '../features/fileedit/FileRequestHost';
+import { PrivateViewHost } from '../features/privateview/PrivateViewHost';
 import { ApprovalsHost } from '../features/approvals';
 import { TopTabs } from '../shell/TopTabs';
 import { SplitLayout } from '../shell/SplitLayout';
@@ -162,6 +163,10 @@ function WindowRoot() {
                   popup, taking turns with sudo. Polls /api/file-edit/requests.
                   Not in the desktop app: its server has no such door. */}
               {!isPublic && !standalone ? <FileRequestHost /> : null}
+              {/* Files an agent put on her screen for a few minutes (the
+                  driver's license she asked for) — the same popup, after sudo
+                  and before file requests. Polls /api/private-view. */}
+              {!isPublic && !standalone ? <PrivateViewHost /> : null}
           </>,
           document.body,
         )}

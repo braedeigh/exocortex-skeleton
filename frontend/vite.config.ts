@@ -77,6 +77,14 @@ export default defineConfig({
             },
           },
           {
+            // Private views (routes/private_view.py) are never cached: they
+            // are files she asked to see for a few minutes, and a copy in
+            // the phone's offline cache would outlive them. Listed before the
+            // general /api rule so it wins.
+            urlPattern: ({ url }) => url.pathname.startsWith('/api/private-view'),
+            handler: 'NetworkOnly',
+          },
+          {
             urlPattern: /^\/api\//,
             handler: 'NetworkFirst',
             options: {

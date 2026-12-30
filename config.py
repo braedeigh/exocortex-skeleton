@@ -401,6 +401,30 @@ try:
 except (ValueError, TypeError, AttributeError, KeyError):
     pass
 
+# Private views (private_views.py): files an agent puts on the owner's screen
+# for a few minutes (a scanned document found on another computer, say). They
+# are kept in memory-backed storage, never in the data dir: the data dir is
+# backed up into git every hour, and these must leave no copy anywhere.
+# EXOCORTEX_PRIVATE_VIEW_DIR moves the folder; EXOCORTEX_PRIVATE_VIEW_MINUTES
+# is how long a view lives before it is deleted. Both are read at call time.
+def private_view_dir():
+    from_env = os.environ.get("EXOCORTEX_PRIVATE_VIEW_DIR", "").strip()
+    if from_env:
+        return from_env
+    # /dev/shm is RAM on Linux; elsewhere fall back to the system's temp folder.
+    if os.path.isdir("/dev/shm"):
+        return "/dev/shm/exo-private-views"
+    import tempfile
+    return os.path.join(tempfile.gettempdir(), "exo-private-views")
+
+
+def private_view_minutes():
+    try:
+        return float(os.environ.get("EXOCORTEX_PRIVATE_VIEW_MINUTES", "15"))
+    except ValueError:
+        return 15.0
+
+
 # Context on mention (tools/mention_context.py): the first time the owner names
 # a person or a thread in a session, a hook hands the agent her recent journal
 # cards about them. MENTION_CONTEXT=0 turns it off. MENTION_CONTEXT_ROOMS are
