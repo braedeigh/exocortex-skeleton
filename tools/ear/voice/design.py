@@ -23,6 +23,10 @@ name (keeper or house):
   <name>.json   what it says (the clone needs the exact words), the
                 description, the model, and when it was made
 
+`--auto` makes the candidates without playing them or asking, and keeps the
+lowest-pitched one (median pitch, see pitch_of): for a voice described as low,
+a fair guess when nobody is there to listen. It prints each one's pitch.
+
 Doing this again replaces both. The design model is big (1.7B): on a Mac
 with 8 GB of memory, next to the ear's Whisper, it may not fit, so it says
 so first and suggests pausing the ear (`ear.py --uninstall`, then
@@ -63,6 +67,30 @@ def parse_choice(answer: str, count: int = CANDIDATES):
     if answer.isdigit() and 1 <= int(answer) <= count:
         return int(answer)
     return {"r": "again", "p": "replay", "q": "quit"}.get(answer[:1] if answer else "")
+
+
+def pitch_of(samples, rate: int) -> float:
+    """The voice's median pitch in Hz: each 40 ms of sound loud enough to be
+    speech is autocorrelated (compared with itself shifted), and the shift
+    that matches best between 70 and 400 Hz is that moment's pitch. A rough
+    measure, good enough to tell a low voice from a higher one."""
+    import numpy as np
+    sound = np.asarray(samples, dtype=float)
+    size = int(rate * 0.04)
+    loud = 0.3 * np.sqrt(np.mean(sound ** 2)) if len(sound) else 0
+    shortest, longest = int(rate / 400), int(rate / 70)
+    pitches = []
+    for start in range(0, len(sound) - size, size):
+        frame = sound[start:start + size] - sound[start:start + size].mean()
+        if np.sqrt(np.mean(frame ** 2)) < loud:
+            continue
+        match = np.correlate(frame, frame, mode="full")[size - 1:]
+        if match[0] <= 0:
+            continue
+        shift = shortest + int(np.argmax(match[shortest:longest]))
+        if match[shift] / match[0] > 0.3:
+            pitches.append(rate / shift)
+    return float(np.median(pitches)) if pitches else 0.0
 
 
 def memory_advice(memory_bytes, ear_running: bool):
@@ -113,6 +141,8 @@ def main(argv=None):
     parser.add_argument("--description", help="the voice, in words (default: from voices.json)")
     parser.add_argument("--sample", help="the sentence each candidate says (default: from voices.json)")
     parser.add_argument("--model", help="the design model (default: from voices.json)")
+    parser.add_argument("--auto", action="store_true",
+                        help="don't play or ask: keep the lowest-pitched candidate")
     args = parser.parse_args(argv)
     chosen = voices[args.voice]
     args.description = args.description or chosen["description"]
@@ -124,7 +154,9 @@ def main(argv=None):
     warning = memory_advice(memory_bytes(), ear_is_running(home))
     if warning:
         print(warning)
-        if input("Go on anyway? (y/n) ").strip().lower()[:1] != "y":
+        if args.auto:
+            print("(--auto: going on anyway)", flush=True)
+        elif input("Go on anyway? (y/n) ").strip().lower()[:1] != "y":
             return 1
     import engine
     model = engine.load(args.model)
@@ -132,13 +164,20 @@ def main(argv=None):
     folder = home / "candidates"
     folder.mkdir(exist_ok=True)
     while True:
-        made = []
+        made, pitches = [], []
         for number in range(1, CANDIDATES + 1):
             print(f"making {number} of {CANDIDATES}…", flush=True)
             samples, rate = engine.design(model, args.sample, args.description, language)
             made.append(sounds.write_wav(folder / f"candidate-{number}.wav", samples, rate))
+            pitches.append(pitch_of(samples, rate))
+            print(f"  number {number}: median pitch {pitches[-1]:.0f} Hz", flush=True)
+        # Nobody listening: keep the lowest voice that has a pitch at all.
         choice = "replay"
-        while choice == "replay":
+        if args.auto:
+            heard = [(pitch, number) for number, pitch in enumerate(pitches, 1) if pitch > 0]
+            choice = min(heard)[1] if heard else 1
+            print(f"--auto: keeping number {choice}, the lowest", flush=True)
+        while choice == "replay" and not args.auto:
             for number, path in enumerate(made, 1):
                 print(f"  {number}", flush=True)
                 play(path)
