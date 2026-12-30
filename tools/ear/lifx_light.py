@@ -21,7 +21,8 @@ every later state change is one packet and no searching.
 Colours: listening is a dim warm white, hearing is blue, drafting (an entry
 open, waiting) is soft teal, heard (transcribing) is violet, thinking (waiting
 for the spoken reply) is magenta, sent is green, saved (quietly, after a
-minute's silence) is amber, offline is red, paused turns the bulb off. Change
+minute's silence) is amber, house (talking to the house, not the journal) is
+soft peach, offline is red, paused turns the bulb off. Change
 them in COLOURS.
 
 Prompt that produced this (technical part): "i want it to light up a light
@@ -78,6 +79,7 @@ COLOURS = {
     "sent":      (120, 0.80, 0.60, 3500),   # green: sent and answered
     "saved":     (40, 0.90, 0.50, 3500),    # amber: saved quietly after a minute's silence
     "offline":   (0, 1.0, 0.60, 3500),      # red: the server couldn't be reached
+    "house":     (25, 0.55, 0.40, 3000),    # soft peach: talking to the house, not the journal
     "paused":    None,                      # off
 }
 FADE_MS = 300

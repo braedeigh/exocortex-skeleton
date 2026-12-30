@@ -93,6 +93,12 @@ then, and let go once Parakeet is back.
   `self.speaking` is the program playing it, so the ear is deaf only while it
   plays: every frame is judged by when it was recorded (`heard_itself`). The page gets `words_per_minute` from the
   sound's real length and `levels` (its loudness shape, 20 a second).
+- **House has a voice too** (`speaker="house"`, the "hi house" mode in
+  `modes.py`, run by `Ear.feed_mode` / `tick_mode` / `send_mode_entry`).
+  `serve.py` holds every designed voice (`keeper.wav`, `house.wav`, one clone
+  model) and `/speak` takes `"voice"`; with no `house.wav` it answers 404 and
+  the ear uses the Mac voice Moira (`--house-voice`), logging why. A house
+  request is never spooled (`Sender.send(keep=False)`) and never journaled.
 - **The voice venv is separate** (`voice/venv`, Python 3.12 via `uv`,
   `sh voice/setup.sh`). `ear.py` never imports it; it starts `serve.py` as a
   subprocess (pid logged, stopped at exit, and `serve.py` exits when its

@@ -9,7 +9,7 @@ popup.py shows it full screen, or the ear opens it in the browser. It touches
 
   ear.py        builds one Window in listen(), tells it about every change
                 (set_state, set_draft, set_live, set_speaking, set_aloud, set_level,
-                add_entry, update_entry) and reads what was pressed or typed
+                set_mode, add_entry, update_entry) and reads what was pressed or typed
                 in the page from its own `actions` queue
   window.html   the page itself — one file, no build step, read at start
 
@@ -122,6 +122,9 @@ class Window:
             "state": "listening", "device": device, "dry_run": dry_run,
             "draft": {"text": "", "saves_at": None, "parts": 0, "live": "", "edit_id": None}, "entries": [],
             "speaking": None, "aloud": True,
+            # The conversation the ear is in other than journaling ("hi
+            # house"), or None: {kind, label, open, listening_until}.
+            "mode": None,
             # Counts how many times something has asked for the window to be
             # opened. The pop-up watches it rather than being told directly:
             # it is another process, and this is the picture it already reads
@@ -193,6 +196,14 @@ class Window:
         The page plays the words from started_at at that pace, so a page
         that opens late joins in the middle."""
         self._change(lambda picture: picture.update(speaking=speaking))
+
+    def set_mode(self, mode: dict | None):
+        """Which conversation the ear is in: None while journaling, else
+        {kind, label, open (an entry is gathering for it), listening_until
+        (seconds since 1970 the after-reply listening ends, or None)}. The
+        page says "Talking to the house" so she knows her words aren't
+        going to the journal."""
+        self._change(lambda picture: picture.update(mode=mode))
 
     def set_aloud(self, aloud: bool):
         """The 'Read replies aloud' switch, as the ear has it now."""

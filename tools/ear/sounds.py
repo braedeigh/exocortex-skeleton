@@ -59,6 +59,8 @@ CUES = {
     "saved":     [(293.7, 0.00, 0.50, 0.18)],
     # notice: a neutral double tap — "read the screen".
     "notice":    [(523.3, 0.00, 0.07, 0.15), (523.3, 0.16, 0.07, 0.15)],
+    # house: a low, warm rising three — "you're talking to the house now".
+    "house":     [(261.6, 0.00, 0.34, 0.16), (329.6, 0.12, 0.34, 0.15), (392.0, 0.24, 0.45, 0.14)],
     # error: three low falling notes — "something is wrong, look at the
     # screen". The one cue meant to be unmistakable, still never loud.
     "error":     [(392.0, 0.00, 0.20, 0.22), (329.6, 0.20, 0.20, 0.22), (261.6, 0.40, 0.32, 0.22)],

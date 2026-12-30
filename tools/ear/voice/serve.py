@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""The Keeper's voice, as a small server on this Mac: send it words, get
-back a wav of them in the Keeper's voice.
+"""The designed voices (the Keeper's, and House's), as a small server on
+this Mac: send it words, get back a wav of them in that voice.
 
 ear.py starts this beside itself (with the voice venv's python, only when
-that venv and keeper.wav exist) and asks it for every Keeper reply. It runs
+that venv and keeper.wav or house.wav exist) and asks it for every Keeper
+or House reply. It runs
 on 127.0.0.1 only, so nothing leaves the machine, and it is a separate
 process because the voice library needs Python 3.11+ and the ear's venv is
 3.9. Three doors:
 
   GET  /health   {"ok": true, "ready": true|false} — ready once the model
                  has loaded (that takes a while after start)
-  POST /speak    {"text": "…"} -> the words as a wav, cloned from
-                 ~/.local/share/exo-ear/voice/keeper.wav (design.py made
-                 it). 503 while still loading; 400 for no text.
+  POST /speak    {"text": "…", "voice": "keeper"|"house"} -> the words as
+                 a wav, cloned from ~/.local/share/exo-ear/voice/<voice>.wav
+                 (design.py made it; "keeper" when no voice is named). 503
+                 while still loading; 400 for no text; 404 for a voice that
+                 hasn't been designed.
                  With "stream": true the sound comes while it is being made,
                  as bare 16-bit samples in chunks, the rate in X-Sample-Rate
   GET  /warm     says a word to nobody if the voice has been idle, so the
                  model is back in memory before the reply needs it
 
-The model loads once, on a thread, so the health door answers at once. One
-reply is made at a time. It stops when the ear that started it stops
+The model loads once, on a thread, so the health door answers at once. Every
+voice is the same small clone model with a different sample clip, so a
+second voice costs no more memory. One reply is made at a time. It stops when the ear that started it stops
 (its parent process changes), so a reinstall never leaves one running, and
 it logs every step to stdout, which lands in the ear's log.
 
@@ -54,43 +58,58 @@ def log(message: str):
 
 
 class Speaker:
-    """Holds the synthesize function once the model is ready; makes one
-    reply at a time. `synthesize(text)` returns (samples, rate).
-    `pieces(text)`, where the model can do it, yields samples as they are
-    made, at `rate`; without it a streamed reply is one big piece."""
+    """Holds each voice's functions once the model is ready; makes one reply
+    at a time. A voice is `synthesize(text)`, returning (samples, rate), and
+    `pieces(text)`, where the model can do it, yielding samples as they are
+    made, at `rate`; without it a streamed reply is one big piece. The
+    functions given here are the "keeper" voice; add() puts in another."""
 
     IDLE_SECONDS = 45.0      # quiet this long and the model may have been swapped out of memory
 
     def __init__(self, synthesize=None, pieces=None, rate: int = 0):
-        self.synthesize = synthesize
-        self.pieces = pieces
         self.rate = rate
+        self.voices = {}         # name -> (synthesize, pieces)
+        if synthesize is not None:
+            self.add("keeper", synthesize, pieces)
         self._lock = threading.Lock()
         self._last_spoke = None
 
+    def add(self, name: str, synthesize, pieces=None):
+        self.voices[name] = (synthesize, pieces)
+
     @property
     def ready(self) -> bool:
-        return self.synthesize is not None
+        return bool(self.voices)
 
-    def speak(self, text: str) -> bytes:
+    def _voice(self, name):
+        """The (synthesize, pieces) of a voice: the one named, else the
+        Keeper's, else whichever there is."""
+        if name:
+            return self.voices[name]
+        return self.voices.get("keeper") or next(iter(self.voices.values()))
+
+    def speak(self, text: str, voice: str | None = None) -> bytes:
+        synthesize, _pieces = self._voice(voice)
         with self._lock:
             started = time.monotonic()
-            samples, rate = self.synthesize(text)
+            samples, rate = synthesize(text)
             taken = time.monotonic() - started
         log(f"spoke {len(text.split())} words: {len(samples) / rate:.1f}s of sound, made in {taken:.1f}s")
         return sounds.wav_bytes(samples, rate)
 
-    def stream(self, text: str):
-        """Yield (rate, 16-bit sound) pieces of `text` as they are made. If
-        whoever asked stops listening, the making stops too."""
+    def stream(self, text: str, voice: str | None = None):
+        """Yield (rate, 16-bit sound) pieces of `text` as they are made, in
+        the voice named. If whoever asked stops listening, the making stops
+        too."""
+        synthesize, pieces = self._voice(voice)
         with self._lock:
             started = time.monotonic()
             made, first = 0.0, None
-            if self.pieces is None:
-                parts, rate = self.synthesize(text)
+            if pieces is None:
+                parts, rate = synthesize(text)
                 parts = [parts]
             else:
-                parts, rate = self.pieces(text), self.rate
+                parts, rate = pieces(text), self.rate
             for samples in parts:
                 made += len(samples) / rate
                 first = first or time.monotonic() - started
@@ -103,7 +122,8 @@ class Speaker:
         """Run the model once for nobody, if it has been idle. On a Mac short
         of memory an idle model is moved out to disk, and the first reply
         afterwards would pay for bringing it back."""
-        if self.pieces is None or (self._last_spoke and time.monotonic() - self._last_spoke < self.IDLE_SECONDS):
+        if not self.voices or self._voice(None)[1] is None or (
+                self._last_spoke and time.monotonic() - self._last_spoke < self.IDLE_SECONDS):
             return
         for _ in self.stream("Hello there."):
             pass
@@ -156,29 +176,32 @@ def make_server(speaker: Speaker, port: int = DEFAULT_PORT) -> ThreadingHTTPServ
             try:
                 asked = json.loads(self.rfile.read(length).decode("utf-8"))
                 text, streamed = str(asked.get("text") or "").strip(), bool(asked.get("stream"))
+                voice = str(asked.get("voice") or "") or None
             except (ValueError, AttributeError, UnicodeDecodeError):
-                text, streamed = "", False
+                text, streamed, voice = "", False, None
             if not text:
                 return self._send(400, b'{"error": "text required"}')
             if not speaker.ready:
                 return self._send(503, b'{"error": "still loading the voice"}')
+            if voice and voice not in speaker.voices:
+                return self._send(404, json.dumps({"error": f"no {voice} voice designed yet"}).encode())
             if streamed:
-                return self._stream(text)
+                return self._stream(text, voice)
             try:
-                body = speaker.speak(text)
+                body = speaker.speak(text, voice)
             except Exception as exc:        # a failed reply must not stop the server
                 log(f"could not speak that ({exc!r})")
                 return self._send(500, json.dumps({"error": str(exc)[:200]}).encode())
             self._send(200, body, "audio/wav")
 
-        def _stream(self, text: str):
+        def _stream(self, text: str, voice: str | None = None):
             # Send each piece the moment it exists, as an HTTP "chunk" (its
             # length, then it). The headers wait for the first piece, so a
             # model that fails at once is still an honest 500. One that fails
             # later drops the line without the closing chunk, which the ear
             # sees as cut short.
             begun = False
-            pieces = speaker.stream(text)
+            pieces = speaker.stream(text, voice)
             try:
                 for rate, sound in pieces:
                     if not begun:
@@ -223,11 +246,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     log(f"starting (python {sys.version.split()[0]}, {sys.executable})")
     folder = pathlib.Path(args.home).expanduser() / "voice"
-    clip, about = folder / "keeper.wav", folder / "keeper.json"
-    if not clip.exists() or not about.exists():
-        log(f"no designed voice at {clip}; run voice/design.py first. stopping.")
+    # Every voice designed so far: its clip and the words it says (the
+    # clone needs both), read once here.
+    designed = {}
+    for name in json.loads((HERE / "voices.json").read_text()):
+        clip, about = folder / f"{name}.wav", folder / f"{name}.json"
+        if clip.exists() and about.exists():
+            designed[name] = (str(clip), json.loads(about.read_text())["sample"])
+        else:
+            log(f"no {name} voice designed yet ({clip}); asking for it will be refused")
+    if not designed:
+        log("no designed voice at all; run voice/design.py first. stopping.")
         return 1
-    reference_text = json.loads(about.read_text())["sample"]
 
     speaker = Speaker()
     server = make_server(speaker, args.port)
@@ -239,11 +269,18 @@ def main(argv=None):
         try:
             import engine
             model = engine.load(args.model)
-            speaker.rate = int(model.sample_rate)
-            speaker.pieces = lambda text: engine.clone_pieces(model, text, str(clip), reference_text)
-            speaker.warm()       # the first run is several seconds slower; nobody should wait for it
-            speaker.synthesize = lambda text: engine.clone(model, text, str(clip), reference_text)
-            log(f"ready on 127.0.0.1:{args.port}, cloning from {clip}")
+            # Warm the model up on a speaker of its own first (the first run
+            # is several seconds slower; nobody should wait for it), and only
+            # then hand the voices over, which is what makes /health ready.
+            loaded = Speaker(rate=int(model.sample_rate))
+            for name, (clip, words) in designed.items():
+                # Default arguments pin this voice's clip to its own functions.
+                loaded.add(name, lambda text, clip=clip, words=words: engine.clone(model, text, clip, words),
+                           lambda text, clip=clip, words=words: engine.clone_pieces(model, text, clip, words))
+            loaded.warm()
+            speaker.rate = loaded.rate
+            speaker.voices = loaded.voices
+            log(f"ready on 127.0.0.1:{args.port}, voices: " + ", ".join(designed))
         except Exception as exc:
             log(f"could not load the voice model ({exc!r}); the ear will use the Mac voice")
     threading.Thread(target=load, daemon=True).start()
