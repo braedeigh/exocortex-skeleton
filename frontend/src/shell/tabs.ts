@@ -96,6 +96,8 @@ export const VIEW_META = [
   // directory is a tap away from it. Prompt: "i want the research UI you
   // made to go in the 'research' tab on the dashboard".
   { key: 'research', label: 'Research', icon: '🔎', to: '/research/claims' },
+  // The home's lights, the LIFX app's adjuster for each bulb (features/home).
+  { key: 'home', label: 'Lights', icon: '🏠', to: '/home' },
   { key: 'settings', label: 'Settings', icon: '⚙️', to: '/settings' },
   { key: 'files', label: 'Files', icon: '🗂️', to: '/files' },
   // Notes, Build and Recordings are set down in shed/unvisited-2026-10-10.

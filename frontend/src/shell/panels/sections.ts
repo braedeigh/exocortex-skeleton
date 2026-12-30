@@ -110,6 +110,8 @@ export const ALL_SECTIONS: Section[] = [
   { id: 'ideas', label: 'Ideas', icon: '💡', home: '/ideas', claims: ['/ideas'] },
   { id: 'media', label: 'Media', icon: '🎬', home: '/media', claims: ['/media'] },
   { id: 'inventory', label: 'Inventory', icon: '📦', home: '/inventory', claims: ['/inventory'] },
+  // The home's lights (features/home): one card per bulb, plus Both.
+  { id: 'home', label: 'Lights', icon: '🏠', home: '/home', claims: ['/home'] },
   { id: 'automations', label: 'Automations', icon: '⏰', home: '/automations', claims: ['/automations'] },
   // Ask, the plain claude.ai-style chat (features/ask) — its own app too.
   { id: 'ask', label: 'Ask', icon: '💬', home: '/ask', claims: ['/ask'] },
