@@ -119,6 +119,8 @@ def test_threshold_is_measured_from_the_room_but_never_below_the_floor():
     ("Hiya house lights off", "house", "lights off"),
     ("Okay, house, turn on the living room.", "house", "turn on the living room."),
     ("hi haus", "house", ""),
+    ("High house.", "house", ""),
+    ("High house, can you turn on both of my light bulbs?", "house", "can you turn on both of my light bulbs?"),
     ("Hi, how's it going?", "note", "Hi, how's it going?"),
     ("Hi, how is the house so cold", "note", "Hi, how is the house so cold"),
     ("Hello householders of the world.", "note", "Hello householders of the world."),

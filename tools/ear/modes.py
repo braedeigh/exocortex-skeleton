@@ -50,14 +50,15 @@ class Mode:
 
 
 # The house: "hi house", "hello, house.", "hiya house", "okay house", and
-# "haus" / "hows" where the transcriber writes the word that way. "Hi, how's
+# "haus" where the transcriber writes the word that way. Parakeet often hears
+# "hi" as "high" ("High house."), so that spelling counts too. "Hi, how's
 # it going" must stay a journal thought: "how's" is not one of the spellings,
 # and the name has to end the word.
 HOUSE = Mode(
     kind="house",
     label="House",
     wake=re.compile(
-        r"^\s*(?:hi|hello|hey|hiya|okay|ok)[\s,]+(?:the\s+)?(?:house|haus|hause|houses)\b[\s,.!?:;-]*",
+        r"^\s*(?:hi|high|hai|hello|hey|hiya|okay|ok)[\s,]+(?:the\s+)?(?:house|haus|hause|houses)\b[\s,.!?:;-]*",
         re.IGNORECASE),
     follow_up=20.0,
     exits=re.compile(
