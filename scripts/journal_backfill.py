@@ -70,6 +70,7 @@ session check if they're all correct. Mark them all with whatever time is
 available in there, but many or most will just have the date."
 """
 import argparse
+import difflib
 import json
 import os
 import re
@@ -742,6 +743,16 @@ def audit_day(staged):
                 shorter = min(len(key), len(other_key))
                 if shorter >= 8 and (key in other_key or other_key in key):
                     found.append((card["n"], f"duplicate of #{other['n']}"))
+                    break
+        # A chat card nearly the same as a page card: the Keeper mended a typo
+        # while copying ("tofay" → "today"), so the two never paired.
+        if card["source"] == "chat" and len(key) >= 12:
+            for other in page_cards:
+                other_key = _squashed(other["body"])
+                if (other["source"] == "page" and abs(len(other_key) - len(key)) <= 4
+                        and difflib.SequenceMatcher(None, key, other_key).ratio() >= 0.9
+                        and key != other_key):
+                    found.append((card["n"], f"nearly the same as #{other['n']}"))
                     break
         # A very short fragment: often a line the Keeper cut off a longer one.
         if len(normalized(body)) <= 3 and "[uploaded:" not in body:
