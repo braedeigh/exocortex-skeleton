@@ -1,26 +1,30 @@
 /**
- * WikiIndexPage.tsx — the Wiki page (/wiki): one index of every page the
- * journal has, the way a wiki's contents page works.
+ * WikiIndexPage.tsx — the Wiki page (/wiki), laid out like an encyclopedia.
  *
- * Two kinds of page exist, threads and people, so the page has two lists:
+ * It opens on the Article: a written summary of the owner whose sections link
+ * down into the journal's pages (WikiArticle.tsx). Two more views list every
+ * page there is, the way a wiki's "all pages" does:
  *   - Threads — one collapsible card per life front; inside it, each thread
  *     filed under that front, with the people who appear in it.
  *   - People — everyone A to Z, each with the threads they appear in.
- * A search box narrows both by name. Every name is a link to that thread's or
- * person's own page; nothing on this page edits anything.
+ * A search box narrows the two lists by name. A thread's name leads to its
+ * wiki page (WikiThreadPage.tsx), a person's to their person page; nothing
+ * here edits anything.
  *
  * Touches: wikiIndex.ts (the data and helpers), routes/wiki_index.py (the
- * feed), the thread page (/threads/$slug) and person page (/person/$slug) it
- * links to, CollapsibleCard (the shared open/closed card).
+ * feed), WikiArticle.tsx, WikiThreadPage.tsx (/wiki/$slug), the person page
+ * (/person/$slug), CollapsibleCard (the shared open/closed card).
  *
- * Prompt: "help me decide on a wiki style organization of all of the things in
- * [the journal]" → page types are person and thread, fronts group them →
- * "Build a small index page in the app".
+ * Prompts: "help me decide on a wiki style organization of all of the things
+ * in [the journal]" → "Build a small index page in the app" → "I want it to
+ * be like Wikipedia. A summary of me, and then links to other pages ... All
+ * nested like Wikipedia would be."
  */
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { CollapsibleCard } from '../body/CollapsibleCard';
 import { FRONT_EMOJI } from '../fronts/useFronts';
+import { WikiArticle } from './WikiArticle';
 import {
   allThreads,
   countLabel,
@@ -34,13 +38,15 @@ import {
 } from './wikiIndex';
 import styles from './WikiIndexPage.module.css';
 
-type ListKind = 'threads' | 'people';
+type ViewKind = 'article' | 'threads' | 'people';
+
+const VIEW_LABEL: Record<ViewKind, string> = { article: 'Article', threads: 'Threads', people: 'People' };
 
 /** How many linked names a row shows before the "+N more" button. */
 const LINKS_SHOWN = 5;
 
 export function WikiIndexPage() {
-  const [kind, setKind] = useState<ListKind>('threads');
+  const [kind, setKind] = useState<ViewKind>('article');
   const [search, setSearch] = useState('');
   const { data, isLoading, isError } = useWikiIndex();
 
@@ -51,23 +57,8 @@ export function WikiIndexPage() {
 
   return (
     <div className={styles.page}>
-      <h2 className={styles.title}>Wiki</h2>
-      <p className={styles.lede}>
-        Every page in the journal: {countLabel(threads.length, 'thread')} and{' '}
-        {countLabel(people.length, 'person').replace('persons', 'people')}.
-      </p>
-
-      <input
-        className={styles.search}
-        type="search"
-        placeholder="Find a thread or a person"
-        aria-label="Find a thread or a person"
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-      />
-
       <div className={styles.kindRow}>
-        {(['threads', 'people'] as const).map((option) => (
+        {(['article', 'threads', 'people'] as const).map((option) => (
           <button
             key={option}
             type="button"
@@ -75,15 +66,40 @@ export function WikiIndexPage() {
             aria-pressed={kind === option}
             onClick={() => setKind(option)}
           >
-            {option === 'threads' ? 'Threads' : 'People'}
+            {VIEW_LABEL[option]}
           </button>
         ))}
       </div>
+
+      {kind !== 'article' ? (
+        <>
+          <p className={styles.lede}>
+            Every page in the journal: {countLabel(threads.length, 'thread')} and{' '}
+            {countLabel(people.length, 'person').replace('persons', 'people')}.
+          </p>
+          <input
+            className={styles.search}
+            type="search"
+            placeholder="Find a thread or a person"
+            aria-label="Find a thread or a person"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </>
+      ) : null}
 
       {isLoading ? (
         <div className={styles.empty}>Loading&hellip;</div>
       ) : isError || !data ? (
         <div className={styles.empty}>Sign in to see the index.</div>
+      ) : kind === 'article' ? (
+        data.article ? (
+          <WikiArticle index={data} article={data.article} />
+        ) : (
+          <div className={styles.empty}>
+            No article has been written yet. The Threads and People lists above hold every page.
+          </div>
+        )
       ) : kind === 'threads' ? (
         searching ? (
           // While she is searching, the fronts step aside: matching threads
@@ -127,7 +143,7 @@ function ThreadList({ threads, frontNames }: { threads: WikiThread[]; frontNames
       {threads.map((thread) => (
         <li key={thread.slug} className={styles.row}>
           <div className={styles.rowHead}>
-            <Link className={styles.rowName} to="/threads/$slug" params={{ slug: thread.slug }}>
+            <Link className={styles.rowName} to="/wiki/$slug" params={{ slug: thread.slug }}>
               {thread.name}
             </Link>
             {thread.status && thread.status !== 'active' ? (
@@ -191,7 +207,7 @@ function LinkLine({ links, to }: { links: WikiLink[]; to: 'person' | 'thread' })
             {link.name}
           </Link>
         ) : (
-          <Link key={link.slug} className={styles.link} to="/threads/$slug" params={{ slug: link.slug }}>
+          <Link key={link.slug} className={styles.link} to="/wiki/$slug" params={{ slug: link.slug }}>
             {link.name}
           </Link>
         ),
