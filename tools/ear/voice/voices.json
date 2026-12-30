@@ -4,6 +4,6 @@
     "sample": "Come in, sit down. The kettle's only just boiled, and there's no hurry at all tonight. Tell me what the day was like, and we'll go from there.",
     "language": "English",
     "design_model": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
-    "clone_model": "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16"
+    "clone_model": "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit"
   }
 }

@@ -451,7 +451,7 @@ class Voice:
 
     KEEP_SECONDS = 600.0      # old reply files are deleted after ten minutes
 
-    def __init__(self, home: pathlib.Path, server_url: str | None = None, timeout: float = 12.0,
+    def __init__(self, home: pathlib.Path, server_url: str | None = None, timeout: float = 20.0,
                  mac_voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
         self.folder = home / "voice" / "replies"
         self.server_url = server_url
@@ -581,7 +581,7 @@ class Ear:
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
         self.speaking = None      # the process playing the Keeper's voice (or the Mac's), while it talks
-        self.voice = Voice(home, timeout=getattr(args, "voice_timeout", 12.0),
+        self.voice = Voice(home, timeout=getattr(args, "voice_timeout", 20.0),
                            mac_voice=getattr(args, "keeper_voice", None) or args.voice,
                            rate=getattr(args, "speech_rate", DEFAULT_SPEECH_RATE))
         self.awaiting = 0         # entries the Keeper has and hasn't answered yet
@@ -1516,8 +1516,8 @@ def main(argv=None):
                         help="don't use the Keeper's designed voice (voice/); the Mac voice reads its replies")
     parser.add_argument("--voice-port", type=int, default=int(os.environ.get("EXO_EAR_VOICE_PORT", 8766)),
                         help="the port the Keeper's voice server uses, this machine only (default 8766)")
-    parser.add_argument("--voice-timeout", type=float, default=float(os.environ.get("EXO_EAR_VOICE_TIMEOUT", 12)),
-                        help="seconds to wait for the Keeper's voice before using the Mac voice (default 12)")
+    parser.add_argument("--voice-timeout", type=float, default=float(os.environ.get("EXO_EAR_VOICE_TIMEOUT", 20)),
+                        help="seconds to wait for the Keeper's voice before using the Mac voice (default 20)")
     parser.add_argument("--speech-rate", type=int, default=int(os.environ.get("EXO_EAR_SPEECH_RATE", DEFAULT_SPEECH_RATE)),
                         help=f"how fast replies are spoken and played on screen, words a minute (default {DEFAULT_SPEECH_RATE})")
     parser.add_argument("--no-sounds", dest="sounds", action="store_false",

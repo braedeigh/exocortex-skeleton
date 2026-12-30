@@ -51,7 +51,7 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 
 - **Only the Keeper has a voice.** `Ear.speak(..., speaker="keeper")` (only
   `await_reply`'s real reply) renders through `Voice`: POST to `serve.py`
-  with `--voice-timeout` (12 s), else `say -o <file>.wav`, else plain `say`.
+  with `--voice-timeout` (20 s), else `say -o <file>.wav`, else plain `say`.
   Each fallback logs `keeper voice: … using the Mac voice instead` and why.
   The sound plays with `afplay`; `self.speaking` is that process, so the ear
   is deaf only while it plays. The page gets `words_per_minute` from the
