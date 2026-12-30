@@ -25,7 +25,9 @@ dir. Its shape:
        {"title": "Sunday", "files": ["SUNDAY.md"], "weekday": "sunday"}
      ]}
 
-  - `files` — named files, read from disk as they are.
+  - `files` — named files, read from disk as they are. With `"heading":
+    "At a glance"`, only that `## ` section of each file is loaded (up to the
+    next `## ` heading), with a line naming the file the rest is in.
   - `dir` + `glob` + `last` — the newest N files of a folder. With
     `"source": "database"` the folder is first copied into the `journal_pages`
     table (pagestore.py) and the pages are loaded from there; the files stay
@@ -33,10 +35,10 @@ dir. Its shape:
   - `"journal": true` — the journal, each stretch of time held exactly once
     (the rule is `journal_coverage()` below; docs/keeper-boot.md says why).
     This week and last week come card by card. Each earlier week comes as
-    its weekly summary, `weeklies` of them, and a week whose summary hasn't
-    been written yet stays as its days until it is. Behind the weeklies, up
-    to `months` short monthly paragraphs, for months wholly older than the
-    oldest week held. A size limit never cuts days out: past `warn_chars`
+    its weekly summary, at least `weeklies` of them and on back to the 1st of
+    the month the oldest falls in; a week whose summary hasn't been written
+    yet stays as its days until it is. Behind that 1st, up to `months` short
+    monthly paragraphs, one per month. A size limit never cuts days out: past `warn_chars`
     the package says so instead. If the database can't be read, the section
     falls back to the newest `last` day files.
   - `"cards": true` — the older rule: recent days from the cards, newest
@@ -186,15 +188,36 @@ def _cut(text, max_chars, path):
     return text.rstrip()
 
 
-def render_file(path, max_chars):
+def _heading_block(text, heading):
+    """The `## heading` section of a markdown text, heading line included, up
+    to the next `## ` heading. None when the file has no such heading."""
+    lines, taking, block = text.splitlines(), False, []
+    for line in lines:
+        if line.startswith("## "):
+            if taking:
+                break
+            taking = line[3:].strip().lower() == heading.strip().lower()
+        if taking:
+            block.append(line)
+    return "\n".join(block) if block else None
+
+
+def render_file(path, max_chars, heading=None):
     """One file as a headed block, cut at max_chars with a note saying where
-    the rest is."""
+    the rest is. With `heading`, only that section of the file."""
     if not path.is_file():
         return f"### {path}\n\n*(missing — nothing at this path)*\n"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as e:
         return f"### {path}\n\n*(unreadable: {e})*\n"
+    if heading:
+        # One section of a longer file: say where the rest is.
+        block = _heading_block(text, heading)
+        if block is None:
+            return f"### {path}\n\n*(no \"{heading}\" section in this file)*\n"
+        return (f"### {path} — its \"{heading}\" section; the rest of the file is"
+                f" there to read\n\n{_cut(block, max_chars, path)}\n")
     return f"### {path}\n\n{_cut(text, max_chars, path)}\n"
 
 
@@ -325,9 +348,10 @@ def journal_coverage(today, summarised, earliest, weeklies=4, months=6):
     The rule, one week at a time: this week and last week are always days.
     Walking back from there, a week with a summary is held as that summary,
     and a week without one stays as its days, until `weeklies` summaries are
-    held (or the journal's start, or MOST_WEEKS, is reached). Weeks run Monday
-    to Sunday, as the weekly summaries do. Behind the oldest week held come up
-    to `months` months, each wholly older than that week. Nothing older loads.
+    held (or the journal's start, or MOST_WEEKS, is reached); then on back,
+    the same way, to the week holding the 1st of the month the oldest one is
+    in. Weeks run Monday to Sunday, as the weekly summaries do. Behind that
+    1st come up to `months` months, each wholly before it. Nothing older loads.
 
     Every week appears once, as one kind, so no day is held twice and none is
     skipped between the oldest week held and today."""
@@ -343,12 +367,22 @@ def journal_coverage(today, summarised, earliest, weeklies=4, months=6):
         else:
             units.append(("days", monday))
         monday -= timedelta(days=7)
+    # Reach back to the 1st of the month the oldest week falls in, so the
+    # months behind begin where the weeks end and no stretch between them is
+    # left out (Bradie, 2026-12-30: "Load extra weeklies back to the 1st of
+    # that month"). Up to four more weeks, held the same way. Weeks don't line
+    # up with months, so the week holding the 1st can also hold the last few
+    # days of the month before, which that month's paragraph covers too.
+    boundary = units[-1][1].replace(day=1)
+    while units[-1][1] > boundary and len(units) < MOST_WEEKS \
+            and monday + timedelta(days=6) >= earliest:
+        units.append(("week" if monday in summarised else "days", monday))
+        monday -= timedelta(days=7)
     units.reverse()
-    oldest = units[0][1]
-    # The months: each wholly before the oldest week held, newest first, and
-    # none from before the journal began.
+    # The months: each wholly before that 1st, newest first, and none from
+    # before the journal began.
     keys = []
-    cursor = oldest.replace(day=1) - timedelta(days=1)   # last day of the month before
+    cursor = boundary - timedelta(days=1)   # last day of the month before
     while len(keys) < months and _month_end(_month_key(cursor)) >= earliest:
         keys.append(_month_key(cursor))
         cursor = cursor.replace(day=1) - timedelta(days=1)
@@ -501,7 +535,8 @@ def build_package(today=None):
             parts.append(f"*(couldn't load this from the database: {e} — the files"
                          f" are below instead)*\n")
         if not blocks:
-            blocks = [render_file(path, max_chars) for path in section_files(section, root)]
+            blocks = [render_file(path, max_chars, section.get("heading"))
+                      for path in section_files(section, root)]
         parts.extend(blocks)
     # Coming up goes last: it's the part that changes every day.
     try:

@@ -511,7 +511,34 @@ def _session_settings(config, tools):
             "hooks": [{"type": "command", "command": f"{sys.executable} {mention}",
                        "timeout": 15}],
         })
+    # Don't load a CLAUDE.md twice: one the boot package already carries in
+    # the system prompt is excluded from Claude Code's own loading, which would
+    # otherwise read it again (as nested memory) the first time the agent
+    # touches a file in its folder. Measured on the Keeper: the manifest came
+    # in a second time when it wrote the diary, about 25 KB for the rest of
+    # the day. `claudeMdExcludes` takes absolute paths.
+    carried = _boot_carried_claude_md(config.get("system_prompt_file"))
+    if carried:
+        settings["claudeMdExcludes"] = carried
     return settings
+
+
+def _boot_carried_claude_md(prompt_file):
+    """The CLAUDE.md files a boot package holds whole: its `### /abs/path`
+    block headings that name a CLAUDE.md (scripts/boot_context.py writes one
+    per file it loads; a file loaded only in part has words after the path and
+    is not counted). [] for any other system prompt file, or none."""
+    if not prompt_file:
+        return []
+    path = Path(prompt_file)
+    if path.parent != _chats_dir() / "boot":
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return sorted({line[4:].strip() for line in lines
+                   if line.startswith("### /") and line.strip().endswith("/CLAUDE.md")})
 
 
 # --- LEGACY: bot lookups, kept only for the legacy per-bot alias routes ------

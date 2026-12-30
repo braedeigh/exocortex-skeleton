@@ -242,8 +242,8 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
     boundary, and a week whose summary is written a week late — and read the
     package the way the Keeper would: which days it holds card by card, which
     weeks as summaries, which months as paragraphs. Every day from the oldest
-    week held to today must be held exactly once, and every month loaded must
-    lie wholly before that."""
+    week held to today must be held exactly once, and the months loaded must
+    end where the weeks begin, with nothing left out between."""
     import re as regex
     from datetime import timedelta
 
@@ -298,10 +298,15 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
         days = [d for d, kinds in held.items() if kinds == ["day"]
                 and date.fromisoformat(d) >= this_monday - timedelta(days=7)]
         assert len(days) == wake.weekday() + 8
-        assert len(regex.findall(r"marker-week ", out)) == 4
-        # Months: only paragraphs that exist, each wholly before the oldest week.
-        for key in regex.findall(r"marker-month (\S+)", out):
-            assert boot_context._month_end(key) < oldest
+        assert len(regex.findall(r"marker-week ", out)) >= 4
+        # The weeks reach back to a 1st of the month, and the months behind
+        # start right there: no stretch between them is left out.
+        assert oldest.day == 1 or (oldest + timedelta(days=6)).month != oldest.month
+        months = regex.findall(r"marker-month (\S+)", out)
+        for key in months:
+            assert boot_context._month_end(key) < oldest + timedelta(days=7)
+        if months:
+            assert boot_context._month_end(max(months)) >= oldest - timedelta(days=1)
         if "marker-day 2026-11-16" in out and wake >= date(2026, 12, 1):
             saw_late_as_days = True
         if "marker-week 2026-11-16" in out:
@@ -323,3 +328,31 @@ def test_a_missing_monthly_paragraph_is_named_and_does_not_stop_the_wake(vault, 
     out, cards = boot_context.build_package(date(2026, 12, 30))
     assert "yesterday" in out and "no monthly paragraph yet for" in out
     assert [card["id"] for card in cards] == ["2026-12-29.0900b"]
+
+
+def test_a_heading_loads_only_that_section_of_a_file(vault, data_dir):
+    (vault / "me.md").write_text("Lead paragraph.\n\n## At a glance\n\nBorn: 1997.\n\n"
+                                 "## Background\n\nA long story.\n")
+    _manifest(data_dir, {"sections": [{"files": ["me.md"], "heading": "At a glance"}]})
+    out = boot_context.build(date(2026, 9, 25))
+    assert "Born: 1997." in out and "A long story" not in out and "Lead paragraph" not in out
+
+
+def test_a_claude_md_the_boot_carries_is_not_loaded_again_by_claude_code(vault, data_dir):
+    """The Keeper's manifest is in its boot package; Claude Code must be told
+    not to load the same file a second time when the Keeper works in its
+    folder. A file the package holds only one section of is not excluded."""
+    from routes import observatory
+    (vault / "CLAUDE.md").write_text("the manifest")
+    (vault / "me.md").write_text("## At a glance\n\nBorn: 1997.\n")
+    (vault / "sub").mkdir()
+    (vault / "sub" / "CLAUDE.md").write_text("## Top\n\nonly part of it\n")
+    _manifest(data_dir, {"sections": [{"files": ["CLAUDE.md"]},
+                                      {"files": ["sub/CLAUDE.md"], "heading": "Top"}]})
+    (data_dir / "bot_chats").mkdir(exist_ok=True)
+    boot = observatory.attach_boot_package("conv-9")
+    settings = observatory._session_settings(
+        {"system_prompt_file": boot, "guard_docs": False, "act_gate": False}, ["Read"])
+    assert settings["claudeMdExcludes"] == [str((vault / "CLAUDE.md").resolve())]
+    assert "claudeMdExcludes" not in observatory._session_settings(
+        {"guard_docs": False, "act_gate": False}, ["Read"])
