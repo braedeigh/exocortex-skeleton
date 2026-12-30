@@ -285,7 +285,14 @@ export function JournalPage() {
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   const bundle = dayQuery.data;
-  const mode = bundle ? resolveDayMode(bundle) : null;
+  // A day from before the cards opens on its copied cards; "The hand-written
+  // page" swaps in the page itself (the source) until she switches back or
+  // goes to another day.
+  const [pageShownFor, setPageShownFor] = useState<string | null>(null);
+  const pageKept = Boolean(bundle?.cards.page_kept);
+  const showingPage = pageKept && pageShownFor === currentDate;
+  const dayMode = bundle ? resolveDayMode(bundle) : null;
+  const mode = showingPage ? 'blob' : dayMode;
 
   function openCalendar() {
     if (currentDate) {
@@ -479,7 +486,20 @@ export function JournalPage() {
                   </button>
                 ) : null}
               </div>
-            ) : mode === 'blob' ? (
+            ) : null}
+
+            {pageKept ? (
+              <button
+                type="button"
+                className={styles.pageToggle}
+                onClick={() => setPageShownFor(showingPage ? null : currentDate)}
+                data-track="day-page-toggle"
+              >
+                {showingPage ? 'Back to the cards' : 'The hand-written page'}
+              </button>
+            ) : null}
+
+            {mode === 'blob' ? (
               <BlobEditor
                 key={currentDate}
                 initialContent={bundle.journal.content}
@@ -530,14 +550,18 @@ export function JournalPage() {
                   }
                 }}
                 addSaving={addCard.isPending}
-                onComposeSave={async (body) => {
-                  try {
-                    await addCard.mutateAsync({ position: 'bottom', body });
-                    return true;
-                  } catch {
-                    return false;
-                  }
-                }}
+                onComposeSave={
+                  pageKept
+                    ? undefined
+                    : async (body) => {
+                        try {
+                          await addCard.mutateAsync({ position: 'bottom', body });
+                          return true;
+                        } catch {
+                          return false;
+                        }
+                      }
+                }
                 onBottomActiveChange={setBottomComposerActive}
               />
             ) : null}

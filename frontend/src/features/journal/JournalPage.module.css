@@ -56,6 +56,22 @@
   cursor: pointer;
 }
 
+/* "The hand-written page" / "Back to the cards" — on a day from before the
+   cards, switches between its copied cards and the page they came from. */
+.pageToggle {
+  display: block;
+  min-height: var(--tap-target);
+  margin: var(--space-2) 0 var(--space-3) auto;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-base);
+  font-family: inherit;
+  cursor: pointer;
+}
+
 .startDay:disabled {
   opacity: 0.5;
   cursor: default;

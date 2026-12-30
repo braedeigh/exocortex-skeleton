@@ -62,7 +62,10 @@ export interface CardStreamProps {
   addSaving: boolean;
   /** Resolves true on a successful save; the composer clears its draft on
    * success. New notes always append to the end of the day. */
-  onComposeSave: (body: string) => Promise<boolean>;
+  /** Saves a new entry from the bottom box. Absent on a day from before the
+   * cards: nothing new is added to a past day (a note on a card goes on
+   * today's page instead), so the box isn't shown. */
+  onComposeSave?: (body: string) => Promise<boolean>;
   /** The bottom composer is always mounted, so polling can't key off a
    * "composing" flag — fires whenever its focused-or-has-draft state
    * changes so the parent can fold it into the same pause condition. */
@@ -345,7 +348,9 @@ export function CardStream({
           </div>
         ),
       )}
-      <BottomComposer saving={addSaving} onSave={onComposeSave} onActiveChange={onBottomActiveChange} />
+      {onComposeSave ? (
+        <BottomComposer saving={addSaving} onSave={onComposeSave} onActiveChange={onBottomActiveChange} />
+      ) : null}
     </div>
   );
 }

@@ -405,12 +405,19 @@ def register(app):
             for c in day_cards:
                 c["notes"] = notes.get(c["id"], [])
             edits = _edits_made_on(conn, date)
+            # A day from before the cards whose lines were copied into cards
+            # (scripts/journal_backfill.py): the journal shows its cards, and
+            # its hand-written page stays one tap away as the source.
+            page_kept = date < CARDS_CUTOVER and conn.execute(
+                "SELECT 1 FROM cards WHERE day = ? AND door LIKE ? LIMIT 1",
+                (date, stream.BACKFILL_DOOR + "%")).fetchone() is not None
         finally:
             conn.close()
         from routes.streaks import retirements_for
         return jsonify({
             "date": date,
             "editable": date >= CARDS_CUTOVER,
+            "page_kept": page_kept,
             "cards": day_cards,
             "counters": _counter_tags(),
             # Titles for the sessions this day's cards were pulled out of —

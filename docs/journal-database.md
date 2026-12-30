@@ -485,9 +485,10 @@ and the agents' readers say `about …` / `(date only)` (`scripts/journal_cards.
 
 **The pages stay the source.** A day holding any `backfill…` card, live or
 deleted, is never re-rendered, never removed when its last card goes, and never
-reported as drifted (`stream.page_is_source`). The journal tab keeps showing those
-days as their hand-written pages (they are before `CARDS_CUTOVER`); the cards show
-in search, thread pages, the name packs and the nightly filing.
+reported as drifted (`stream.page_is_source`). The journal tab opens such a day on
+its cards (the day GET says `page_kept`), with a "The hand-written page" button that
+swaps in the page itself; nothing new can be added to the day (a later thought is a
+note, on today's page). Her answer, 2026-12-29: "Show the cards".
 
 **Measured at staging (2026-12-29):** chats on this machine begin 2026-05-10, so
 Feb 27 to May 9 come from the pages alone. 118 days, 3,944 cards: 1,700 exact,

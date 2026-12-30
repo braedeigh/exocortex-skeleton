@@ -93,6 +93,10 @@ export interface CardsMetaResponse {
 export interface CardsResponse {
   date: string;
   editable: boolean;
+  /** A day from before the cards whose lines were copied into cards
+   * (scripts/journal_backfill.py): it opens on its cards, and its
+   * hand-written page is kept as the source, one tap away. */
+  page_kept?: boolean;
   cards: Card[];
   /**
    * Day-counter tag -> chip info (routes/cards.py _counter_tags): a card
@@ -411,14 +415,15 @@ export type DayMode = 'cards' | 'blob' | 'empty';
 
 /**
  * Decide how a day should render, per the spec:
- *  - card-stream mode: editable && cards.length > 0
+ *  - card-stream mode: editable && cards.length > 0, or a day from before
+ *    the cards whose lines were copied into cards (page_kept)
  *  - empty post-cutover day: editable && cards.length === 0 && !content
  *  - markdown-blob mode: everything else (pre-cutover, or a cutover day
  *    that somehow has content but no cards)
  */
 export function resolveDayMode(bundle: JournalDayBundle): DayMode {
   const { journal, cards } = bundle;
-  if (cards.editable && cards.cards.length > 0) return 'cards';
+  if ((cards.editable || cards.page_kept) && cards.cards.length > 0) return 'cards';
   if (cards.editable && cards.cards.length === 0 && !journal.content.trim()) return 'empty';
   return 'blob';
 }
