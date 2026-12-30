@@ -226,3 +226,100 @@ def test_what_the_wake_loaded_is_not_loaded_again_when_she_names_someone(
     conn.close()
     assert [tuple(row) for row in rows] == [
         ("boot", None, "loaded", 6, 0), ("mention", "sam", "loaded", 1, 1)]
+
+
+# --- The journal, each week held once ------------------------------------------
+
+def _journal_manifest(data_dir):
+    _manifest(data_dir, {"sections": [
+        {"title": "Journal", "journal": True, "weekly_dir": "Journal/Weekly", "weeklies": 4,
+         "monthly_dir": "Journal/Monthly", "months": 6,
+         "dir": "Journal/Daily", "glob": "*.md", "last": 14}]})
+
+
+def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, data_dir):
+    """Walk every 3 AM wake across six weeks — Mondays, Sundays, a month
+    boundary, and a week whose summary is written a week late — and read the
+    package the way the Keeper would: which days it holds card by card, which
+    weeks as summaries, which months as paragraphs. Every day from the oldest
+    week held to today must be held exactly once, and every month loaded must
+    lie wholly before that."""
+    import re as regex
+    from datetime import timedelta
+
+    import sqlstore
+
+    start, end = date(2026, 9, 1), date(2026, 12, 13)
+    conn = sqlstore.open_db()
+    day = start
+    while day <= end:
+        _card(conn, f"{day.isoformat()}.0900b", f"marker-day {day.isoformat()}")
+        day += timedelta(days=1)
+    conn.commit()
+    conn.close()
+    weekly, monthly = vault / "Journal" / "Weekly", vault / "Journal" / "Monthly"
+    weekly.mkdir()
+    monthly.mkdir()
+    for key in ("2026-08", "2026-09", "2026-10"):   # no paragraph for November yet
+        (monthly / f"{key}.md").write_text(f"marker-month {key}")
+    late_week = date(2026, 11, 16)                    # its summary lands Dec 7, not Nov 23
+    _journal_manifest(data_dir)
+
+    def write_weeklies_due_by(wake):
+        """A week's summary is written the Monday after it, after the wake (as
+        the housekeeper does at 4 AM) — except the late one, two weeks on."""
+        monday = date(2026, 8, 31)
+        while monday + timedelta(days=7) < wake:
+            due = monday + timedelta(days=21 if monday == late_week else 7)
+            year, week, _ = monday.isocalendar()
+            if due < wake:
+                (weekly / f"{year}-W{week:02d}.md").write_text(f"marker-week {monday.isoformat()}")
+            monday += timedelta(days=7)
+
+    wake = date(2026, 11, 2)
+    saw_late_as_days = saw_late_as_week = False
+    while wake <= end:
+        write_weeklies_due_by(wake)
+        out, cards = boot_context.build_package(wake)
+        held = {}
+        for found in regex.findall(r"marker-day (\S+)", out):
+            held.setdefault(found, []).append("day")
+        for found in regex.findall(r"marker-week (\S+)", out):
+            monday = date.fromisoformat(found)
+            for offset in range(7):
+                held.setdefault((monday + timedelta(days=offset)).isoformat(), []).append("week")
+        oldest = date.fromisoformat(min(held))
+        expected = [(oldest + timedelta(days=n)).isoformat()
+                    for n in range((wake - oldest).days + 1)]
+        assert sorted(held) == expected, f"wake {wake}: a hole in what is held"
+        assert all(len(kinds) == 1 for kinds in held.values()), f"wake {wake}: a day held twice"
+        # This week and last week are always days: 8 on a Monday, 14 on a Sunday.
+        this_monday = wake - timedelta(days=wake.weekday())
+        days = [d for d, kinds in held.items() if kinds == ["day"]
+                and date.fromisoformat(d) >= this_monday - timedelta(days=7)]
+        assert len(days) == wake.weekday() + 8
+        assert len(regex.findall(r"marker-week ", out)) == 4
+        # Months: only paragraphs that exist, each wholly before the oldest week.
+        for key in regex.findall(r"marker-month (\S+)", out):
+            assert boot_context._month_end(key) < oldest
+        if "marker-day 2026-11-16" in out and wake >= date(2026, 12, 1):
+            saw_late_as_days = True
+        if "marker-week 2026-11-16" in out:
+            saw_late_as_week = True
+        assert len(cards) == len([k for k in held.values() if k == ["day"]])
+        wake += timedelta(days=1)
+    # The late week was held as days until its summary arrived, then switched.
+    assert saw_late_as_days and saw_late_as_week
+
+
+def test_a_missing_monthly_paragraph_is_named_and_does_not_stop_the_wake(vault, data_dir):
+    import sqlstore
+    conn = sqlstore.open_db()
+    _card(conn, "2026-06-02.0900b", "the first day of the journal")
+    _card(conn, "2026-12-29.0900b", "yesterday")
+    conn.commit()
+    conn.close()
+    _journal_manifest(data_dir)
+    out, cards = boot_context.build_package(date(2026, 12, 30))
+    assert "yesterday" in out and "no monthly paragraph yet for" in out
+    assert [card["id"] for card in cards] == ["2026-12-29.0900b"]

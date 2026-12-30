@@ -4,7 +4,9 @@ name: Card files
 kind: data
 parent: data
 fingerprint: 
-written: 2026-10-04
+written: 2026-12-30
 ---
 
-One markdown file per thing said, in the owner's vault. Each card holds the words, who said them, the time, and its tags. The pool only grows. These files are the record of the journal.
+The journal's cards, one row each in the database since 2026-11-16. Each card holds the words, who said them, when, and how it came in. Tags and links are rows of their own. The pool only grows, and a card locks 24 hours after it is saved.
+
+A copy of each card is still written as a file in the vault. The copies are never read back.

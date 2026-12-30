@@ -11,17 +11,17 @@ standing rules first, then the recent journal, then a generated **Coming up**
 section last — and prints the lot. `/journalstart` (and the 3 AM rollover) put
 that output straight into the Keeper's first prompt.
 
-**Three kinds of section.** The manifest is `keeper_boot.json` in the data
+**Four kinds of section.** The manifest is `keeper_boot.json` in the data
 dir. Its shape:
 
     {"root": "../content",            # optional; where paths start (relative
                                       #   to the data dir). Default: CONTENT_DIR
      "sections": [
        {"title": "How to be", "files": ["CLAUDE.md", "PROTOCOLS.md"]},
-       {"title": "Recent weeks", "dir": "Journal/Weekly", "glob": "*.md",
-        "last": 4, "source": "database"},
-       {"title": "Recent days", "cards": true, "budget_chars": 60000,
-        "min_days": 3, "dir": "Journal/Daily", "glob": "*.md", "last": 7},
+       {"title": "The journal", "journal": true,
+        "weekly_dir": "Journal/Weekly", "weeklies": 4,
+        "monthly_dir": "Journal/Monthly", "months": 6,
+        "warn_chars": 150000, "dir": "Journal/Daily", "glob": "*.md", "last": 14},
        {"title": "Sunday", "files": ["SUNDAY.md"], "weekday": "sunday"}
      ]}
 
@@ -30,18 +30,22 @@ dir. Its shape:
     `"source": "database"` the folder is first copied into the `journal_pages`
     table (pagestore.py) and the pages are loaded from there; the files stay
     the truth and whatever writes them keeps writing them.
-  - `"cards": true` — the recent journal days, built from the journal cards in
-    exo.db (`cards`), newest days first until `budget_chars` is used up, never
-    fewer than `min_days`. Each day is laid out exactly like its day file (the
-    same renderer, tools/stream/stream.py) with one addition: every line
-    carries its card id. If the database can't be read, the section falls
-    back to its `dir` + `glob` + `last` day files.
+  - `"journal": true` — the journal, each stretch of time held exactly once
+    (the rule is `journal_coverage()` below; docs/keeper-boot.md says why).
+    This week and last week come card by card. Each earlier week comes as
+    its weekly summary, `weeklies` of them, and a week whose summary hasn't
+    been written yet stays as its days until it is. Behind the weeklies, up
+    to `months` short monthly paragraphs, for months wholly older than the
+    oldest week held. A size limit never cuts days out: past `warn_chars`
+    the package says so instead. If the database can't be read, the section
+    falls back to the newest `last` day files.
+  - `"cards": true` — the older rule: recent days from the cards, newest
+    first until `budget_chars` is used up, never fewer than `min_days`. It
+    knows nothing about weeklies, so beside a weeklies section it holds some
+    weeks twice; kept for manifests that still name it.
 
-**Why cards.** A card id is what lets the rest of the session avoid loading
-the same thing twice. `build_package()` returns the ids it loaded beside the
-text; the caller (routes/observatory.py `attach_boot_package`) writes them to
-the session's record (loadrecord.py), and the context-on-mention hook
-(tools/mention_context.py) skips anything on that record.
+Each day is laid out exactly like its day file (the same renderer,
+tools/stream/stream.py) with one addition: every line carries its card id.
 
 No manifest → a default list that matches a fresh install's content scaffold,
 so the skeleton works out of the box and carries nothing personal.
@@ -60,13 +64,18 @@ files, I automatically inject them into the prompt from my records, either
 from the sql or the markdown." / "Tell the keeper they can read more stuff
 beyond the boundary of the injection." / "I'm wanting to load you from the
 database instead, so that I can load more context that doesn't overlap."
+/ "Each week counts once: this week and last week as days, every earlier week
+as its weekly summary, never both, never neither. A week switches to its
+summary only once the summary exists. Behind the weeklies, a short paragraph
+per month, back six months."
 """
 import argparse
 import json
 import os
+import re
 import sys
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -81,6 +90,13 @@ DEFAULT_CARD_BUDGET = 60000
 DEFAULT_MIN_DAYS = 3
 # However large the budget, a cards section never looks further back than this.
 MOST_DAYS = 120
+# However many weekly summaries are missing, a journal section never holds
+# more than this many weeks back as days or summaries.
+MOST_WEEKS = 26
+# Past this much text a journal section says it is large (it never cuts).
+DEFAULT_WARN_CHARS = 150000
+WEEKLY_NAME = re.compile(r"^(\d{4})-W(\d{2})\.md$")
+MONTHLY_NAME = re.compile(r"^(\d{4})-(\d{2})\.md$")
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday",
             "saturday", "sunday")
 
@@ -88,10 +104,9 @@ WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday",
 DEFAULT_MANIFEST = {
     "sections": [
         {"title": "How to be", "files": ["CLAUDE.md"]},
-        {"title": "Recent weeks", "dir": "Journal/Weekly", "glob": "*.md", "last": 2,
-         "source": "database"},
-        {"title": "Recent days", "cards": True,
-         "dir": "Journal/Daily", "glob": "*.md", "last": 5},
+        {"title": "The journal", "journal": True, "weekly_dir": "Journal/Weekly",
+         "weeklies": 2, "monthly_dir": "Journal/Monthly", "months": 6,
+         "dir": "Journal/Daily", "glob": "*.md", "last": 14},
         {"title": "Your last diary entries", "dir": "keeper-diary", "glob": "[0-9]*.md",
          "last": 2, "source": "database"},
     ],
@@ -219,8 +234,39 @@ def _journal_engine(root):
             os.environ.pop("TULKU_STREAM_ROOT", None)
 
 
+def _render_card_days(conn, root, days):
+    """Render each of `days` (ISO strings) from its cards, the way its day
+    file looks plus card ids. Returns [(text, cards)] for the days that have
+    any cards, in the order given."""
+    rendered = []
+    with _journal_engine(root) as stream:
+        for day in days:
+            rows = conn.execute(
+                # reply_to lives in card_links now (an `answers` link).
+                "SELECT id, who, said_at, (SELECT to_card FROM card_links l WHERE"
+                " l.from_card = cards.id AND l.kind = 'answers' LIMIT 1),"
+                " kind, refs, session, body FROM cards"
+                " WHERE day = ? AND deleted_at IS NULL", (day,)).fetchall()
+            day_cards = [stream.Card(
+                id=row[0], who=row[1], ts=row[2], reply_to=row[3],
+                kind=row[4] or "line", refs=json.loads(row[5] or "[]"),
+                session=row[6], body=row[7] or "") for row in rows]
+            text = stream.render_day_text(day, day_cards, with_ids=True)
+            if text:
+                rendered.append((text, day_cards))
+    return rendered
+
+
+def _card_list(rendered):
+    """The cards of rendered days as [{"id", "who", "body"}] — what goes on the
+    session's load record."""
+    return [{"id": card.id, "who": card.who, "body": card.body}
+            for _, day_cards in rendered for card in day_cards]
+
+
 def card_days(section, root, today):
-    """The recent journal days, built from the cards in the database.
+    """The recent journal days, built from the cards in the database (the
+    older `cards: true` rule).
 
     Returns (blocks, cards): the text blocks to print, and the cards they hold
     as [{"id", "who", "body"}]. Walks back from today one day at a time and
@@ -241,32 +287,176 @@ def card_days(section, root, today):
             " AND day <= ? ORDER BY day DESC LIMIT ?",
             (today.isoformat(), MOST_DAYS))]
         chosen, used = [], 0
-        with _journal_engine(root) as stream:
-            for day in days:
-                rows = conn.execute(
-                    # reply_to lives in card_links now (an `answers` link).
-                    "SELECT id, who, said_at, (SELECT to_card FROM card_links l WHERE"
-                    " l.from_card = cards.id AND l.kind = 'answers' LIMIT 1),"
-                    " kind, refs, session, body FROM cards"
-                    " WHERE day = ? AND deleted_at IS NULL", (day,)).fetchall()
-                day_cards = [stream.Card(
-                    id=row[0], who=row[1], ts=row[2], reply_to=row[3],
-                    kind=row[4] or "line", refs=json.loads(row[5] or "[]"),
-                    session=row[6], body=row[7] or "") for row in rows]
-                text = stream.render_day_text(day, day_cards, with_ids=True)
-                if not text:
-                    continue
-                if len(chosen) >= least and used + len(text) > budget:
-                    break
-                chosen.append((text, day_cards))
-                used += len(text)
+        for text, day_cards in _render_card_days(conn, root, days):
+            if len(chosen) >= least and used + len(text) > budget:
+                break
+            chosen.append((text, day_cards))
+            used += len(text)
     finally:
         conn.close()
     chosen.reverse()        # reading order: oldest day first
-    blocks = [text.rstrip() + "\n" for text, _ in chosen]
-    cards = [{"id": card.id, "who": card.who, "body": card.body}
-             for _, day_cards in chosen for card in day_cards]
-    return blocks, cards
+    return [text.rstrip() + "\n" for text, _ in chosen], _card_list(chosen)
+
+
+# --- The journal, each stretch of time held once ------------------------------
+
+def _monday(day):
+    return day - timedelta(days=day.weekday())
+
+
+def _month_key(day):
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def _month_end(key):
+    year, month = int(key[:4]), int(key[5:])
+    first_of_next = date(year + (month == 12), month % 12 + 1, 1)
+    return first_of_next - timedelta(days=1)
+
+
+def journal_coverage(today, summarised, earliest, weeklies=4, months=6):
+    """Decide how each stretch of the journal is held at a wake.
+
+    `summarised` is the set of Mondays whose week has a weekly summary;
+    `earliest` is the first day the journal has anything for. Returns
+    {"units": [("days", monday) | ("week", monday)] oldest first, "months":
+    ["YYYY-MM", …] oldest first}.
+
+    The rule, one week at a time: this week and last week are always days.
+    Walking back from there, a week with a summary is held as that summary,
+    and a week without one stays as its days, until `weeklies` summaries are
+    held (or the journal's start, or MOST_WEEKS, is reached). Weeks run Monday
+    to Sunday, as the weekly summaries do. Behind the oldest week held come up
+    to `months` months, each wholly older than that week. Nothing older loads.
+
+    Every week appears once, as one kind, so no day is held twice and none is
+    skipped between the oldest week held and today."""
+    this_monday = _monday(today)
+    units = [("days", this_monday), ("days", this_monday - timedelta(days=7))]
+    held = 0
+    monday = this_monday - timedelta(days=14)
+    while held < weeklies and len(units) < MOST_WEEKS \
+            and monday + timedelta(days=6) >= earliest:
+        if monday in summarised:
+            units.append(("week", monday))
+            held += 1
+        else:
+            units.append(("days", monday))
+        monday -= timedelta(days=7)
+    units.reverse()
+    oldest = units[0][1]
+    # The months: each wholly before the oldest week held, newest first, and
+    # none from before the journal began.
+    keys = []
+    cursor = oldest.replace(day=1) - timedelta(days=1)   # last day of the month before
+    while len(keys) < months and _month_end(_month_key(cursor)) >= earliest:
+        keys.append(_month_key(cursor))
+        cursor = cursor.replace(day=1) - timedelta(days=1)
+    keys.reverse()
+    return {"units": units, "months": keys}
+
+
+def _pages(root, folder, glob):
+    """A folder's pages as {name: (path, body)}: through the database (the
+    folder is copied into `journal_pages` first, so a page written a minute
+    ago is there), or straight from the files if the database can't be read."""
+    try:
+        pagestore.sync_folder(root, folder, glob)
+        return {page["name"]: (root / page["path"], page["body"])
+                for page in pagestore.newest(folder, glob)}
+    except Exception:
+        pages = {}
+        for path in sorted((root / folder).glob(glob)):
+            if path.is_file():
+                try:
+                    pages[path.name] = (path, path.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
+        return pages
+
+
+def journal_section(section, root, today):
+    """The journal, each stretch held once (see journal_coverage). Returns
+    (blocks, cards, notes): text blocks in reading order (months, then weeks
+    and days oldest first), the cards they hold, and plain notes for the
+    package and the log (what was missing, whether it's large)."""
+    import sqlstore
+
+    weekly_dir = section.get("weekly_dir", "Journal/Weekly")
+    monthly_dir = section.get("monthly_dir", "Journal/Monthly")
+    max_chars = section.get("max_chars") or DEFAULT_MAX_CHARS
+    warn_chars = section.get("warn_chars") or DEFAULT_WARN_CHARS
+    weekly_pages, summarised = _pages(root, weekly_dir, "*.md"), {}
+    for name, page in weekly_pages.items():
+        match = WEEKLY_NAME.match(name)
+        if match:
+            try:
+                summarised[date.fromisocalendar(int(match[1]), int(match[2]), 1)] = page
+            except ValueError:
+                continue
+    monthly_pages = {name[:7]: page for name, page in _pages(root, monthly_dir, "*.md").items()
+                     if MONTHLY_NAME.match(name)}
+
+    conn = sqlstore.open_db()
+    try:
+        first = conn.execute("SELECT MIN(day) FROM cards WHERE deleted_at IS NULL").fetchone()[0]
+        starts = [d for d in [date.fromisoformat(first) if first else None,
+                              min(summarised) if summarised else None] if d]
+        earliest = min(starts) if starts else today
+        plan = journal_coverage(today, set(summarised), earliest,
+                                weeklies=section.get("weeklies", 4),
+                                months=section.get("months", 6))
+
+        blocks, cards, notes = [], [], []
+        # Months, oldest first; a month with no paragraph yet is skipped, and
+        # named, so the Keeper knows that stretch isn't in front of it.
+        missing = [key for key in plan["months"] if key not in monthly_pages]
+        for key in plan["months"]:
+            if key in monthly_pages:
+                path, body = monthly_pages[key]
+                blocks.append(f"### {path}\n\n{_cut(body, max_chars, path)}\n")
+        if missing:
+            notes.append("no monthly paragraph yet for " + ", ".join(missing))
+        # Weeks and days, oldest first. Each day-week renders every day from
+        # its Monday to its Sunday (or today) that has cards.
+        for kind, monday in plan["units"]:
+            if kind == "week":
+                path, body = summarised[monday]
+                blocks.append(f"### {path}\n\n{_cut(body, max_chars, path)}\n")
+                continue
+            days = [(monday + timedelta(days=offset)).isoformat() for offset in range(7)
+                    if monday + timedelta(days=offset) <= today]
+            rendered = _render_card_days(conn, root, days)
+            blocks.extend(text.rstrip() + "\n" for text, _ in rendered)
+            cards.extend(_card_list(rendered))
+    finally:
+        conn.close()
+
+    # Say what is held, so the Keeper can see the shape at a glance.
+    weeks = [monday for kind, monday in plan["units"] if kind == "week"]
+    day_weeks = [monday for kind, monday in plan["units"] if kind == "days"]
+    late = [monday for monday in day_weeks if monday < _monday(today) - timedelta(days=7)]
+    shape = []
+    if plan["months"]:
+        held_months = [key for key in plan["months"] if key in monthly_pages]
+        if len(held_months) == 1:
+            shape.append(f"the month {held_months[0]} as a paragraph")
+        elif held_months:
+            shape.append(f"months {held_months[0]} to {held_months[-1]} as a paragraph each")
+    if weeks:
+        shape.append(f"{len(weeks)} weeks as their weekly summary"
+                     f" ({weeks[0].isoformat()} to {(weeks[-1] + timedelta(days=6)).isoformat()})")
+    shape.append(f"every day from {(_monday(today) - timedelta(days=7)).isoformat()}"
+                 f" to {today.isoformat()} card by card")
+    if late:
+        notes.append("weekly summary not written yet for the week of "
+                     + ", ".join(m.isoformat() for m in late) + ", so it is held as days")
+    size = sum(len(block) for block in blocks)
+    if size > warn_chars:
+        notes.append(f"this section is {size:,} characters, past the {warn_chars:,} the"
+                     f" manifest expects; nothing was cut")
+    header = "*(Held once each: " + "; ".join(shape) + ".)*\n"
+    return [header] + blocks, cards, notes
 
 
 def build_package(today=None):
@@ -292,7 +482,13 @@ def build_package(today=None):
         # any fault there falls through to the plain files, with a note.
         blocks = None
         try:
-            if section.get("cards"):
+            if section.get("journal"):
+                blocks, cards, notes = journal_section(section, root, today)
+                loaded.extend(cards)
+                for note in notes:
+                    parts.append(f"*(Note: {note}.)*\n")
+                    print(f"boot_context: {note}", file=sys.stderr)
+            elif section.get("cards"):
                 blocks, cards = card_days(section, root, today)
                 if blocks:
                     loaded.extend(cards)

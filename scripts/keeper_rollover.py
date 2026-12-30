@@ -12,7 +12,9 @@ _run_turn machinery routes/observatory.py uses for every turn.
 The job, same as the .sh version's close/open halves:
 
     close  -> send /endsession in the pinned Keeper conversation. This closes
-              out the day: writes the diary entry, updates THREADS.md.
+              out the day: the Keeper checks the day's page and writes its
+              diary entry. (Threads and people files are the night agents'
+              job, not the Keeper's.)
     open   -> wake a FRESH pinned Keeper conversation with /journalstart.
 
 One difference the headless surface forces: the tmux version sent /clear
