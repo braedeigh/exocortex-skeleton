@@ -258,3 +258,20 @@ def test_spark_starts_over_sooner_than_the_other_helpers(spark, monkeypatch):
     assert helper_chat.resumes(conv_id, _entry(conv_id)) is False
     # Another helper at the same size carries on.
     assert helper_chat.resumes(conv_id, dict(_entry(conv_id), role="room_helper")) is True
+
+
+def test_sparks_seed_also_lists_sudo_file_and_approval_waits_in_its_room(spark, monkeypatch):
+    """She can hear through Spark that a session wants her password or a
+    command approved, though she answers those on their own cards."""
+    import sudo_requests
+    conv_id, _ = spark
+    _seed(A)
+    _seed(B)
+    _seed(C, lane="personal")
+    sudo_requests.file_request("reload", A, reason="a new route")
+    sudo_requests.file_request("reload", C)                                  # another room
+    observatory._write_approvals(B, {"pending": {"tool": "Bash", "command": "rm old.db"}})
+    seed = helper_chat.seed_text(conv_id, _entry(conv_id))
+    assert f"title {A} ({A}) needs her sudo password" in seed
+    assert f"title {B} ({B}) is waiting for her to approve a command: rm old.db" in seed
+    assert f"({C})" not in seed
