@@ -171,4 +171,10 @@ def main():
 
 
 if __name__ == "__main__":
+    # Put this run on the runtime map (runtime_sensor.py), same as the other
+    # standalone scripts. The bake-off may run from a venv of its own, so the
+    # app's folder is put on the path first.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import runtime_sensor
+    runtime_sensor.attach()
     main()
