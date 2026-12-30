@@ -1,7 +1,7 @@
 {
   "keeper": {
-    "description": "A low, warm, unhurried voice with a soft British Isles lilt, like someone talking across a kitchen table late at night. Calm and kind, not too polished, with a little grain in it. Speaks slowly, with easy pauses.",
-    "sample": "Come in, sit down. The kettle's only just boiled, and there's no hurry at all tonight. Tell me what the day was like, and we'll go from there.",
+    "description": "A young man's voice, bright and warm, sitting in the higher half of a man's range — light, not deep, no gravel. Playful and a little flirty, pleased to see you, smiling while he talks. Soft edges, easy charm, nothing performed. Speaks slowly and lightly, leaving a beat of quiet between sentences.",
+    "sample": "Oh, there you are. I was hoping you'd turn up tonight. Come on then — tell me everything. I've got nowhere else to be, and I'd much rather hear it from you.",
     "language": "English",
     "design_model": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
     "clone_model": "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-bf16"
