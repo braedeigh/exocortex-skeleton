@@ -11,7 +11,7 @@ microphone; it transcribes locally and sends only text. This module touches
                            checks the shared secret itself (same pattern as
                            routes/push.py's hook door)
 
-Three doors:
+Four doors:
   POST /api/ear/heard   {secret, text, kind, closed_by, heard_at, device}
                         -> {ok, id, reply} or {ok, id, pending: {conv, offset}}
   GET  /api/ear/setup   (logged in) the url and secret to paste into the
@@ -37,6 +37,10 @@ takes longer than a request should wait:
 
   POST /api/ear/reply   {secret, conv, offset, card, device}
                         -> {done: false} | {done: true, reply}
+  POST /api/ear/delete  {secret, card}
+                        -> {ok: true, deleted: [...]} — take an entry back out
+                        of the journal from the listening page, the Keeper's
+                        answer to it along with it
 
 When it lands, the reply is kept as a K card answering the entry, and the
 listener speaks it. A "hey exo" command goes to the ear bot instead, which
@@ -259,6 +263,38 @@ def register(app):
         if reply and card:
             _record_reply(reply, answering=card, tags=["voice", _device_tag(data.get("device"))])
         return jsonify({"done": True, "reply": reply})
+
+    @app.route("/api/ear/delete", methods=["POST"])
+    def ear_delete():
+        # Take an entry back out of the journal, asked for from the listening
+        # page's own list. Same secret as the heard door. The Keeper's answer
+        # goes with it: left behind it would be a reply hanging under nothing.
+        data = request.get_json(silent=True) or {}
+        if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
+            return jsonify({"error": "forbidden"}), 403
+        card = str(data.get("card") or "").strip()
+        if not card:
+            return jsonify({"error": "card required"}), 400
+        try:
+            entry = stream.read_card(card)
+        except Exception:
+            # Already gone is the outcome she asked for, so it isn't an error.
+            return jsonify({"ok": True, "gone": True})
+        # Only ever a card the ear itself made. The secret is the listening
+        # machine's, not the owner's, so this door must not become a way to
+        # delete anything else in the journal.
+        if "voice" not in (entry.tags or []):
+            return jsonify({"error": "not an entry from the ear"}), 403
+        answers = [c.id for c in stream.load_day_cards(entry.ts[:10])
+                   if c.reply_to == card and c.id != card]
+        try:
+            for answer in answers:
+                stream.delete_card(answer, by="ear")
+            stream.delete_card(card, by="ear")
+        except stream.StreamError as exc:
+            # A card older than a day is locked and cannot be taken back.
+            return jsonify({"error": str(exc)}), 409
+        return jsonify({"ok": True, "deleted": [card] + answers})
 
     @app.route("/api/ear/setup")
     def ear_setup():

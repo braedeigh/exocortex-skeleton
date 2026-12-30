@@ -176,6 +176,7 @@ class Sender:
     def __init__(self, url: str, secret: str, home: pathlib.Path, timeout: float = 8.0):
         self.url = url.rstrip("/") + "/api/ear/heard"
         self.reply_url = url.rstrip("/") + "/api/ear/reply"
+        self.delete_url = url.rstrip("/") + "/api/ear/delete"
         self.secret = secret
         self.spool = home / "spool.jsonl"
         self.timeout = timeout
@@ -194,6 +195,13 @@ class Sender:
         """Ask once whether the Keeper has answered: {done: False} or
         {done: True, reply}; None when the server can't be reached."""
         return self._post({**pending, "device": device}, url=self.reply_url)
+
+    def delete_card(self, card: str) -> dict | None:
+        """Ask the server to take one entry back out of the journal. Returns
+        what it said, or None when it couldn't be reached — a delete is never
+        spooled: nothing should be deleted later, from a queue, once she has
+        stopped looking at the list she asked it from."""
+        return self._post({"card": card}, url=self.delete_url)
 
     def replay(self) -> int:
         """Push spooled payloads through, stopping at the first failure so
@@ -229,8 +237,15 @@ class Sender:
         except urllib.error.HTTPError as exc:
             # The server answered and refused: a wrong secret or an empty
             # text. Spooling it would just fail again forever, so say so.
-            print(f"  server refused ({exc.code}): {exc.read().decode(errors='replace')[:200]}", file=sys.stderr)
-            return {"ok": False, "refused": exc.code}
+            # Its own words are kept as well, so a refusal that she needs to
+            # read — a card too old to take back — can be shown on the page.
+            said = exc.read().decode(errors="replace")[:200]
+            print(f"  server refused ({exc.code}): {said}", file=sys.stderr)
+            try:
+                message = str(json.loads(said).get("error") or "")
+            except ValueError:
+                message = ""
+            return {"ok": False, "refused": exc.code, "message": message}
         except (urllib.error.URLError, TimeoutError, OSError):
             return None
 
@@ -494,6 +509,7 @@ class Ear:
             self._show_outcome(shown, entry, reply)
             self.light.set("sent" if entry["sent"] else "offline")
             if reply and reply.get("reply"):
+                entry["reply"] = reply["reply"]      # kept, so it is still there after a restart
                 self._show_change(shown, reply=reply["reply"])
                 self.speak(reply["reply"], shown=shown)
         else:
@@ -528,6 +544,7 @@ class Ear:
                                  kwargs={"shown": shown}, daemon=True).start()
             elif closed.closed_by == "command":
                 self.light.set("sent")
+                entry["reply"] = reply.get("reply") or ""   # kept, as above
                 self._show_change(shown, reply=reply.get("reply") or "")
                 self.speak(reply.get("reply") or "Saved.", shown=shown)
             else:
@@ -558,6 +575,7 @@ class Ear:
                     reply = answer.get("reply") or "Saved."
                     print(f"[{_clock()}] keeper: {reply}", flush=True)
                     self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
+                    self._log_change(pending.get("card"), reply=answer.get("reply") or "")
                     self.light.set("sent")
                     self.speak(reply, shown=shown)
                     return
@@ -644,7 +662,9 @@ class Ear:
             entry["refused"] = True
         else:
             status = "sent"
-        self._show_change(shown, status=status, card=(reply or {}).get("id"))
+        card = (reply or {}).get("id")
+        entry["card"] = card         # which journal card it became: what a delete needs
+        self._show_change(shown, status=status, card=card)
         # A send that got through pushed the kept ones through first (see
         # Sender.send), so an empty spool means nothing is waiting any more.
         spool = getattr(self.sender, "spool", None)
@@ -685,6 +705,61 @@ class Ear:
                 paused_flag.touch()
             elif action == "resume":
                 paused_flag.unlink(missing_ok=True)
+            elif action == "delete":
+                # Off the loop: it is a request to the server, and the loop
+                # must not stop listening while it waits for an answer.
+                threading.Thread(target=self.delete_entry, args=(payload.get("n"),),
+                                 daemon=True).start()
+
+    def delete_entry(self, number):
+        """Take one entry back out of the journal, asked for from the list on
+        the page. The card it became was kept when it was sent (_show_outcome),
+        and the server deletes the Keeper's answer to it along with it.
+
+        It is only taken off the page once the server says it is really gone:
+        a row that vanishes while the card is still in the journal is the one
+        outcome worth avoiding, because she would have no way of knowing."""
+        try:
+            number = int(number)
+        except (TypeError, ValueError):
+            return
+        entry = self.window.entry(number) if self.window else None
+        if entry is None:
+            return
+        card = entry.get("card")
+        if not card:
+            # No card means one of two very different things, and they must
+            # not be treated alike. An entry that never reached the journal
+            # has nothing there to delete, so it just leaves the page. One
+            # that did reach it but was written down before the ear kept card
+            # ids cannot be found to delete, and saying it was deleted would
+            # be a lie — the card would still be in the journal.
+            if entry.get("status") in ("waiting", "refused"):
+                self.window.remove_entry(number)
+                print(f"[{_clock()}] removed an entry that never reached the journal", flush=True)
+            else:
+                self.window.update_entry(number, trouble=(
+                    "This one was saved before the ear started keeping track of which card "
+                    "an entry became, so it can't be deleted from here. It is still in the "
+                    "journal, where you can delete it."))
+                print(f"[{_clock()}] delete: entry {number} has no card id recorded; "
+                      f"left in the journal", flush=True)
+            return
+        self.window.update_entry(number, status="deleting", trouble="")   # clear any earlier refusal
+        answer = self.sender.delete_card(card) if self.sender else {"ok": True}
+        if answer is None:
+            self.window.update_entry(number, status=entry.get("status", "sent"),
+                                     trouble="The server couldn't be reached. It is still in the journal.")
+            print(f"[{_clock()}] delete: the server couldn't be reached; {card} is still in the journal", flush=True)
+            return
+        if not answer.get("ok"):
+            self.window.update_entry(number, status=entry.get("status", "sent"),
+                                     trouble=answer.get("message") or "The server refused to delete this one.")
+            print(f"[{_clock()}] delete refused for {card}: {answer.get('message') or answer}", flush=True)
+            return
+        self.window.remove_entry(number)
+        self._log_change(card, deleted=True)
+        print(f"[{_clock()}] deleted from the journal: {card}", flush=True)
 
     @staticmethod
     def _seen(payload: dict) -> int:
@@ -706,25 +781,51 @@ class Ear:
         with self.heard_log.open("a") as fh:
             fh.write(json.dumps(entry) + "\n")
 
+    def _log_change(self, card: str | None, **fields):
+        """Record something that became true about an entry after it was
+        written down — the Keeper's answer, which arrives a minute later, or
+        that she deleted it. The log is only ever appended to, so this is a
+        second line naming the journal card it is about, and reading the log
+        folds those onto the entry (see earlier_entries). Without it the
+        answers were gone at the next restart: the page came back showing
+        every entry with nothing under it."""
+        if not card:
+            return               # nothing to key it to; it was never in the journal
+        self._write_log({"heard_at": datetime.now().isoformat(timespec="seconds"),
+                         "card": card, **fields})
+
 
 def earlier_entries(heard_log: pathlib.Path, spool: pathlib.Path, limit: int = 20) -> list:
     """Today's entries from the local log, shaped for the window, so a
     restart doesn't open on an empty page. Where each one is comes from the
     log line, with one inference: a line marked unsent counts as in the
     journal once the spool is empty, because the spool is the only place an
-    unsent entry waits and it is replayed whole, in order."""
+    unsent entry waits and it is replayed whole, in order.
+
+    The log is only ever appended to, so what became true about an entry
+    afterwards — the Keeper's answer, or that she deleted it — is a later
+    line naming the same journal card (see _log_change). Those are folded
+    onto the entry here, and an entry she deleted is left out: both are why
+    the page comes back the way she last saw it."""
     if not heard_log.exists():
         return []
     today = datetime.now().date().isoformat()
     nothing_waiting = not spool.exists()
-    entries = []
+    entries, by_card = [], {}
     for line in heard_log.read_text().splitlines():
         try:
             logged = json.loads(line)
             heard_at = datetime.fromisoformat(logged["heard_at"])
         except (ValueError, KeyError, TypeError):
             continue
-        if not logged.get("text") or heard_at.date().isoformat() != today:
+        if heard_at.date().isoformat() != today:
+            continue
+        # A line with no words of its own is a later change to an entry
+        # already written down, found by the card it became.
+        if not logged.get("text"):
+            entry = by_card.get(logged.get("card"))
+            if entry is not None:
+                entry.update({k: v for k, v in logged.items() if k not in ("heard_at", "card")})
             continue
         if logged.get("refused"):
             status = "refused"
@@ -732,9 +833,14 @@ def earlier_entries(heard_log: pathlib.Path, spool: pathlib.Path, limit: int = 2
             status = "sent"
         else:
             status = "waiting"
-        entries.append({"kind": logged.get("kind", "note"), "text": logged["text"],
-                        "closed_by": logged.get("closed_by"), "status": status, "at": heard_at.timestamp()})
-    return entries[-limit:]
+        entry = {"kind": logged.get("kind", "note"), "text": logged["text"],
+                 "closed_by": logged.get("closed_by"), "status": status, "at": heard_at.timestamp(),
+                 "card": logged.get("card"), "reply": logged.get("reply") or ""}
+        entries.append(entry)
+        if entry["card"]:
+            by_card[entry["card"]] = entry
+    kept = [entry for entry in entries if not entry.pop("deleted", False)]
+    return kept[-limit:]
 
 
 def _report_popup_exit(process):

@@ -49,7 +49,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window.html"
-ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off")
+ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off", "delete")
 BODY_LIMIT = 64 * 1024      # an entry is words, not a file
 ENTRIES_SHOWN = 40          # the page is today's talk, not the archive
 KEEPALIVE_SECONDS = 15.0    # a comment line this often keeps an idle stream open
@@ -154,6 +154,21 @@ class Window:
             picture["entries"] = (picture["entries"] + [entry])[-ENTRIES_SHOWN:]
         self._change(add)
         return number
+
+    def entry(self, number: int) -> dict | None:
+        """One entry from the list, copied. The ear reads it to find the
+        journal card an entry became, which is what a delete needs."""
+        with self._lock:
+            for entry in self._picture["entries"]:
+                if entry["n"] == number:
+                    return dict(entry)
+        return None
+
+    def remove_entry(self, number: int):
+        """Take an entry out of the list — it is no longer in the journal."""
+        def remove(picture):
+            picture["entries"] = [e for e in picture["entries"] if e["n"] != number]
+        self._change(remove)
 
     def update_entry(self, number: int, **fields):
         def update(picture):

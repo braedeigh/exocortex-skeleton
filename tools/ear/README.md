@@ -11,6 +11,13 @@ Pieces: `ear.py` (the loop), `segmenter.py` (when speech starts and stops),
 and `window.html` (the live page), `popup.py` (that page full screen, popping
 up when you talk). The server side is `routes/ear.py`.
 
+Everything heard is kept on the listening machine in
+`~/.local/share/exo-ear/heard.jsonl`, one line per entry. It is only ever
+appended to, so anything that becomes true about an entry afterwards — the
+Keeper's answer, which arrives a minute later, or that it was deleted — is a
+second line naming the same journal card, folded back onto the entry when the
+log is read.
+
 ## Install on the listening machine (a Mac)
 
 ```
@@ -75,13 +82,33 @@ It shows on every desktop and over apps in full screen.
   moving your cursor. While your cursor is in the box the quiet minute
   waits. **Send it** sends exactly what's in the box. The local log keeps
   what was actually heard as well, under `spoken`.
-- **The Keeper's reply** is shown in full under the entry.
+- **The Keeper's reply** is shown in full under the entry, and again under
+  that entry in the list below. They stay: the answer is written into the
+  local log beside the entry it answers, so a restart brings back the day's
+  exchanges rather than a list of entries with nothing under them.
+- **Delete** on any entry in the list takes it back out of the journal — the
+  Keeper's answer to it goes too, since a reply left behind would hang under
+  nothing. It asks first: pressed once it becomes "Delete it?", and only the
+  second press sends. The row only leaves once the server says the card is
+  really gone; refused — a card saved more than a day ago is locked — it stays
+  put and says why. Entries from before the ear began keeping track of which
+  card each one became can't be deleted from here, and say so instead of
+  pretending: they're still in the journal, where they can be deleted.
 - **Read replies aloud: on/off** — off, the reply plays on screen only and
   the ear keeps listening (it's only deaf while it talks). It stays as you
   left it after a restart. `--speech-rate 200` changes how fast the voice
   speaks, and the words on screen keep the same pace.
-- **Hide** or **Esc** puts the window away for the rest of that entry
-  (Cmd-W does too). **Pause** stops recording.
+- **The minimizer** in the top right corner — a small bar, like a window's
+  own minimize button — drops the whole thing to a bar at the bottom of the
+  screen (Esc and Cmd-W do too). The bar says what the ear is doing in one
+  line and keeps showing the words as they arrive; **press it and the window
+  comes back, full screen**. It stays a bar until you pull it up, whatever
+  the ear is doing — so minimizing is a way to keep it out of the way for
+  good, not just for this entry. Pulled back up it behaves as before, putting
+  itself away once things have been quiet for a while.
+- **Pause** stops recording. The window comes up for a moment when it does,
+  so **Resume** can be reached, and says so in the log — a pause outlives a
+  restart, so an ear that comes back at login recording nothing says why.
 
 Without `pywebview` the page opens in your browser when you start an entry
 instead. The address is printed at start (`window: http://127.0.0.1:8765/?k=…`)

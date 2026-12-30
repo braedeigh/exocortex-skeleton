@@ -165,6 +165,39 @@ def test_the_device_name_is_made_safe_for_a_tag(client):
     assert stream.read_card(resp.get_json()["id"]).tags == ["voice", "via:owner-s-mac-kitchen"]
 
 
+def test_deleting_takes_the_entry_and_the_keepers_answer_out_and_refuses_anything_else(client):
+    """The delete door. It must take the Keeper's answer out along with the
+    entry — a reply left behind would hang under nothing — and it must only
+    ever reach a card the ear itself made, because the secret it checks
+    belongs to the listening machine, not to the owner."""
+    secret = ear_route._secret()
+    entry = client.post("/api/ear/heard", json={
+        "secret": secret, "text": "the bread needs a longer proof",
+        "heard_at": "2026-03-04T09:15:00", "device": "kitchen-mac"}).get_json()
+    answer = stream.record(who="K", body="I heard the bread rose.", reply_to=entry["id"],
+                           tags=["voice", "via:kitchen-mac"],
+                           ts=datetime(2026, 3, 4, 9, 16, 0))
+    typed = stream.record(who="B", body="a thought typed in the journal itself",
+                          ts=datetime(2026, 3, 4, 9, 17, 0))
+
+    assert client.post("/api/ear/delete", json={"secret": "nope", "card": entry["id"]}).status_code == 403
+    assert client.post("/api/ear/delete", json={"secret": secret}).status_code == 400
+    refused = client.post("/api/ear/delete", json={"secret": secret, "card": typed})
+    assert refused.status_code == 403, "not an entry from the ear: this door must not reach it"
+    assert stream.card_exists(typed)
+
+    resp = client.post("/api/ear/delete", json={"secret": secret, "card": entry["id"]})
+    assert resp.status_code == 200 and resp.get_json()["ok"]
+    assert set(resp.get_json()["deleted"]) == {entry["id"], answer}
+    assert not stream.card_exists(entry["id"]), "the entry is out of the journal"
+    assert not stream.card_exists(answer), "and the Keeper's answer went with it"
+    assert stream.card_exists(typed), "nothing else was touched"
+
+    # asking again is the outcome she wanted, not an error
+    again = client.post("/api/ear/delete", json={"secret": secret, "card": entry["id"]})
+    assert again.status_code == 200 and again.get_json()["ok"]
+
+
 def _pin_keeper(conv_id="2026-03-04.030000"):
     (store.DATA_DIR / "bot_chats").mkdir(parents=True, exist_ok=True)
     store.write("bot_chats/index", {conv_id: {"bot": "keeper", "pinned": True, "last_at": "2026-03-04T09:00:00",
@@ -780,6 +813,99 @@ def test_the_window_reopens_on_todays_entries_with_where_each_one_is(tmp_path):
     assert [e["status"] for e in ear_tool.earlier_entries(log, spool)] == ["sent", "sent", "refused"]
 
 
+def test_the_window_reopens_on_the_keepers_answers_and_leaves_deleted_entries_out(tmp_path):
+    """What a restart has to bring back. The log is append-only, and an entry
+    is written down the moment it is sent — before the Keeper has answered it
+    — so the answer arrives as a later line naming the same card, and whether
+    she deleted it is another. Without folding those back in, the page came
+    back showing every entry of the day with nothing underneath it."""
+    today = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0)
+    lines = [
+        {"heard_at": today.isoformat(), "kind": "note", "text": "answered at once", "sent": True,
+         "closed_by": "command", "card": "c1", "reply": "said back straight away"},
+        {"heard_at": today.isoformat(), "kind": "note", "text": "answered later", "sent": True,
+         "closed_by": "command", "card": "c2"},
+        {"heard_at": today.isoformat(), "card": "c2", "reply": "the Keeper took a minute"},
+        {"heard_at": today.isoformat(), "kind": "note", "text": "she deleted this", "sent": True,
+         "closed_by": "silence", "card": "c3"},
+        {"heard_at": today.isoformat(), "card": "c3", "deleted": True},
+        # a change naming a card from before today, or one never written down:
+        # nothing to fold it onto, and it must not become an entry of its own
+        {"heard_at": today.isoformat(), "card": "gone", "reply": "answering nothing"},
+    ]
+    log = tmp_path / "heard.jsonl"
+    log.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    spool = tmp_path / "spool.jsonl"
+
+    back = ear_tool.earlier_entries(log, spool)
+    assert [(e["text"], e["reply"]) for e in back] == [
+        ("answered at once", "said back straight away"),
+        ("answered later", "the Keeper took a minute")], "deleted gone, answers kept"
+    assert [e["card"] for e in back] == ["c1", "c2"], "the card is carried back, so it can be deleted"
+    assert all("deleted" not in entry for entry in back), "the fold leaves no bookkeeping behind"
+
+
+def test_deleting_an_entry_from_the_page_takes_the_right_card_and_only_then_lets_it_go(ear):
+    """Deleting from the listening page. What matters is that the page and the
+    journal never disagree: the row leaves only once the server says the card
+    is really gone, a refusal leaves it where it is and says why, and the
+    deletion is written down so the next restart doesn't bring it back."""
+    import window as windows
+    asked, answer = [], {"ok": True}
+
+    def delete_card(card):
+        asked.append(card)
+        return answer
+    ear.sender.delete_card = delete_card
+    ear.window = windows.Window(ear.actions.put, port=0, device="kitchen-mac", key="k")
+    try:
+        number = ear.window.add_entry(kind="note", text="a thought", status="sent", card="card-7")
+        ear.window.update_entry(number, reply="the Keeper said something")
+
+        # the server refuses it: the card is older than a day and locked
+        answer = {"ok": False, "refused": 409, "message": "card card-7 is locked — it was saved more than 24 hours ago"}
+        ear.delete_entry(number)
+        assert asked == ["card-7"], "the card the entry became, not its number on the page"
+        still = ear.window.entry(number)
+        assert still is not None and still["status"] == "sent", "refused: it stays where it was"
+        assert "locked" in still["trouble"], "and says why, in the server's own words"
+
+        # she tries again and it works
+        answer = {"ok": True, "deleted": ["card-7"]}
+        ear.delete_entry(number)
+        assert ear.window.entry(number) is None, "gone from the page once the journal let it go"
+        assert ear.delete_entry(number) is None, "and asking again is harmless"
+
+        deleted = [json.loads(line) for line in ear.heard_log.read_text().splitlines()]
+        assert {"card": "card-7", "deleted": True}.items() <= deleted[-1].items(), \
+            "written down, so a restart doesn't bring it back"
+    finally:
+        ear.window.close()
+
+
+def test_an_entry_the_ear_cannot_place_in_the_journal_is_never_said_to_be_deleted(ear):
+    """The honest half of deleting. An entry that never reached the journal
+    can simply leave the page. One that did reach it but whose card the ear
+    never wrote down cannot be deleted at all — and must not be taken off the
+    page, because the card would still be in the journal with nothing here
+    left to say so."""
+    import window as windows
+    ear.sender.delete_card = lambda card: pytest.fail(f"should not have asked to delete {card}")
+    ear.window = windows.Window(ear.actions.put, port=0, device="kitchen-mac", key="k")
+    try:
+        never_sent = ear.window.add_entry(kind="note", text="the server was away", status="waiting")
+        ear.delete_entry(never_sent)
+        assert ear.window.entry(never_sent) is None, "it was never in the journal: it can just go"
+
+        no_card = ear.window.add_entry(kind="note", text="saved before cards were kept", status="sent")
+        ear.delete_entry(no_card)
+        left = ear.window.entry(no_card)
+        assert left is not None, "still in the journal, so still on the page"
+        assert "still in the journal" in left["trouble"]
+    finally:
+        ear.window.close()
+
+
 # ---- the pop-up: when it comes up and when it puts itself away ---------------
 
 def test_the_popup_comes_up_for_an_entry_and_goes_away_after_it_is_settled():
@@ -815,16 +941,28 @@ def test_the_popup_stays_up_while_the_reply_plays_and_goes_after_the_linger():
     assert popper.feed(reply, 30.0, wall=1030.0) == "hide"
 
 
-def test_a_popup_closed_by_hand_stays_away_for_that_entry_and_returns_for_the_next():
+def test_a_minimized_popup_stays_the_bar_until_it_is_pulled_back_up():
+    """Minimizing is a standing choice, not a pause: the bar at the bottom
+    stays whatever the ear is doing, and does not put itself away — otherwise
+    there would be nothing left to pull up. Pulled back up it is an ordinary
+    pop-up again, gone once things have been quiet for a while."""
     popper = ear_popup.Popper(linger_seconds=20)
     talking = {"draft": {"text": "Hello"}, "entries": []}
     quiet = {"draft": {"text": ""}, "entries": []}
     popper.feed(quiet, 0.0)
     assert popper.feed(talking, 1.0) == "show"
-    popper.dismiss()
-    assert popper.feed(talking, 2.0) is None and popper.feed(talking, 30.0) is None
-    assert popper.feed(quiet, 31.0) is None
-    assert popper.feed(talking, 40.0) == "show"
+    popper.minimize()
+    assert popper.feed(talking, 2.0) is None, "it is the bar now; the window is left alone"
+    assert popper.feed(quiet, 30.0) is None, "and the bar does not put itself away"
+    for moment in (60.0, 600.0, 90000.0):
+        assert popper.feed(quiet, moment) is None, "however long it is quiet"
+    assert popper.feed(talking, 90001.0) is None, "and talking again doesn't take the screen back"
+    # she pulls it up: full screen, and the ordinary wait starts again
+    popper.restore(90002.0)
+    assert popper.feed(quiet, 90003.0) is None, "already up, so nothing to change"
+    assert popper.feed(quiet, 90021.0) is None, "the wait runs from the moment it was pulled up"
+    assert popper.feed(quiet, 90023.0) == "hide", "quiet for a while: away as usual"
+    assert popper.feed(talking, 90030.0) == "show", "and the next entry pops it full screen"
 
 
 def test_a_paused_ear_pops_the_window_up_once_so_resume_can_be_reached():

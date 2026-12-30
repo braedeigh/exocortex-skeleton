@@ -31,14 +31,22 @@ no clock of its own, so it is tested on its own in tests/test_ear.py:
          that last one so Resume, which lives on this page, can be reached
   hide   nothing like that has been true for LINGER_SECONDS, so there is
          time to read "In the journal" and the Keeper's reply first
+  (none) she has minimized it: the bar at the bottom stays until she pulls
+         it back up
 
-The page's Hide button and Esc put it away (through the `hide` the page is
-given, PageApi below); so does Cmd-W. It stays away for the rest of that
-entry and comes back with the next one.
+The minimizer in the page's top right corner drops the window to a bar at the
+bottom of the screen (through the `minimize` the page is given, PageApi
+below); so do Esc and Cmd-W. The bar shows what the ear is doing in one line
+and is itself the button that pulls the window back up, full screen. While it
+is the bar it stays the bar, whatever the ear is doing, until she pulls it up:
+minimizing is a standing choice, not a pause. Pulled back up, it puts itself
+away when things go quiet, as it always did.
 
 Prompt that produced this (technical part): "a process running all the time
 and it automatically pops up whenever it hears any speech"; "i want it to
-pop up as full screen"; "have to click into the popup"; show it everywhere, over full-screen apps too.
+pop up as full screen"; "have to click into the popup"; show it everywhere, over full-screen apps too;
+"i want the hide button to be more like, a minimizer bar up in the corner, and
+i want if i've minimized it, i can pull it back up from the bar at the botton".
 """
 from __future__ import annotations
 
@@ -52,6 +60,7 @@ import urllib.request
 LINGER_SECONDS = 20.0     # how long the window stays after the last thing happened
 ASK_SECONDS = 0.3         # how often the ear is asked for the picture
 GONE_AFTER_SECONDS = 10.0 # the ear unreachable this long means it has stopped: so do we
+BAR_HEIGHT = 56           # how tall the window is once minimized: the bar at the bottom
 
 
 class Popper:
@@ -61,7 +70,7 @@ class Popper:
     def __init__(self, linger_seconds: float = LINGER_SECONDS):
         self.linger_seconds = linger_seconds
         self.showing = False
-        self.dismissed = False        # closed by hand; stays away until things go quiet
+        self.minimized = False        # dropped to the bar by hand; stays there until pulled up
         self._active_until = 0.0
         self._entries_seen = None     # None until the first picture: old entries don't pop it
         self._was_paused = None       # None until the first picture: a pause already on then still counts
@@ -104,18 +113,16 @@ class Popper:
         paused = picture.get("state") == "paused"
         just_paused = paused and paused != self._was_paused
         self._was_paused = paused
+        # Minimized: the bar at the bottom stays, whatever the ear is doing,
+        # until she pulls it back up. Minimizing is a standing choice, not a
+        # pause — the full screen doesn't return on its own — so none of the
+        # showing and hiding below applies and the window is left as it is.
+        if self.minimized:
+            return None
         busy = self.busy(picture, wall)
         if busy or arrived or just_paused:
             self._active_until = now + self.linger_seconds
         active = now < self._active_until
-        # A window closed by hand stays closed while the same entry is still
-        # going; once that is over, the next one may pop it again.
-        if self.dismissed:
-            if busy:
-                return None
-            self.dismissed = False
-            self._active_until = 0.0
-            active = False
         if active and not self.showing:
             self.showing = True
             return "show"
@@ -124,9 +131,19 @@ class Popper:
             return "hide"
         return None
 
-    def dismiss(self):
-        self.showing = False
-        self.dismissed = True
+    def minimize(self):
+        """She pressed the minimizer: the window becomes the bar at the bottom
+        and stays there. It is still on screen, so `showing` stays true."""
+        self.minimized = True
+        self.showing = True
+
+    def restore(self, now: float):
+        """She pulled the bar back up: full screen again, and the wait before
+        it puts itself away starts over from now, so from here it behaves as
+        it always did — gone once things have been quiet for a while."""
+        self.minimized = False
+        self.showing = True
+        self._active_until = now + self.linger_seconds
 
 
 def fetch_picture(state_url: str):
@@ -216,17 +233,80 @@ def hide_quietly(window):
     AppHelper.callAfter(give_back)
 
 
+def change_shape(window, shape, said: str):
+    """Change the window's size or where it sits, on the main thread, and say
+    what it did. Every change of shape goes through here: asked from the
+    watching thread the Mac quietly ignores it and the window stays exactly as
+    it was — measured, not guessed, and it looks like nothing happened at all.
+    AppHelper.callAfter hands the work to the main thread, where the Mac's
+    window calls belong, the same way show_quietly does."""
+    def apply():
+        try:
+            shape()
+            log(said)
+        except Exception as exc:
+            log(f"could not change the window's shape ({exc!r}); it stays as it was")
+    try:
+        from PyObjCTools import AppHelper
+    except ImportError:
+        apply()        # no Mac window layer: there is no main thread to hand it to
+        return
+    AppHelper.callAfter(apply)
+
+
 def fill_screen(window):
     """Size the window to the main screen, at its top left corner. Used when
     the screen size wasn't known before the window started."""
     import webview
     try:
         screen = webview.screens[0]
-        window.move(0, 0)
-        window.resize(int(screen.width), int(screen.height))
-        log(f"sized to the screen on first show: {int(screen.width)}x{int(screen.height)}")
     except Exception as exc:
         log(f"could not size it to the screen ({exc!r}); it stays the size it started")
+        return
+    width, height = int(screen.width), int(screen.height)
+
+    def shape():
+        window.move(0, 0)
+        window.resize(width, height)
+    change_shape(window, shape, f"sized to the screen on first show: {width}x{height}")
+
+
+def screen_now(fallback):
+    """The main screen's size right now, falling back to what was measured at
+    startup. Asked again at each change of shape because it can move: a
+    monitor plugged in, a resolution changed."""
+    try:
+        import AppKit
+        frame = AppKit.NSScreen.mainScreen().frame()
+        return int(frame.size.width), int(frame.size.height)
+    except Exception:
+        return fallback
+
+
+def shrink_to_bar(window, fallback):
+    """Make the window the bar: the full width of the screen, a strip tall, at
+    the bottom. Made short first and then moved down — moved while still full
+    height, the Mac would hold it inside the screen and put it back. It comes
+    to rest just above the Dock rather than at the very bottom edge, for that
+    same reason: a window is kept inside the area the Mac leaves usable."""
+    width, height = screen_now(fallback)
+
+    def shape():
+        window.resize(width, BAR_HEIGHT)
+        window.move(0, height - BAR_HEIGHT)
+    change_shape(window, shape, f"minimized to the bar along the bottom ({width}x{BAR_HEIGHT})")
+
+
+def grow_to_screen(window, fallback):
+    """Put the window back to the size of the screen, from the bar. Moved to
+    the top left first and then grown — the opposite order to shrinking, and
+    for the same reason."""
+    width, height = screen_now(fallback)
+
+    def shape():
+        window.move(0, 0)
+        window.resize(width, height)
+    change_shape(window, shape, f"pulled back up to the whole screen ({width}x{height})")
 
 
 def main_screen_size():
@@ -246,19 +326,26 @@ def main_screen_size():
 
 
 class PageApi:
-    """What the page may call: window.pywebview.api.hide(), from its Hide
-    button and the Esc key. The window has no title bar, so this is the
-    way it goes away. Only public methods are offered to the page."""
+    """What the page may call: window.pywebview.api.minimize(), from the
+    minimizer in the corner and the Esc key, and .restore() from the bar at
+    the bottom. The window has no title bar, so this is how it changes shape.
+    Only public methods are offered to the page."""
 
-    def __init__(self, popper: "Popper"):
+    def __init__(self, popper: "Popper", screen: tuple):
         self._popper = popper
         self._window = None
+        self._screen = screen       # the screen as measured at startup, as a fallback
 
-    def hide(self):
-        self._popper.dismiss()
+    def minimize(self):
+        self._popper.minimize()
         if self._window is not None:
-            hide_quietly(self._window)
-            log("put away from the page (Hide or Esc)")
+            shrink_to_bar(self._window, self._screen)
+
+    def restore(self):
+        # time.monotonic() is the same clock watch() measures the wait with.
+        self._popper.restore(time.monotonic())
+        if self._window is not None:
+            grow_to_screen(self._window, self._screen)
 
 
 def watch(window, state_url: str, popper: Popper, sized: bool = True):
@@ -323,8 +410,8 @@ def main(argv=None):
     log(f"pywebview {getattr(webview, '__version__', '?')} loaded")
 
     popper = Popper()
-    api = PageApi(popper)
     width, height, sized = main_screen_size()
+    api = PageApi(popper, (width, height))
     # No title bar (frameless), not draggable by its page (easy_drag off, so
     # selecting words in the box doesn't move the window), floating above
     # other windows, hidden until she speaks.
@@ -334,10 +421,12 @@ def main(argv=None):
     api._window = window
 
     def closed_by_hand():
-        # Cmd-W hides instead of quitting: returning False cancels the close,
-        # and the window is put away until the next entry.
-        popper.dismiss()
-        hide_quietly(window)
+        # Cmd-W minimizes instead of quitting: returning False cancels the
+        # close, and the window drops to the bar at the bottom. The page
+        # follows the window's own height, so it draws itself as the bar
+        # without being told (see fitShape in window.html).
+        popper.minimize()
+        shrink_to_bar(window, (width, height))
         return False
 
     window.events.closing += closed_by_hand
