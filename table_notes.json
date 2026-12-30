@@ -1364,7 +1364,8 @@
         "holds": "How it arrived.",
         "values": {
           "injected": "handed in mid-turn",
-          "batched": "started a turn of its own, with anything else waiting"
+          "starting": "a turn is being started with it; the agent hasn't read it yet",
+          "batched": "read at the start of a turn of its own, with anything else waiting"
         }
       },
       "record": {

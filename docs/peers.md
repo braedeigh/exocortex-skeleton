@@ -21,7 +21,16 @@ map of how, across the files that do it.
 1. `peers.py send <id> "…"` → `observatory.peer_send` → a row in
    `agent_messages` (`waiting`), plus a `peer`
    card line in the sender's transcript.
-2. Recipient idle → `drain_inbox` starts a turn with it right away.
+2. Recipient idle → `drain_inbox` starts a turn with it right away. The row
+   says `starting` until the agent echoes its prompt or begins to answer, and
+   only then `batched`. If the turn dies first, the message goes back to
+   `waiting` and is tried again after 1, 5 and 15 minutes; after that it stays
+   stored until any turn in that session works, or the owner sends something
+   there. `mail_retry` and `mail_shown` on the session's index entry keep the
+   count, and stop a retry writing the message into the chat or journal twice.
+   If she presses Stop before it's read, it counts as delivered.
+   A swarm helper's mail follows the same rule: it is read once the helper's
+   run has answered it (`swarm_helper.answer_mail`).
 3. Recipient mid-turn → its turn's companion thread sees the row within a
    second. `inject` (the default) is written into the agent's open input and
    read after its current step; `queue` waits; `interrupt` stops the turn

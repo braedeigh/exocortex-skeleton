@@ -25,6 +25,9 @@ from tests.test_observatory_routes import (  # noqa: F401  (bot_client is a fixt
 
 STREAM_STUB = """#!/usr/bin/env python3
 import json, sys, select, time
+# Unbuffered: a buffered first read could swallow a second message that is
+# already waiting, and select() would then never report it.
+sys.stdin = open(0, "rb", buffering=0)
 def say(obj):
     print(json.dumps(obj), flush=True)
 first = json.loads(sys.stdin.readline())["message"]["content"]
@@ -231,6 +234,9 @@ def test_her_inbox_route_starts_an_idle_session_and_lists_waiting(bot_client, mo
 # then reads whatever arrived, echoes it and answers it.
 SLOW_READ_STUB = """#!/usr/bin/env python3
 import json, sys, select, time
+# Unbuffered: a buffered first read could swallow a second message that is
+# already waiting, and select() would then never report it.
+sys.stdin = open(0, "rb", buffering=0)
 from datetime import datetime, timezone
 def say(obj):
     print(json.dumps(obj), flush=True)
@@ -386,6 +392,127 @@ def test_a_message_handed_to_a_turn_that_died_goes_out_with_the_next(bot_client,
     assert observatory.drain_inbox(b) is True
     assert started == ["did you see this?"]
     assert len(_her_lines(b, "did you see this?")) == 1
+
+
+# --- Mail that starts a turn which dies before reading it --------------------
+
+# Taken before any fixture runs: bot_client switches the turn's own process off.
+_REAL_SPAWN_HOST = observatory._spawn_host
+
+
+def _dead_agent(tmp_path, monkeypatch):
+    """An agent that exits the moment it's launched, having read nothing. Same
+    path as `streaming`'s, so that call repairs it for every process at once."""
+    stub = tmp_path / "claude-stream"
+    stub.write_text("#!/bin/sh\necho 'no such luck' >&2\nexit 1\n")
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(observatory, "CLAUDE_BIN", str(stub))
+
+
+def _idle(conv_id):
+    return not store.read("bot_chats/index", {})[conv_id].get("running")
+
+
+def _retry_is_due(conv_id):
+    """Skip the wait before the next try."""
+    with store.mutate("bot_chats/index", {}) as index:
+        index[conv_id]["mail_retry"]["after"] = "2026-01-01T00:00:00"
+
+
+def test_mail_survives_an_agent_that_dies_on_launch_and_is_read_once_it_works(
+        streaming, tmp_path, monkeypatch):
+    """The whole path, real turn host included: the message goes back to
+    waiting, isn't relaunched at once, and the next working turn reads it —
+    with one copy in the chat, not one per try."""
+    monkeypatch.setattr(observatory, "_spawn_host", _REAL_SPAWN_HOST)
+    # The turn's process reads its own config, out of reach of `streaming`.
+    monkeypatch.setenv("EXOCORTEX_TURN_STREAM_INPUT", "1")
+    _dead_agent(tmp_path, monkeypatch)
+    _, b = _seed_two()
+    row = peermail.send(b, "important", kind="B")
+    assert observatory.drain_inbox(b) is True
+    _until(lambda: _idle(b) and peermail.waiting(b))
+    assert observatory.drain_all_inbox() == 0          # held back, not relaunched
+
+    streaming(hold=0)
+    _retry_is_due(b)
+    observatory.drain_all_inbox()      # or the first turn's own last drain wins
+    _until(lambda: peermail.get(row["id"])["delivered_how"] == "batched")
+    _until(lambda: _idle(b))
+    assert len(_her_lines(b, "important")) == 1
+    assert "first: important" in json.dumps(_conv_log(b))
+    entry = store.read("bot_chats/index", {})[b]
+    assert "mail_retry" not in entry and "mail_shown" not in entry
+
+
+def test_mail_survives_an_error_while_starting_and_other_sessions_still_get_theirs(
+        bot_client, monkeypatch):
+    a, b = _seed_two()
+    lost = peermail.send(a, "to the broken one", kind="B")
+    fine = peermail.send(b, "to the working one", kind="B")
+    real = observatory.begin_turn
+
+    def breaks_for_a(conv_id, *args, **kw):
+        if conv_id == a:
+            raise RuntimeError("could not start")
+        return real(conv_id, *args, **kw)
+
+    monkeypatch.setattr(observatory, "begin_turn", breaks_for_a)
+    monkeypatch.setattr(observatory, "_spawn_host", lambda *args: True)
+    assert observatory.drain_all_inbox() == 1
+    assert peermail.get(lost["id"])["status"] == "waiting"
+    assert peermail.get(fine["id"])["status"] == "delivered"
+
+
+def test_a_session_that_never_starts_stops_being_retried_but_keeps_its_mail(
+        bot_client, monkeypatch):
+    launches = []
+    monkeypatch.setattr(observatory, "begin_turn",
+                        lambda *args, **kw: launches.append(1) or 1 / 0)
+    _, b = _seed_two()
+    row = peermail.send(b, "still here", kind="B")
+    for _ in range(3):
+        observatory.drain_all_inbox()
+        _retry_is_due(b)
+    observatory.drain_all_inbox()                      # the last try
+    for _ in range(3):
+        observatory.drain_all_inbox()
+    assert len(launches) == 4
+    assert peermail.get(row["id"])["status"] == "waiting"
+    observatory.drain_inbox(b, now=True)               # she asks for it herself
+    assert len(launches) == 5
+
+
+def test_mail_whose_host_died_before_the_agent_read_it_goes_back_to_waiting(
+        bot_client, monkeypatch):
+    """A killed host puts nothing back itself; the minute tick does. A launch
+    only just claimed is left alone, or it would be delivered twice."""
+    monkeypatch.setattr(observatory, "_spawn_host", lambda *args: True)
+    _, b = _seed_two()
+    row = peermail.send(b, "did you get this?", kind="B")
+    peermail.claim([row], "starting")
+    assert observatory.drain_all_inbox() == 0
+    assert peermail.get(row["id"])["delivered_how"] == "starting"
+    monkeypatch.setattr(observatory, "_MAIL_LAUNCH_SEC", 0)
+    observatory.drain_all_inbox()
+    assert peermail.get(row["id"])["status"] == "waiting"
+
+
+def test_stop_before_the_mail_is_read_does_not_send_it_again(bot_client, monkeypatch):
+    """Her Stop means stop; an interrupt means start again with everything."""
+    _, b = _seed_two()
+    row = peermail.send(b, "go", kind="B")
+    turn_input = observatory._TurnInput(None)
+    monkeypatch.setattr(observatory, "_stop_requested", {b})
+    peermail.claim([row], "starting")
+    observatory._settle_unread_mail(b, [row["id"]], turn_input)
+    assert peermail.get(row["id"])["delivered_how"] == "batched"
+
+    other = peermail.send(b, "and this", kind="B")
+    peermail.claim([other], "starting")
+    turn_input.interrupted = True
+    observatory._settle_unread_mail(b, [other["id"]], turn_input)
+    assert peermail.get(other["id"])["status"] == "waiting"
 
 
 def test_a_turn_records_context_size_and_final_output_per_model_call(bot_client, tmp_path):

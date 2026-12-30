@@ -56,6 +56,17 @@ def clone(model, text: str, reference_wav: str, reference_text: str):
     return _joined(model.generate(text=text, ref_audio=reference_wav, ref_text=reference_text), model)
 
 
+def clone_pieces(model, text: str, reference_wav: str, reference_text: str, every_seconds: float = 0.8):
+    """The same speech as clone(), handed over in pieces while it is still
+    being made: one numpy array for about every `every_seconds` of sound."""
+    import mlx.core as mx
+    import numpy as np
+    for result in model.generate(text=text, ref_audio=reference_wav, ref_text=reference_text,
+                                 stream=True, streaming_interval=every_seconds):
+        if result.audio.size:
+            yield np.array(result.audio.astype(mx.float32))
+
+
 def forget_memory():
     """Let go of a model that is no longer used and start the peak-memory
     count again, so the next model's number is its own."""

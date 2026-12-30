@@ -4,7 +4,8 @@ What these pin: a helper run is handed the current summaries plus what's new,
 its answer REPLACES the summaries, each member's summary comes from a call of
 its own (and a member with nothing new gets none), everything it read and
 wrote is recorded, its messages go only to members, questions in its mailbox
-are answered in the same run, and runs are debounced after member turns.
+are answered in the same run, runs are debounced after member turns, never two
+at once, and mail or a summary is never lost to a run that fails.
 """
 import json
 
@@ -19,6 +20,10 @@ import swarms
 from routes import observatory
 
 
+# Taken before the `swarm` fixture switches detached runs off.
+_REAL_SPAWN = swarm_helper._spawn
+
+
 def _seed(*conv_ids, **fields):
     (store.DATA_DIR / "bot_chats").mkdir(parents=True, exist_ok=True)
     with store.mutate("bot_chats/index", {}) as index:
@@ -31,6 +36,9 @@ def swarm(data_dir, monkeypatch):
     """Two sessions that have talked, with the helper's model faked and no
     detached processes."""
     monkeypatch.setattr(swarm_helper, "_spawn", lambda *a, **k: True)
+    # Mail to a member would start a real agent; never from here.
+    monkeypatch.setattr(observatory, "_spawn_host", lambda *a, **k: True)
+    monkeypatch.setattr(observatory, "CLAUDE_BIN", "/nowhere/claude")
     _seed("2026-09-27.100000", "2026-09-27.110000")
     (store.DATA_DIR / "bot_chats" / "2026-09-27.100000.jsonl").write_text(
         json.dumps({"type": "user", "text": "build the pond page", "ts": "2026-09-27T10:00:00"}) + "\n")
@@ -221,3 +229,163 @@ def test_reshape_rewrites_idle_summaries_without_calling_them_new(swarm, monkeyp
     assert members == {
         "2026-09-27.100000": ("Now: Old 2026-09-27.100000", "2026-09-27T12:00:00"),
         "2026-09-27.110000": ("Old 2026-09-27.110000", "2026-09-27T12:00:00")}   # finished: left as it was
+
+
+# --- Runs that fail, collide or message the wrong session ---------------------
+
+A, B = "2026-09-27.100000", "2026-09-27.110000"
+
+
+@pytest.fixture
+def runs(swarm, monkeypatch):
+    """The real _spawn, collecting the runs it would start instead of
+    starting them. Each is what `main` would be given."""
+    started = []
+    monkeypatch.setattr(swarm_helper, "_spawn", _REAL_SPAWN)
+    monkeypatch.setattr(swarm_helper, "_detach",
+                        lambda swarm_id, args: started.append(["swarm_helper.py", *args]))
+    return started
+
+
+def _entry(conv):
+    return store.read("bot_chats/index", {})[conv]
+
+
+def _log(conv):
+    path = store.DATA_DIR / "bot_chats" / f"{conv}.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_a_question_survives_a_failed_run_and_is_answered_by_the_next(swarm, runs, monkeypatch):
+    """Through the process entry point, as in production: the model is down,
+    then it isn't. The question is asked in the chat once and answered once."""
+    helper = swarm_helper.ensure_helper(swarm)
+    question = peermail.send(helper, "who has pond.py?", kind="B")
+
+    def down(text):
+        raise RuntimeError("model down")
+    _fake_model(monkeypatch, {})
+    monkeypatch.setattr(swarm_helper, "_call_model", down)
+    assert observatory.drain_inbox(helper) is True
+    assert swarm_helper.main(runs.pop()) == 1
+    assert peermail.get(question["id"])["status"] == "waiting"
+    assert runs == []                                   # not retried on the spot
+
+    _fake_model(monkeypatch, {"name": "N", "summary": "S", "messages": [
+        {"to": "owner", "text": "the first one does"}]})
+    with store.mutate("bot_chats/index", {}) as index:
+        index[helper]["mail_retry"]["after"] = "2026-01-01T00:00:00"
+    assert observatory.drain_inbox(helper) is True
+    assert swarm_helper.main(runs.pop()) == 0
+    assert peermail.get(question["id"])["delivered_how"] == "batched"
+    assert [e["text"] for e in _log(helper) if e["type"] == "user"] == ["who has pond.py?"]
+    assert "the first one does" in json.dumps(_log(helper))
+    assert not _entry(helper)["running"] and "mail_retry" not in _entry(helper)
+
+
+def test_a_question_survives_a_run_that_crashes_or_cannot_start(swarm, runs, monkeypatch):
+    helper = swarm_helper.ensure_helper(swarm)
+    question = peermail.send(helper, "anyone there?", kind="B")
+    monkeypatch.setattr(swarm_helper, "gather", lambda *a: 1 / 0)
+    observatory.drain_inbox(helper)
+    assert swarm_helper.main(runs.pop()) == 1
+    assert peermail.get(question["id"])["status"] == "waiting"
+
+    def no_process(*a):
+        raise OSError("too many processes")
+    monkeypatch.setattr(swarm_helper, "_detach", no_process)
+    assert observatory.drain_inbox(helper, now=True) is False
+    assert peermail.get(question["id"])["status"] == "waiting"
+    assert not _entry(helper)["running"]
+
+
+def test_mail_that_arrives_during_a_run_is_answered_as_soon_as_it_ends(swarm, runs, monkeypatch):
+    helper = swarm_helper.ensure_helper(swarm)
+    _fake_model(monkeypatch, {"name": "N", "summary": "S", "messages": []})
+    assert swarm_helper.poke(swarm, "turn") is True
+    late = peermail.send(helper, "one more thing", kind="B")
+    assert observatory.drain_inbox(helper) is False     # busy
+    assert swarm_helper.main(runs.pop()) == 0
+    assert runs == [["swarm_helper.py", "run", str(swarm), "message", "--questions", str(late["id"])]]
+
+
+def test_two_turns_ending_together_start_one_run(swarm, runs, monkeypatch):
+    """The second turn saw a free helper just before the first marked it busy;
+    it is noted for later rather than run beside the first."""
+    helper = swarm_helper.ensure_helper(swarm)
+    real, stale_looks = observatory._effective_running, [False]
+    assert swarm_helper.poke(swarm, "turn") is True
+    monkeypatch.setattr(observatory, "_effective_running", lambda conv, entry: (
+        stale_looks.pop() if stale_looks else real(conv, entry)))
+    assert swarm_helper.poke(swarm, "turn") is False
+    assert len(runs) == 1 and _entry(helper)["helper_pending"] == "turn"
+
+
+def test_one_helper_that_cannot_start_does_not_stop_the_others(swarm, monkeypatch):
+    helper = swarm_helper.ensure_helper(swarm)
+    with store.mutate("bot_chats/index", {}) as index:
+        index[helper]["helper_pending"] = "turn"
+        index["0-broken"] = {"role": "swarm_helper", "swarm_id": 999, "helper_pending": "turn"}
+        # The broken one comes first in the tick's walk.
+        ordered = {"0-broken": index.pop("0-broken"), **dict(index)}
+        index.clear()
+        index.update(ordered)
+    real = swarm_helper.poke
+    monkeypatch.setattr(swarm_helper, "poke", lambda sid, trig: (
+        1 / 0 if sid == 999 else real(sid, trig)))
+    monkeypatch.setattr(swarm_helper, "watch_retirement", lambda *a: False)
+    assert swarm_helper.tick() == 1
+
+
+def test_it_answers_an_outsider_and_leaves_finished_members_alone(swarm, monkeypatch):
+    """A message wakes a session, so one to a finished member would bring it
+    back; and whoever asked gets an answer, member or not."""
+    sent = []
+    monkeypatch.setattr(observatory, "peer_send",
+                        lambda frm, to, text, mode="inject": sent.append(to))
+    _seed("outsider")
+    with store.mutate("bot_chats/index", {}) as index:
+        index[B]["done_at"] = "2026-09-27T12:30:00"
+    helper = swarm_helper.ensure_helper(swarm)
+    question = peermail.send(helper, "is pond.py free?", from_conv="outsider")
+    _fake_model(monkeypatch, {"name": "N", "summary": "S", "messages": [
+        {"to": "outsider", "text": "yes"}, {"to": A, "text": "heads up"},
+        {"to": B, "text": "heads up"}]})
+    swarm_helper.run(swarm, "message", [question["id"]])
+    assert sent == ["outsider", A]
+    # B handed its work on rather than finishing: mail for it reaches whoever took over.
+    _seed("successor")
+    with store.mutate("bot_chats/index", {}) as index:
+        index[B]["continued_by"] = "successor"
+    swarm_helper.run(swarm)
+    assert sent[2:] == [A, B]
+
+
+def test_a_run_sees_what_it_already_said_and_what_was_said_while_it_thought(swarm, monkeypatch):
+    helper = swarm_helper.ensure_helper(swarm)
+    clock = iter(f"2027-01-01T00:00:{n:02d}" for n in range(60))
+    monkeypatch.setattr(swarm_helper, "_now", lambda: next(clock))
+    monkeypatch.setattr(peermail, "_now", lambda: next(clock))
+    peermail.send(A, "you both edit pond.py", from_conv=helper)
+    seen = []
+    _fake_model(monkeypatch, {"name": "N", "summary": "S", "messages": []})
+
+    def talk_meanwhile(text):
+        seen.append(text)
+        if len(seen) == 1:
+            peermail.send(B, "I moved the heron", from_conv=A)
+        return {"name": "N", "summary": "S", "messages": []}, 0.01
+    monkeypatch.setattr(swarm_helper, "_call_model", talk_meanwhile)
+    swarm_helper.run(swarm)
+    swarm_helper.run(swarm)
+    assert all("you both edit pond.py" in text for text in seen)
+    assert "I moved the heron" not in seen[0] and "I moved the heron" in seen[1]
+
+
+def test_an_empty_answer_replaces_neither_name_nor_summary(swarm, monkeypatch):
+    _fake_model(monkeypatch, {"name": "Pond", "summary": "Goal: the pond.", "messages": []})
+    swarm_helper.run(swarm)
+    _fake_model(monkeypatch, {"name": " ", "summary": "", "messages": []})
+    swarm_helper.run(swarm)
+    [card] = swarms.overview()
+    assert (card["name"], card["summary"]) == ("Pond", "Goal: the pond.")

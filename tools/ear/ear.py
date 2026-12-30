@@ -13,10 +13,16 @@ nothing in the Flask app imports this. It touches
   window.py      the live page on this machine: the state, the entry being
                  spoken (which she can edit there), the words as they come,
                  what the ear says back, and whether each entry is in the journal
-  popup.py       that page full screen in a window of its own, started beside
-                 the listener; it pops up when she speaks and hides when done
+  popup.py       that page in a window of its own, started beside the
+                 listener; it pops up when she speaks and hides when done — a
+                 little panel on the right of the screen if she is at the
+                 keyboard, the whole screen if she is away from it
   sounds.py      the ear's own sounds (chimes, a blip, a notice tap), made
                  from sine tones, and reading a sound's length and shape
+  reply_stream.py  the player that starts the Keeper's reply while the rest of
+                 it is still being made
+  voice/hear.py  the hearing: a server on this machine that turns speech into
+                 words, a few times a second while she talks
   voice/         the Keeper's own designed voice: its own venv (Python 3.11+),
                  and serve.py, a server on this machine started beside the
                  listener, that turns a reply into a wav (see voice/*.py)
@@ -37,8 +43,9 @@ and keeps these files of its own under ~/.local/share/exo-ear/:
   ear.pid        the running ear's process number, so an install can stop it
   ear.log        what the installed ear prints (the app has no Terminal)
 
-Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Whisper
-(faster-whisper, on this machine; no audio leaves it) -> wake.parse. A
+Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Parakeet
+(voice/hear.py, or Whisper where that can't run; no audio leaves this machine)
+-> wake.parse. A
 "hey exo" command is sent at once and its reply shown. Anything else joins
 the Draft (draft.py): pauses don't end an entry; "send it" does, and the
 Keeper answers out loud in its own voice (Voice; the Mac voice when that
@@ -47,8 +54,7 @@ voice: it speaks in sounds (Cues) — a chime when it is ready, a blip when it
 starts hearing her, a chime when it goes to the Keeper, a done sound — and
 its few words go on the page. The ear is deaf while the Keeper speaks, so
 it never transcribes that voice; a sound never makes it deaf. While she
-talks, a second small model (LiveWords) gives the window rough words before
-each pause; the window can edit the draft too, through the actions queue
+talks, LiveWords gives the window the words so far, before each pause; the window can edit the draft too, through the actions queue
 the loop drains every frame. What the ear says is put in the window as
 words timed at the voice's pace, so the page can play them. A light hook
 (--light) runs a shell command on every state change so a bulb, a menu-bar
@@ -80,9 +86,11 @@ import os
 import pathlib
 import plistlib
 import queue
+import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -94,6 +102,8 @@ from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import draft as drafting  # noqa: E402
+import mac_window         # noqa: E402
+import reply_stream       # noqa: E402
 import segmenter as seg   # noqa: E402
 import sounds             # noqa: E402
 import wake               # noqa: E402
@@ -104,13 +114,90 @@ SAMPLE_RATE = 16000
 FRAME_SECONDS = 0.03
 FRAME_SAMPLES = int(SAMPLE_RATE * FRAME_SECONDS)
 
-# Lines Whisper produces from silence or breath — it was trained on subtitles,
-# so an empty room comes back as a sign-off. Dropped before they reach the
-# journal; a real sentence that merely contains these words is unaffected.
-HALLUCINATIONS = {
-    "thank you.", "thank you", "thanks for watching.", "thanks for watching",
-    "you", "you.", "bye.", "bye", ".", "the end.", "so", "um", "uh",
+# What Whisper says when nobody is talking. It was trained largely on
+# subtitles, so an empty room decodes to the most likely way a video ends —
+# "Thanks for watching. I will see you next time." — and a cough comes back
+# honestly transcribed as "Cough, cough, cough." Neither is a journal entry.
+#
+# Nothing here is a guess about confidence: Whisper is not unsure when it does
+# this, it is confidently wrong, which is why the no_speech_prob gate in
+# Transcriber lets it through. These are the two things such a transcript has
+# that a real one doesn't — it is made of nothing but sign-off words, or it
+# loops on one short phrase.
+
+# Words that carry no entry by themselves. Deliberately tight: a word that
+# turns up inside real sentences ("like", "please", "time") is left out, even
+# though it appears in sign-offs, because the cost of the two mistakes is not
+# equal. A cough left in the journal is noise she can see and delete; a real
+# thought dropped is gone, and she would never know it had been.
+FILLER_WORDS = {
+    "thank", "thanks", "you", "your", "bye", "goodbye", "night", "cough",
+    "coughs", "coughing", "ok", "okay", "oh", "so", "um", "uh", "mm", "hmm",
+    "er", "ah", "eh", "yeah", "yep", "the", "end", "i", "its",
 }
+
+# Whole sentences Whisper produces from silence, with punctuation and capitals
+# taken off. Matched as a whole sentence, never as a part of one, so a real
+# sentence that happens to contain one of these is untouched.
+SIGNOFF_SENTENCES = {
+    "thanks for watching", "thank you for watching",
+    "thanks for listening", "thank you for listening",
+    "thanks for having me", "thank you so much", "thanks so much",
+    "thank you very much", "thanks very much", "thanks a lot",
+    "see you next time", "see you later", "see you soon",
+    "i will see you next time", "ill see you next time",
+    "we will see you next time", "well see you next time",
+    "and i will see you next time", "and ill see you next time",
+    "thats it", "thats it for today", "well thats it for today",
+    "thats all for today", "thats all",
+    "have a great night", "have a great day",
+    "have a good night", "have a good day",
+    "good night", "good day", "the end",
+    "please subscribe", "dont forget to subscribe", "like and subscribe",
+}
+
+# A short sentence saying itself this many times is a loop, not speech.
+LOOP_REPEATS = 3
+LOOP_SENTENCE_WORDS = 3     # only short sentences count: real speech repeats long ones
+
+_SENTENCE_SPLIT = re.compile(r"[.!?]+")
+_SENTENCE_WORDS = re.compile(r"[^\w\s']+")
+
+
+def _sentences(text: str) -> "list[list[str]]":
+    """The text as sentences, each a list of plain lowercase words. Used by
+    both rules below, so they always agree on where a sentence ends."""
+    out = []
+    for piece in _SENTENCE_SPLIT.split(text):
+        # Apostrophes come off here, so "that's" and "thats" are one word and
+        # the sets below need only the plain spelling. Whisper punctuates the
+        # same sign-off both ways, and matching missed half of them.
+        words = [word.replace("'", "")
+                 for word in _SENTENCE_WORDS.sub(" ", piece.lower()).split()]
+        words = [word for word in words if word]
+        if words:
+            out.append(words)
+    return out
+
+
+def _says_nothing(words: "list[str]") -> bool:
+    """A sentence carrying no entry: every word is filler, or the whole
+    sentence is one of Whisper's sign-offs."""
+    return all(word in FILLER_WORDS for word in words) or " ".join(words) in SIGNOFF_SENTENCES
+
+
+def _loops(sentences: "list[list[str]]") -> bool:
+    """One short sentence said LOOP_REPEATS times or more — "Bye. Bye. Bye.
+    Bye. Bye." Real speech does not repeat a three-word sentence five times;
+    a model that has run out of audio does, every time."""
+    counts = {}
+    for words in sentences:
+        if len(words) <= LOOP_SENTENCE_WORDS:
+            key = " ".join(words)
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] >= LOOP_REPEATS:
+                return True
+    return False
 
 
 def state_dir() -> pathlib.Path:
@@ -193,6 +280,7 @@ class Sender:
     def __init__(self, url: str, secret: str, home: pathlib.Path, timeout: float = 8.0):
         self.url = url.rstrip("/") + "/api/ear/heard"
         self.reply_url = url.rstrip("/") + "/api/ear/reply"
+        self.delete_url = url.rstrip("/") + "/api/ear/delete"
         self.secret = secret
         self.spool = home / "spool.jsonl"
         self.timeout = timeout
@@ -211,6 +299,13 @@ class Sender:
         """Ask once whether the Keeper has answered: {done: False} or
         {done: True, reply}; None when the server can't be reached."""
         return self._post({**pending, "device": device}, url=self.reply_url)
+
+    def delete_card(self, card: str) -> dict | None:
+        """Ask the server to take one entry back out of the journal. Returns
+        what it said, or None when it couldn't be reached — a delete is never
+        spooled: nothing should be deleted later, from a queue, once she has
+        stopped looking at the list she asked it from."""
+        return self._post({"card": card}, url=self.delete_url)
 
     def replay(self) -> int:
         """Push spooled payloads through, stopping at the first failure so
@@ -246,14 +341,21 @@ class Sender:
         except urllib.error.HTTPError as exc:
             # The server answered and refused: a wrong secret or an empty
             # text. Spooling it would just fail again forever, so say so.
-            print(f"  server refused ({exc.code}): {exc.read().decode(errors='replace')[:200]}", file=sys.stderr)
-            return {"ok": False, "refused": exc.code}
+            # Its own words are kept as well, so a refusal that she needs to
+            # read — a card too old to take back — can be shown on the page.
+            said = exc.read().decode(errors="replace")[:200]
+            print(f"  server refused ({exc.code}): {said}", file=sys.stderr)
+            try:
+                message = str(json.loads(said).get("error") or "")
+            except ValueError:
+                message = ""
+            return {"ok": False, "refused": exc.code, "message": message}
         except (urllib.error.URLError, TimeoutError, OSError):
             return None
 
 
 # ---------------------------------------------------------------------------
-# Transcribing: Whisper on this machine.
+# Transcribing: Parakeet, with Whisper behind it. Both on this machine.
 # ---------------------------------------------------------------------------
 
 class Transcriber:
@@ -274,6 +376,62 @@ class Transcriber:
         # chair-creaks the loudness gate let through.
         parts = [s.text.strip() for s in segments if s.no_speech_prob < 0.6 and s.text.strip()]
         return " ".join(parts).strip()
+
+
+class FastTranscriber:
+    """Hear with Parakeet (voice/hear.py, a server beside the ear), and with
+    Whisper only when that can't answer. Whisper is loaded the first time it
+    is needed and let go when Parakeet is back, because this Mac hasn't the
+    memory to keep both."""
+
+    def __init__(self, make_whisper, url: str | None = None, timeout: float = 15.0):
+        self._make_whisper = make_whisper
+        self._whisper = None
+        self.url = url                # set by start_hearing; None means Whisper
+        self.timeout = timeout
+
+    def ask(self, samples) -> str:
+        """Parakeet's words for these samples (-1..1); raises if it can't."""
+        try:
+            import numpy as np        # only for speed: pcm16 also takes a plain list
+            samples = np.asarray(samples, dtype=np.float32)
+        except ImportError:
+            pass
+        sound = sounds.pcm16(samples)
+        request = urllib.request.Request(self.url + "/hear", data=sound, method="POST",
+                                         headers={"Content-Type": "application/octet-stream"})
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return str(json.loads(response.read().decode()).get("text") or "")
+
+    def transcribe(self, samples) -> str:
+        if self.url:
+            try:
+                text = self.ask(samples)
+                self._whisper = None
+                return text
+            except Exception as exc:
+                print(f"  hearing: no answer ({exc}); using Whisper for this one", flush=True)
+        if self._whisper is None:
+            self._whisper = self._make_whisper()
+        return self._whisper.transcribe(samples)
+
+    def ready(self) -> bool:
+        try:
+            with urllib.request.urlopen(self.url + "/health", timeout=2.0) as response:
+                return bool(json.loads(response.read().decode()).get("ready"))
+        except Exception:
+            return False
+
+
+class LiveHearing:
+    """The same Parakeet for the words while she talks. It never falls back:
+    a missed pass costs nothing, since the final words come separately."""
+
+    def __init__(self, fast: FastTranscriber):
+        self._fast = fast
+
+    def transcribe(self, samples) -> str:
+        return self._fast.ask(samples)
 
 
 # ---------------------------------------------------------------------------
@@ -312,8 +470,12 @@ class LiveWords:
 
     EVERY_SECONDS = 0.8
 
-    def __init__(self, transcriber, show, start: bool = True):
+    def __init__(self, transcriber, show, start: bool = True, every: float | None = None, eager: bool = False):
         self.transcriber = transcriber
+        self.every = every or self.EVERY_SECONDS
+        # Eager, for a model that seldom changes its mind: show every word but
+        # the last, which may be only half said, without waiting for a second pass.
+        self.eager = eager
         self.show = show
         self._lock = threading.Lock()
         self._jobs: "queue.Queue" = queue.Queue(maxsize=1)
@@ -331,7 +493,11 @@ class LiveWords:
         if self._opened_at is None:
             self._opened_at = self._offered_at = now
             return False
-        if self._busy or now - self._offered_at < self.EVERY_SECONDS:
+        if self._busy or now - self._offered_at < self.every:
+            return False
+        # Less than a second of sound is guessed at ("Mm-hmm"), and eager
+        # shows a guess at once.
+        if self.eager and now - self._opened_at < 1.0:
             return False
         samples = peek()
         if not samples:
@@ -364,6 +530,8 @@ class LiveWords:
                 return                    # that utterance is already over
             current = text.split()
             shown = settled_words(self._previous, current)
+            if self.eager:
+                shown = current[:max(len(shown), len(current) - 1)]
             self._previous = current
             self.show(" ".join(shown))
 
@@ -382,10 +550,24 @@ def level_of(rms: float, threshold: float) -> float:
 
 
 def worth_keeping(text: str) -> bool:
-    """A transcript worth recording: not empty, not one of Whisper's
-    silence sign-offs."""
-    cleaned = text.strip().lower()
-    return bool(cleaned) and cleaned not in HALLUCINATIONS
+    """A transcript worth recording: not empty, and not Whisper talking to
+    itself in a quiet room.
+
+    It drops an utterance only when the WHOLE of it says nothing — every
+    sentence filler or a sign-off, or one short sentence on a loop. A single
+    real sentence anywhere keeps the lot, because half an entry is worse than
+    a messy one: she can see and delete a cough, but she cannot know about a
+    thought that was never written down.
+
+    Prompt that produced this: entries reading "Cough, cough, cough, cough."
+    and "Thanks for watching. I will see you next time." were reaching the
+    journal, about a third of everything saved."""
+    sentences = _sentences(text)
+    if not sentences:
+        return False
+    if _loops(sentences):
+        return False
+    return not all(_says_nothing(words) for words in sentences)
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +594,64 @@ def _say(text: str, voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
     return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+# Keeping the sound of what she said.
+AUDIO_BITRATE = 24000      # aac bits a second: speech stays clear, a minute is about 180KB
+_said_no_afconvert = False
+
+
+def save_entry_audio(home: pathlib.Path, chunks: list, rate: int, when=None):
+    """Keep what she actually said for one finished entry: the utterances that
+    went into it, joined, under audio/<date>/<time>.
+
+    The point is that the transcript is a guess and the recording isn't — it
+    is what settles a word the ear heard wrong, and it is the only way to tell
+    a real cough from Whisper inventing one. Only the utterances that became
+    the entry are kept: the ones worth_keeping threw away are not recorded.
+
+    Returns the file written, or None when there was nothing to write.
+
+    Prompt that produced this: "i am also wanting it to save audio as well
+    from when i'm speaking"."""
+    samples = []
+    for chunk in chunks:
+        samples.extend(chunk)
+    if not samples:
+        return None
+    when = when or datetime.now()
+    folder = home / "audio" / when.strftime("%Y-%m-%d")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        wav = folder / (when.strftime("%H-%M-%S") + ".wav")
+        sounds.write_wav(wav, samples, rate)
+    except OSError as exc:
+        print(f"  (couldn't keep the sound of that entry: {exc})", flush=True)
+        return None
+    return _squeeze(wav)
+
+
+def _squeeze(wav: pathlib.Path):
+    """The wav as a much smaller m4a, with the wav deleted — the Mac's own
+    `afconvert`, about a twelfth the size with speech still clear. Where there
+    is no afconvert, or it refuses, the wav stays and says so: a silent
+    fallback here would fill the disk twelve times faster without a word."""
+    global _said_no_afconvert
+    if not shutil.which("afconvert"):
+        if not _said_no_afconvert:
+            _said_no_afconvert = True
+            print("  (no `afconvert` here: entry sound stays as wav, about twelve "
+                  "times the size)", flush=True)
+        return wav
+    small = wav.with_suffix(".m4a")
+    done = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", str(AUDIO_BITRATE),
+                           str(wav), str(small)], capture_output=True, text=True)
+    if done.returncode != 0 or not small.exists():
+        print(f"  (afconvert wouldn't squeeze {wav.name}: "
+              f"{(done.stderr or '').strip()[:120]}; keeping the wav)", flush=True)
+        return wav
+    wav.unlink()
+    return small
+
+
 _said_no_afplay = False
 
 
@@ -428,6 +668,17 @@ def _play_file(path) -> "subprocess.Popen | None":
     return subprocess.Popen(["afplay", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _play_stream(rate: int) -> "subprocess.Popen | None":
+    """Start the player that speaks sound as it is fed to it (reply_stream.py).
+    Its standard input takes 16-bit samples; it runs until they are played."""
+    try:
+        return subprocess.Popen([sys.executable, str(pathlib.Path(reply_stream.__file__).resolve()), str(rate)],
+                                stdin=subprocess.PIPE)
+    except OSError as exc:
+        print(f"  keeper voice: the player wouldn't start ({exc}); playing the reply once it is whole", flush=True)
+        return None
+
+
 def words_per_minute(text: str, seconds: float) -> float:
     """The pace of a sound that says `text` in `seconds`, so the page plays
     the words in step with the voice whatever its speed."""
@@ -438,16 +689,16 @@ def words_per_minute(text: str, seconds: float) -> float:
 
 
 class Voice:
-    """The Keeper's voice: turn a reply into a sound file to play.
+    """The Keeper's voice: turn a reply into sound.
 
     First choice is the designed voice, asked of voice/serve.py over
-    127.0.0.1 (`server_url`, set when listen() has started it), with a
-    timeout so a slow model never holds a reply for long. If that is off,
-    not running, slow or fails, the reply is rendered with the Mac's own
-    `say` into a wav instead, in `mac_voice`, and the log says why. Either
-    way the result is a file, so its length and loudness shape can be read
-    (the page plays the words and the background wave from them).
-    render() returns {path, seconds, how}, or None when neither worked."""
+    127.0.0.1 (`server_url`, set when listen() has started it), which sends
+    the sound while it is still making it (open_stream). If that is off, not
+    running, or silent for `timeout` seconds, the reply is made with the
+    Mac's own `say` instead (mac), in `mac_voice`, and the log says why.
+    Either way the sound ends up in a file, so its length and loudness shape
+    can be read (the page plays the words and the background wave from
+    them)."""
 
     KEEP_SECONDS = 600.0      # old reply files are deleted after ten minutes
 
@@ -460,33 +711,51 @@ class Voice:
         self.rate = rate
         self._made = 0
 
-    def render(self, text: str) -> dict | None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        self._tidy()
+    def warm(self):
+        """Tell the voice a reply is coming, so it is ready when the words
+        are. Only a nudge: if it can't be reached the reply will say so."""
         if self.server_url:
             try:
-                return self._designed(text)
-            except Exception as exc:          # anything at all: the Mac voice still answers
-                print(f"  keeper voice: {self._why(exc)}; using the Mac voice instead", flush=True)
-        return self._mac(text)
+                urllib.request.urlopen(self.server_url.rstrip("/") + "/warm", timeout=2.0).close()
+            except Exception:
+                pass
 
-    def _designed(self, text: str) -> dict:
+    def open_stream(self, text: str):
+        """Ask the designed voice for `text` as it is being made. Returns
+        (samples a second, the pieces of 16-bit sound); raises if the first
+        sound doesn't come in time."""
         request = urllib.request.Request(self.server_url.rstrip("/") + "/speak",
-                                         data=json.dumps({"text": text}).encode(),
+                                         data=json.dumps({"text": text, "stream": True}).encode(),
                                          headers={"Content-Type": "application/json"}, method="POST")
-        started = time.monotonic()
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            data = response.read()
-        path = self._new_file()
-        path.write_bytes(data)
-        seconds = sounds.duration(path)
-        if seconds <= 0:
-            raise ValueError("the voice server sent an empty sound")
-        print(f"  keeper voice: {seconds:.1f}s of speech, made in {time.monotonic() - started:.1f}s", flush=True)
-        return {"path": path, "seconds": seconds, "how": "keeper"}
+        response = urllib.request.urlopen(request, timeout=self.timeout)
 
-    def _mac(self, text: str) -> dict | None:
+        def pieces():
+            # A sample is two bytes, and the network may cut one in half: the
+            # odd byte waits for its other half.
+            left = b""
+            with response:
+                while True:
+                    got = response.read1(65536)
+                    if not got:
+                        return
+                    got = left + got
+                    whole = len(got) - len(got) % 2
+                    left = got[whole:]
+                    yield got[:whole]
+        return int(response.headers["X-Sample-Rate"]), pieces()
+
+    def keep(self, sound: bytes, rate: int) -> pathlib.Path:
+        """Save a finished reply as a wav among the last few minutes' ones."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._tidy()
+        path = self._new_file()
+        sounds.write_wav(path, [value / 32767 for value in struct.unpack(f"<{len(sound) // 2}h", sound)], rate)
+        return path
+
+    def mac(self, text: str) -> dict | None:
         """The reply in the Mac voice, written to a wav (16-bit, 22 kHz)."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._tidy()
         if not shutil.which("say"):
             return None
         path = self._new_file()
@@ -498,11 +767,11 @@ class Voice:
                 raise OSError(done.stderr.strip() or f"exit code {done.returncode}")
             return {"path": path, "seconds": sounds.duration(path), "how": "mac"}
         except Exception as exc:
-            print(f"  mac voice: could not render to a file ({self._why(exc)})", flush=True)
+            print(f"  mac voice: could not render to a file ({self.why(exc)})", flush=True)
             return None
 
     @staticmethod
-    def _why(exc: Exception) -> str:
+    def why(exc: Exception) -> str:
         if isinstance(exc, urllib.error.HTTPError):
             return f"the voice server answered {exc.code}"
         if isinstance(exc, (TimeoutError,)) or "timed out" in str(exc):
@@ -556,7 +825,7 @@ class Ear:
 
     REPLY_TIMEOUT = 60.0      # a reply means a model call on the server
     KEEPER_WAIT = 150.0       # how long to wait for the Keeper before giving up out loud
-    POLL_SECONDS = 2.0
+    POLL_SECONDS = 0.5        # how often the server is asked whether the Keeper has answered
 
     def __init__(self, args, home: pathlib.Path):
         self.args = args
@@ -569,14 +838,12 @@ class Ear:
         self._last_chime = None
         self._was_paused = False
         self._cue_until = 0.0           # a chime is playing until then (see cue_playing)
+        self.home = home
         self.heard_log = home / "heard.jsonl"
-        self.transcriber = Transcriber(args.model, args.language)
-        # The live words: a second, small model on two threads, so the words
-        # on screen keep up without the laptop's fan and battery paying for it.
-        self.live = None
-        if getattr(args, "live_words", False):
-            self.live = LiveWords(Transcriber(args.live_model, args.language, cpu_threads=2), self._show_live)
-            print(f"live words: whisper '{args.live_model}', 2 threads", flush=True)
+        self._entry_audio: list = []    # the sound of each utterance in the open entry
+        # Parakeet when it can run here (start_hearing turns it on), else Whisper.
+        self.transcriber = FastTranscriber(lambda: Transcriber(args.model, args.language))
+        self.live = None          # the words while she talks; start_hearing sets it
         self.sender = None if args.dry_run else Sender(args.url, args.secret, home)
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
@@ -730,7 +997,7 @@ class Ear:
             print(f"[{_clock()}] ({seconds:.1f}s, nothing worth keeping{': ' + text if text else ''})", flush=True)
             self._show_live("")
             return
-        self.handle_utterance(text, now)
+        self.handle_utterance(text, now, samples=segment.samples)
 
     def hear_live(self, cutter, now: float):
         """Every frame while she talks: let the live words take a look."""
@@ -765,13 +1032,18 @@ class Ear:
             self.live.finish()
         self._show_live("")
 
-    def handle_utterance(self, text: str, now: float):
+    def handle_utterance(self, text: str, now: float, samples=None):
         heard = wake.parse(text)
         if heard.kind == "command":
             print(f"[{_clock()}] command: {heard.text}", flush=True)
             self._show_live("")
             self.send_command(heard)
             return
+        # Keep this utterance's sound with the entry it is joining. Below the
+        # command check on purpose: "hey exo…" is not part of an entry, so its
+        # sound must not be left behind to be filed with whatever she says next.
+        if samples is not None:
+            self._entry_audio.append(samples)
         closed = self.draft.feed(text, now)
         self._show_draft(live="")       # the final words replace the live ones, in one picture
         if closed is None:
@@ -796,6 +1068,7 @@ class Ear:
             self._show_outcome(shown, entry, reply)
             self.light.set("sent" if entry["sent"] else "offline")
             if reply and reply.get("reply"):
+                entry["reply"] = reply["reply"]      # kept, so it is still there after a restart
                 self._show_change(shown, reply=reply["reply"])
                 self.speak(reply["reply"], shown=shown)     # the ear bot's answer: the sent sound has played
         else:
@@ -808,6 +1081,7 @@ class Ear:
         heard = wake.Heard(kind="note", text=closed.text)
         print(f"[{_clock()}] entry ({closed.closed_by}): {closed.text}", flush=True)
         entry = self._log_entry(heard, closed_by=closed.closed_by)
+        self._keep_entry_sound(entry)
         if closed.spoken is not None and closed.spoken != closed.text:
             entry["spoken"] = closed.spoken      # she edited it: keep what was heard too
         self._show_draft()
@@ -830,6 +1104,7 @@ class Ear:
                                  kwargs={"shown": shown}, daemon=True).start()
             elif closed.closed_by == "command":
                 self.light.set("sent")
+                entry["reply"] = reply.get("reply") or ""   # kept, as above
                 self._show_change(shown, reply=reply.get("reply") or "")
                 # The server answered at once instead of asking the Keeper
                 # ("Saved. The Keeper is busy…"): that is news, so the notice tap.
@@ -850,7 +1125,9 @@ class Ear:
         "thinking" (see idle_state)."""
         self.awaiting += 1
         self.light.set("thinking")
-        print(f"[{_clock()}] the Keeper has it; the reply usually takes about half a minute. keep this running.", flush=True)
+        print(f"[{_clock()}] the Keeper has it", flush=True)
+        if self.aloud():
+            self.voice.warm()
         try:
             deadline = clock() + self.KEEPER_WAIT
             while clock() < deadline:
@@ -862,6 +1139,7 @@ class Ear:
                     reply = answer.get("reply") or "Saved."
                     print(f"[{_clock()}] keeper: {reply}", flush=True)
                     self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
+                    self._log_change(pending.get("card"), reply=answer.get("reply") or "")
                     self.light.set("sent")
                     if answer.get("reply"):
                         self.speak(reply, shown=shown, speaker="keeper")
@@ -888,10 +1166,10 @@ class Ear:
         microphone isn't allowed) is the error sound, played even with the
         Read-aloud switch off, and words that stay on the page.
 
-        `speaker="keeper"` is the Keeper's reply: rendered to a file in its
-        own voice (Voice.render: the designed voice, else the Mac voice),
-        played with afplay, and put on the page with the pace and loudness
-        shape of that very sound, timed from when it starts playing."""
+        `speaker="keeper"` is the Keeper's reply: played in its own voice
+        while that is still being made, else in the Mac voice, and put on the
+        page with the pace and loudness shape of that very sound, timed from
+        when it starts playing (_speak_keeper)."""
         rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
         if warning:
             # An error the ear can't fix itself: the error sound (even with
@@ -911,13 +1189,17 @@ class Ear:
         self._show_speaking(shown, text, rate, False, speaker="ear")
 
     def _speak_keeper(self, text: str, shown, rate: int):
-        # The Keeper's words, in its voice. Made before anything plays, so
-        # the ear keeps listening while the sound is being made; deaf only
-        # once it plays (self.speaking is the afplay process).
+        # Say the Keeper's words, in the best voice there is. The ear keeps
+        # listening until sound actually plays, and is deaf only from then
+        # (self.speaking is the program playing it).
         if not self.aloud():
             self._show_speaking(shown, text, rate, False, speaker="keeper")
             return
-        rendering = self.voice.render(text)
+        # Put the words up at once; the page lights them as they are spoken.
+        self._show_speaking(shown, text, rate, True, speaker="keeper", preparing=True)
+        if self.voice.server_url and self._speak_streamed(text, shown, rate):
+            return
+        rendering = self.voice.mac(text)
         playing = _play_file(rendering["path"]) if rendering else None
         if playing is None:
             # Nothing to play from a file: the Mac voice straight out, at the
@@ -935,20 +1217,83 @@ class Ear:
         self._show_speaking(shown, text, words_per_minute(text, rendering["seconds"]), True,
                             speaker="keeper", levels=levels, voice=rendering["how"])
 
+    def _speak_streamed(self, text: str, shown, rate: int) -> bool:
+        """Say the reply in the designed voice while it is still being made.
+        False when no sound came at all, and the caller uses the Mac voice."""
+        asked = time.monotonic()
+        try:
+            samples_a_second, pieces = self.voice.open_stream(text)
+        except Exception as exc:
+            print(f"  keeper voice: {self.voice.why(exc)}; using the Mac voice instead", flush=True)
+            return False
+        player = _play_stream(samples_a_second)
+        hold_back = reply_stream.HoldBack(text)
+        sound, sent, levels, started_at = bytearray(), 0, [], None
+
+        def feed():
+            """Give the player what it hasn't had yet, and tell the page. The
+            real pace isn't known until the end, so until then the page goes
+            at the usual one."""
+            nonlocal sent, started_at, player
+            try:
+                player.stdin.write(sound[sent:])
+                player.stdin.flush()
+            except OSError as exc:
+                print(f"  keeper voice: the player stopped early ({exc})", flush=True)
+                player = None
+                return
+            sent = len(sound)
+            if started_at is None:
+                started_at = time.time() + 0.1       # the speaker takes a moment to be heard
+                self.speaking = player               # deaf from here until the player ends
+                print(f"  keeper voice: speaking {time.monotonic() - asked:.1f}s after the words came", flush=True)
+            self._show_speaking(shown, text, rate, True, speaker="keeper", voice="keeper",
+                                levels=sounds.as_shares(levels), started_at=started_at)
+        try:
+            for piece in pieces:
+                sound += piece
+                levels += sounds.loudness(struct.unpack(f"<{len(piece) // 2}h", piece),
+                                          samples_a_second, LEVELS_PER_SECOND)
+                made = len(sound) / 2 / samples_a_second
+                if player and (started_at or hold_back.ready(made, time.monotonic())):
+                    feed()
+        except Exception as exc:
+            print(f"  keeper voice: the reply was cut short ({self.voice.why(exc)})", flush=True)
+        if not sound:
+            if player:
+                player.stdin.close()
+            return False
+        if player and sent < len(sound):
+            feed()                                   # a reply too short to need holding back
+        if player:
+            player.stdin.close()
+        seconds = len(sound) / 2 / samples_a_second
+        path = self.voice.keep(bytes(sound), samples_a_second)
+        if started_at is None:
+            # No player to feed: play the whole thing from its file.
+            self.speaking = _play_file(path)
+            started_at = time.time()
+        self._show_speaking(shown, text, words_per_minute(text, seconds), True, speaker="keeper", voice="keeper",
+                            levels=sounds.envelope(path, per_second=LEVELS_PER_SECOND), started_at=started_at)
+        return True
+
     def _show_speaking(self, shown, text: str, pace: float, aloud: bool, speaker: str, levels=None, voice=None,
-                       warning: bool = False):
+                       warning: bool = False, preparing: bool = False, started_at: float | None = None):
         """Tell the page what is being said, from now, at `pace` words a
         minute. `levels` is the sound's loudness shape (LEVELS_PER_SECOND
         values a second) for the background wave; `voice` says whose voice
-        played it ("keeper" for the designed one, "mac" for the Mac's)."""
+        played it ("keeper" for the designed one, "mac" for the Mac's).
+        `preparing` means the words are here and the voice isn't yet."""
         if not self.window:
             return
-        speaking = {"n": shown, "text": text, "started_at": time.time(), "words_per_minute": pace,
+        speaking = {"n": shown, "text": text, "started_at": started_at or time.time(), "words_per_minute": pace,
                     "aloud": aloud, "speaker": speaker}
         if levels:
             speaking.update(levels=levels, levels_per_second=LEVELS_PER_SECOND)
         if voice:
             speaking["voice"] = voice
+        if preparing:
+            speaking["preparing"] = True
         if warning:
             speaking["warning"] = True      # the page keeps these words up until something else is said
         self.window.set_speaking(speaking)
@@ -1011,7 +1356,9 @@ class Ear:
             entry["refused"] = True
         else:
             status = "sent"
-        self._show_change(shown, status=status, card=(reply or {}).get("id"))
+        card = (reply or {}).get("id")
+        entry["card"] = card         # which journal card it became: what a delete needs
+        self._show_change(shown, status=status, card=card)
         # A send that got through pushed the kept ones through first (see
         # Sender.send), so an empty spool means nothing is waiting any more.
         spool = getattr(self.sender, "spool", None)
@@ -1052,6 +1399,63 @@ class Ear:
                 paused_flag.touch()
             elif action == "resume":
                 paused_flag.unlink(missing_ok=True)
+            elif action == "open-window":
+                self.window.ask_to_open()
+            elif action == "delete":
+                # Off the loop: it is a request to the server, and the loop
+                # must not stop listening while it waits for an answer.
+                threading.Thread(target=self.delete_entry, args=(payload.get("n"),),
+                                 daemon=True).start()
+
+    def delete_entry(self, number):
+        """Take one entry back out of the journal, asked for from the list on
+        the page. The card it became was kept when it was sent (_show_outcome),
+        and the server deletes the Keeper's answer to it along with it.
+
+        It is only taken off the page once the server says it is really gone:
+        a row that vanishes while the card is still in the journal is the one
+        outcome worth avoiding, because she would have no way of knowing."""
+        try:
+            number = int(number)
+        except (TypeError, ValueError):
+            return
+        entry = self.window.entry(number) if self.window else None
+        if entry is None:
+            return
+        card = entry.get("card")
+        if not card:
+            # No card means one of two very different things, and they must
+            # not be treated alike. An entry that never reached the journal
+            # has nothing there to delete, so it just leaves the page. One
+            # that did reach it but was written down before the ear kept card
+            # ids cannot be found to delete, and saying it was deleted would
+            # be a lie — the card would still be in the journal.
+            if entry.get("status") in ("waiting", "refused"):
+                self.window.remove_entry(number)
+                print(f"[{_clock()}] removed an entry that never reached the journal", flush=True)
+            else:
+                self.window.update_entry(number, trouble=(
+                    "This one was saved before the ear started keeping track of which card "
+                    "an entry became, so it can't be deleted from here. It is still in the "
+                    "journal, where you can delete it."))
+                print(f"[{_clock()}] delete: entry {number} has no card id recorded; "
+                      f"left in the journal", flush=True)
+            return
+        self.window.update_entry(number, status="deleting", trouble="")   # clear any earlier refusal
+        answer = self.sender.delete_card(card) if self.sender else {"ok": True}
+        if answer is None:
+            self.window.update_entry(number, status=entry.get("status", "sent"),
+                                     trouble="The server couldn't be reached. It is still in the journal.")
+            print(f"[{_clock()}] delete: the server couldn't be reached; {card} is still in the journal", flush=True)
+            return
+        if not answer.get("ok"):
+            self.window.update_entry(number, status=entry.get("status", "sent"),
+                                     trouble=answer.get("message") or "The server refused to delete this one.")
+            print(f"[{_clock()}] delete refused for {card}: {answer.get('message') or answer}", flush=True)
+            return
+        self.window.remove_entry(number)
+        self._log_change(card, deleted=True)
+        print(f"[{_clock()}] deleted from the journal: {card}", flush=True)
 
     @staticmethod
     def _seen(payload: dict) -> int:
@@ -1061,6 +1465,19 @@ class Ear:
             return 0
 
     # --- the local record ----------------------------------------------------
+
+    def _keep_entry_sound(self, entry: dict):
+        """Save the sound of the entry just closed, and note the file on it.
+        The held sound is let go either way, so one entry's sound can never
+        follow the next one."""
+        chunks, self._entry_audio = self._entry_audio, []
+        if not getattr(self.args, "keep_audio", True) or not chunks:
+            return
+        path = save_entry_audio(self.home, chunks, SAMPLE_RATE)
+        if path is None:
+            return
+        entry["audio"] = str(path.relative_to(self.home))
+        print(f"  sound kept: {entry['audio']} ({path.stat().st_size // 1024} KB)", flush=True)
 
     def _log_entry(self, heard: wake.Heard, closed_by: str | None) -> dict:
         entry = {"heard_at": datetime.now().isoformat(timespec="seconds"), "kind": heard.kind,
@@ -1073,25 +1490,51 @@ class Ear:
         with self.heard_log.open("a") as fh:
             fh.write(json.dumps(entry) + "\n")
 
+    def _log_change(self, card: str | None, **fields):
+        """Record something that became true about an entry after it was
+        written down — the Keeper's answer, which arrives a minute later, or
+        that she deleted it. The log is only ever appended to, so this is a
+        second line naming the journal card it is about, and reading the log
+        folds those onto the entry (see earlier_entries). Without it the
+        answers were gone at the next restart: the page came back showing
+        every entry with nothing under it."""
+        if not card:
+            return               # nothing to key it to; it was never in the journal
+        self._write_log({"heard_at": datetime.now().isoformat(timespec="seconds"),
+                         "card": card, **fields})
+
 
 def earlier_entries(heard_log: pathlib.Path, spool: pathlib.Path, limit: int = 20) -> list:
     """Today's entries from the local log, shaped for the window, so a
     restart doesn't open on an empty page. Where each one is comes from the
     log line, with one inference: a line marked unsent counts as in the
     journal once the spool is empty, because the spool is the only place an
-    unsent entry waits and it is replayed whole, in order."""
+    unsent entry waits and it is replayed whole, in order.
+
+    The log is only ever appended to, so what became true about an entry
+    afterwards — the Keeper's answer, or that she deleted it — is a later
+    line naming the same journal card (see _log_change). Those are folded
+    onto the entry here, and an entry she deleted is left out: both are why
+    the page comes back the way she last saw it."""
     if not heard_log.exists():
         return []
     today = datetime.now().date().isoformat()
     nothing_waiting = not spool.exists()
-    entries = []
+    entries, by_card = [], {}
     for line in heard_log.read_text().splitlines():
         try:
             logged = json.loads(line)
             heard_at = datetime.fromisoformat(logged["heard_at"])
         except (ValueError, KeyError, TypeError):
             continue
-        if not logged.get("text") or heard_at.date().isoformat() != today:
+        if heard_at.date().isoformat() != today:
+            continue
+        # A line with no words of its own is a later change to an entry
+        # already written down, found by the card it became.
+        if not logged.get("text"):
+            entry = by_card.get(logged.get("card"))
+            if entry is not None:
+                entry.update({k: v for k, v in logged.items() if k not in ("heard_at", "card")})
             continue
         if logged.get("refused"):
             status = "refused"
@@ -1099,9 +1542,14 @@ def earlier_entries(heard_log: pathlib.Path, spool: pathlib.Path, limit: int = 2
             status = "sent"
         else:
             status = "waiting"
-        entries.append({"kind": logged.get("kind", "note"), "text": logged["text"],
-                        "closed_by": logged.get("closed_by"), "status": status, "at": heard_at.timestamp()})
-    return entries[-limit:]
+        entry = {"kind": logged.get("kind", "note"), "text": logged["text"],
+                 "closed_by": logged.get("closed_by"), "status": status, "at": heard_at.timestamp(),
+                 "card": logged.get("card"), "reply": logged.get("reply") or ""}
+        entries.append(entry)
+        if entry["card"]:
+            by_card[entry["card"]] = entry
+    kept = [entry for entry in entries if not entry.pop("deleted", False)]
+    return kept[-limit:]
 
 
 def _report_popup_exit(process):
@@ -1137,8 +1585,11 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
     # window of its own, hidden until she speaks. It needs pywebview; where
     # that isn't installed the page opens in the browser instead (_show_draft).
     if importlib.util.find_spec("webview"):
-        ear.popup = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "popup.py"),
-                                      ear.window.url])
+        # Run as the opener app's own program where that was built, so the Dock
+        # shows the ear and not "Python"; plain Python otherwise.
+        program = mac_window.window_program(_opener_path()) or sys.executable
+        ear.popup = subprocess.Popen([program, str(pathlib.Path(__file__).resolve().parent / "popup.py"),
+                                      ear.window.url, str(args.big_after)])
         atexit.register(ear.popup.terminate)
         print(f"pop-up: started as process {ear.popup.pid}", flush=True)
         threading.Thread(target=_report_popup_exit, args=(ear.popup,), daemon=True).start()
@@ -1152,6 +1603,39 @@ def _report_voice_exit(process):
     should run as long as the ear does."""
     code = process.wait()
     print(f"keeper voice: the voice server stopped (exit code {code}); replies use the Mac voice now", flush=True)
+
+
+def start_hearing(ear: "Ear", args, wait_seconds: float = 20.0):
+    """Start Parakeet (voice/hear.py) and have the ear hear with it, both for
+    the words as she talks and the final ones. Where it can't run — no voice
+    venv, `--hearing whisper`, or still not ready after `wait_seconds` — the
+    ear hears with Whisper, as it does later on if Parakeet ever stops."""
+    python = VOICE_DIR / "venv" / "bin" / "python3"
+    wants_live = getattr(args, "live_words", False)
+    if getattr(args, "hearing", "parakeet") == "parakeet" and python.exists():
+        port = getattr(args, "hearing_port", 8767)
+        process = subprocess.Popen([str(python), str(VOICE_DIR / "hear.py"), "--port", str(port)])
+        atexit.register(process.terminate)
+        ear.transcriber.url = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + wait_seconds
+        while process.poll() is None and time.monotonic() < deadline and not ear.transcriber.ready():
+            time.sleep(0.2)
+        if process.poll() is None:
+            print(f"hearing: Parakeet, as process {process.pid}"
+                  + ("" if ear.transcriber.ready() else " (still loading; Whisper until it is ready)"), flush=True)
+            if wants_live:
+                ear.live = LiveWords(LiveHearing(ear.transcriber), ear._show_live, every=0.25, eager=True)
+            return process
+        ear.transcriber.url = None
+        print("hearing: Parakeet stopped while starting; using Whisper", flush=True)
+    else:
+        print("hearing: Whisper (for the faster one: sh voice/setup.sh)", flush=True)
+    if wants_live:
+        # A second, small model on two threads, so the words on screen keep up
+        # without the laptop's fan and battery paying for it.
+        ear.live = LiveWords(Transcriber(args.live_model, args.language, cpu_threads=2), ear._show_live)
+        print(f"live words: whisper '{args.live_model}', 2 threads", flush=True)
+    return None
 
 
 def start_voice(ear: "Ear", args, home: pathlib.Path):
@@ -1187,6 +1671,7 @@ def start_voice(ear: "Ear", args, home: pathlib.Path):
 
 AGENT_LABEL = "org.exocortex.ear"
 APP_NAME = "The Ear"
+OPENER_NAME = "Open The Ear"      # the little app she presses to bring the window up
 
 
 def app_info(executable: str) -> dict:
@@ -1208,6 +1693,48 @@ def app_info(executable: str) -> dict:
             "The Ear listens so that what you say out loud becomes a journal entry. "
             "The sound is turned into text on this Mac and never leaves it.",
     }
+
+
+def opener_info(executable: str) -> dict:
+    """The opener app's description of itself. No microphone line: it never
+    listens. It keeps its Dock icon (no LSUIElement) — it is meant to be
+    clicked, and a thing with no icon can't be put in the Dock or dragged
+    into the Finder sidebar, which is the whole point of it."""
+    return {
+        "CFBundleIdentifier": AGENT_LABEL + ".opener",
+        "CFBundleName": OPENER_NAME,
+        "CFBundleDisplayName": OPENER_NAME,
+        "CFBundleExecutable": executable,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "1",
+        "LSArchitecturePriority": ["arm64", "x86_64"],
+    }
+
+
+def opener_script(key_file: str, port: int, app_path: str) -> str:
+    """What the opener runs: ask the ear that is already running to put its
+    window up, and start the ear only if there is none to ask.
+
+    It asks rather than launching because the ear is always running already
+    (launchd keeps it so) and a second one would fight the first for the
+    microphone and for the page's port. Clicking the ear's own app does
+    nothing at all — it has no Dock icon and no window for macOS to bring
+    forward — which is why this is a thing of its own."""
+    lines = [
+        "#!/bin/sh",
+        "# Ask the running ear to open its window. --fail makes a refusal count",
+        "# as a failure here; nothing is printed when it works.",
+        "key=$(cat %s 2>/dev/null)" % shlex.quote(key_file),
+        'if [ -n "$key" ] && curl -fs -o /dev/null --max-time 3 \\',
+        "     -X POST -H 'Content-Type: application/json' -d '{}' \\",
+        '     "http://127.0.0.1:%d/do/open-window?k=$key"; then' % port,
+        "    exit 0",
+        "fi",
+        "# Nothing answered, so there is no ear: start it, and it opens its own way.",
+        "open %s" % shlex.quote(app_path),
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def launcher_script(python: str, script: str, arguments: list, environment: dict, log: str) -> str:
@@ -1344,6 +1871,49 @@ def _agent_paths():
     return plist_path, app_path
 
 
+def _opener_path():
+    return pathlib.Path("~/Applications").expanduser() / f"{OPENER_NAME}.app"
+
+
+def build_app(app_path: pathlib.Path, info: dict, script: str, executable: str,
+              home: pathlib.Path, library: str = "") -> str:
+    """Build one of the two little apps: a folder macOS treats as one thing,
+    holding its description, the shell script that does the work, and a
+    compiled stand-in as its main program (see stub_source — a script in that
+    seat is refused on an Apple-chip Mac). Built fresh each time so old
+    settings never linger. Given Python's `library`, the main program can also
+    hold the window (mac_window.window_app_source), and the app gets an icon.
+    Returns "" when it worked, else what went wrong."""
+    shutil.rmtree(app_path, ignore_errors=True)
+    (app_path / "Contents" / "MacOS").mkdir(parents=True)
+    (app_path / "Contents" / "Resources").mkdir(parents=True)
+    (app_path / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
+    launcher = app_path / "Contents" / "Resources" / "launch.sh"
+    launcher.touch(mode=0o700)
+    launcher.write_text(script)
+    launcher.chmod(0o700)
+    program = app_path / "Contents" / "MacOS" / executable
+    source = home / f"{executable}_stub.c"
+    if library:
+        source.write_text(mac_window.window_app_source(str(launcher), sys.executable, library))
+        icon_trouble = mac_window.draw_icon(app_path / "Contents" / "Resources" / "ear.icns")
+        if icon_trouble:
+            print(f"  (no icon for {app_path.stem}: {icon_trouble})", file=sys.stderr)
+    else:
+        source.write_text(stub_source(str(launcher)))
+    built = subprocess.run(["cc", "-O1", "-o", str(program), str(source)], capture_output=True, text=True) \
+        if shutil.which("cc") else None
+    source.unlink(missing_ok=True)
+    if built is None or built.returncode != 0:
+        return built.stderr.strip() if built else "no C compiler found"
+    # Sign it "ad hoc" (no certificate, just a seal) where the tool exists:
+    # macOS remembers a permission against the seal, so it is asked once
+    # and not again after every reinstall of identical contents.
+    if shutil.which("codesign"):
+        subprocess.run(["codesign", "--force", "--sign", "-", str(app_path)], capture_output=True)
+    return ""
+
+
 def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
     """Make the ear a process that is always running: build the little app,
     write the launch agent that keeps it open, and start it now. Running
@@ -1359,36 +1929,35 @@ def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
     unload_agent(domain)
     stop_running(home)
 
-    # The app: a folder macOS treats as one thing, holding its description
-    # and the launcher. Built fresh each time so old settings never linger.
-    shutil.rmtree(app_path, ignore_errors=True)
-    (app_path / "Contents" / "MacOS").mkdir(parents=True)
-    (app_path / "Contents" / "Resources").mkdir(parents=True)
-    (app_path / "Contents" / "Info.plist").write_bytes(plistlib.dumps(app_info("ear")))
-    launcher = app_path / "Contents" / "Resources" / "launch.sh"
-    launcher.touch(mode=0o700)
-    launcher.write_text(launcher_script(
+    # The app, and the opener app beside it. The ear's own app has no Dock
+    # icon on purpose (it is a listener); the opener has one, so it can be
+    # kept in the Dock or dragged into the Finder sidebar and pressed.
+    trouble = build_app(app_path, app_info("ear"), launcher_script(
         sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv) or list(previous_arguments),
-        {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log)))
-    launcher.chmod(0o700)
-    # The app's main program: the compiled stand-in (see stub_source), built
-    # here with the Mac's own compiler. The C file is not kept.
-    program = app_path / "Contents" / "MacOS" / "ear"
-    source = home / "ear_stub.c"
-    source.write_text(stub_source(str(launcher)))
-    built = subprocess.run(["cc", "-O1", "-o", str(program), str(source)], capture_output=True, text=True) \
-        if shutil.which("cc") else None
-    source.unlink(missing_ok=True)
-    if built is None or built.returncode != 0:
+        {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log)), "ear", home)
+    if trouble:
         print("could not build the app's program: this needs Apple's command line tools "
-              "(`xcode-select --install`).\n" + (built.stderr.strip() if built else "no C compiler found"),
-              file=sys.stderr)
+              "(`xcode-select --install`).\n" + trouble, file=sys.stderr)
         return 1
-    # Sign it "ad hoc" (no certificate, just a seal) where the tool exists:
-    # macOS remembers a permission against the seal, so it is asked once
-    # and not again after every reinstall of identical contents.
-    if shutil.which("codesign"):
-        subprocess.run(["codesign", "--force", "--sign", "-", str(app_path)], capture_output=True)
+    opener_path = _opener_path()
+    opener_says = opener_script(str(home / "window_key"), args.window_port, str(app_path))
+    # Built so the window can run inside it, then tried for real. If that
+    # doesn't work here it is built again as the plain opener, and the window
+    # runs as plain Python with no Dock icon.
+    library = mac_window.python_library()
+    window_trouble = "this Python can't be loaded into an app"
+    if library:
+        window_trouble = build_app(opener_path, {**opener_info("open-the-ear"), mac_window.HOLDS_WINDOW: True,
+                                                 "CFBundleIconFile": "ear.icns"},
+                                   opener_says, "open-the-ear", home, library)
+        window_trouble = window_trouble or mac_window.program_works(mac_window.window_program(opener_path))
+    opener_trouble = ""
+    if window_trouble:
+        print(f"  (the window gets no Dock icon of its own: {window_trouble})", file=sys.stderr)
+        opener_trouble = build_app(opener_path, opener_info("open-the-ear"), opener_says, "open-the-ear", home)
+    if opener_trouble:
+        # Not fatal: the ear itself is fine, she just has nothing to press.
+        print(f"  (couldn't build \"{OPENER_NAME}\": {opener_trouble})", file=sys.stderr)
 
     plist_path.parent.mkdir(parents=True, exist_ok=True)
     plist_path.write_bytes(plistlib.dumps(agent_plist(str(app_path), str(log))))
@@ -1406,6 +1975,8 @@ def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
     print(f"The ear is installed and running. It starts at login and restarts itself.\n"
           f"  macOS should now ask whether \"{APP_NAME}\" may use the microphone: allow it.\n"
           f"  (later: System Settings > Privacy & Security > Microphone > {APP_NAME})\n"
+          f"  to open its window:  \"{OPENER_NAME}\" in ~/Applications — drag it into the Dock,\n"
+          f"                      or into a Finder window's sidebar, and press it any time\n"
           f"  what it is doing:  tail -f {log}\n"
           f"  stop for good:     ./venv/bin/python3 ear.py --uninstall")
     return 0
@@ -1417,6 +1988,7 @@ def uninstall_agent() -> int:
     stop_running(state_dir())
     plist_path.unlink(missing_ok=True)
     shutil.rmtree(app_path, ignore_errors=True)
+    shutil.rmtree(_opener_path(), ignore_errors=True)
     print("The ear is stopped and will not start at login.")
     return 0
 
@@ -1433,6 +2005,7 @@ def listen(args):
     ear = Ear(args, home)
     if args.window:
         open_window(ear, args, home)
+    start_hearing(ear, args)
     start_voice(ear, args, home)
     if ear.sender:
         replayed = ear.sender.replay()
@@ -1521,7 +2094,11 @@ def main(argv=None):
                         help="the shared secret from /api/ear/setup (or env EXO_EAR_SECRET)")
     parser.add_argument("--dry-run", action="store_true", help="listen and print only; no server")
     parser.add_argument("--model", default=os.environ.get("EXO_EAR_MODEL", "small"),
-                        help="whisper model: tiny, base, small (default), medium")
+                        help="the backup whisper model: tiny, base, small (default), medium")
+    parser.add_argument("--hearing", choices=("parakeet", "whisper"), default=os.environ.get("EXO_EAR_HEARING", "parakeet"),
+                        help="what turns speech into words: parakeet (default; needs the voice venv) or whisper")
+    parser.add_argument("--hearing-port", type=int, default=int(os.environ.get("EXO_EAR_HEARING_PORT", 8767)),
+                        help="the port Parakeet uses, this machine only (default 8767)")
     parser.add_argument("--language", default="en")
     parser.add_argument("--device", default=None, help="input device index or name (see --list-devices)")
     parser.add_argument("--device-name", default=os.environ.get("EXO_EAR_DEVICE_NAME", os.uname().nodename),
@@ -1553,12 +2130,18 @@ def main(argv=None):
                         help="seconds to wait for the Keeper's voice before using the Mac voice (default 20)")
     parser.add_argument("--speech-rate", type=int, default=int(os.environ.get("EXO_EAR_SPEECH_RATE", DEFAULT_SPEECH_RATE)),
                         help=f"how fast replies are spoken and played on screen, words a minute (default {DEFAULT_SPEECH_RATE})")
+    parser.add_argument("--no-audio", dest="keep_audio", action="store_false",
+                        help="don't keep the sound of what you say (it is kept by default, "
+                             "under ~/.local/share/exo-ear/audio/<date>/)")
     parser.add_argument("--no-sounds", dest="sounds", action="store_false",
                         help="no chimes or blips (the page's 'Read replies aloud' switch silences them too)")
     parser.add_argument("--no-window", dest="window", action="store_false",
                         help="don't open the live page in the browser")
     parser.add_argument("--window-port", type=int, default=int(os.environ.get("EXO_EAR_WINDOW_PORT", 8765)),
                         help="the port the live page is served on, this machine only (default 8765)")
+    parser.add_argument("--big-after", type=float, default=float(os.environ.get("EXO_EAR_BIG_AFTER", 180)),
+                        help="seconds away from the keyboard before the pop-up opens as the whole "
+                             "screen instead of the little panel (default 180)")
     parser.add_argument("--install", action="store_true",
                         help="macOS: run the ear all the time (starts at login, restarts itself), with these same options")
     parser.add_argument("--uninstall", action="store_true", help="macOS: stop it and don't start it at login")

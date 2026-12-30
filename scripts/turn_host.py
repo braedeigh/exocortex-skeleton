@@ -208,7 +208,8 @@ def main():
         # the heartbeat, the cost, the error flag, clearing `running` — happens
         # in here, which is why moving where it runs changed so little.
         observatory._run_turn(proc, stderr_f, conv_id, log_path, resume_sid,
-                              live_path=live_path)
+                              live_path=live_path,
+                              mail_ids=config.get("mail_ids") or ())
     finally:
         done.set()
         # Start whatever was waiting on this turn to end — her approval's

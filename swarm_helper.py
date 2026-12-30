@@ -117,6 +117,8 @@ HELPER_TOOLS = ["Read", "Grep", "Glob", "Bash", "Write", "WebFetch", "WebSearch"
 # `peers.py show` away for the members themselves.
 _MEMBER_CHARS = 4000
 _ITEM_CHARS = 400
+# How many of its own latest messages to members a run is shown.
+_OWN_MESSAGES = 20
 
 SYSTEM_PROMPT = """You are the helper for a swarm of AI coding agents working on one person's \
 app. The agents became a swarm by messaging each other. Your job:
@@ -131,8 +133,9 @@ No other lines, no bullets, no bold, no lists of every issue or commit. Anything
 3. Coordinate: notice where members' work overlaps, conflicts (two editing the same file, \
 contradictory decisions) or depends on each other. Only when it changes a member's work, send \
 a short message to the member who needs to know. Never more than one message per member per run. \
-Check "Messages between members" first: if you (or anyone) already told a member this, don't \
-send it again — a reworded repeat is still a repeat. Don't message members the news doesn't \
+Check "Messages between members" and "Messages you already sent members" first: if you (or \
+anyone) already told a member this, don't send it again — a reworded repeat is still a \
+repeat. Don't message members the news doesn't \
 affect, don't chat, and never hand a member work outside its own brief.
 4. Answer any questions in your mailbox, addressed back to whoever asked (an agent's session id, \
 or "owner").
@@ -395,10 +398,19 @@ def gather(swarm_id, questions=()):
             f"SELECT at, from_conv, to_conv, text FROM agent_messages"
             f" WHERE kind = 'A' AND from_conv IN ({marks}) AND to_conv IN ({marks})"
             f" AND at >= ? ORDER BY id", (*members, *members, since)).fetchall()
+        # What this helper itself told members lately, however long ago the
+        # last summary was: it is told never to repeat itself, and each run
+        # starts with no memory of the ones before.
+        told = conn.execute(
+            f"SELECT at, to_conv, text FROM agent_messages"
+            f" WHERE from_conv = ? AND to_conv IN ({marks}) ORDER BY id DESC LIMIT ?",
+            (card.get("helper_conv"), *members, _OWN_MESSAGES)).fetchall()
     finally:
         conn.close()
     out += ["## Messages between members since the last summary", ""]
     out += [f"- {at} {a} → {b}: {_trim(t)}" for at, a, b, t in talk] or ["(none)"]
+    out += ["", "## Messages you already sent members", ""]
+    out += [f"- {at} to {b}: {_trim(t)}" for at, b, t in reversed(told)] or ["(none)"]
     # A swarm that has closed: what it did, as written then. A question about
     # what happened is answered from this — its members may be out of view.
     kept = closings_text(swarm_id, index, mark="###")
@@ -521,9 +533,9 @@ def run(swarm_id, trigger="turn", question_ids=()):
     from routes import observatory
     helper = ensure_helper(swarm_id)
     questions = [q for q in (peermail.get(i) for i in question_ids) if q]
-    # Stamp the members' new summaries with when their activity was READ, not
-    # when the calls came back: what a member does while the model is thinking
-    # is still new to the next run.
+    # Stamp the new summaries with when the activity was READ, not when the
+    # calls came back: what members do, or say to each other, while the model
+    # is thinking is still new to the next run.
     read_at = _now()
     text = gather(swarm_id, questions)
     log_path = store.DATA_DIR / "bot_chats" / f"{helper}.jsonl"
@@ -562,11 +574,14 @@ def run(swarm_id, trigger="turn", question_ids=()):
             (swarm_id, now, trigger, text,
              json.dumps(answer, ensure_ascii=False) if answer else None, cost, error))
         if answer:
-            # The new summaries REPLACE the old ones — the whole point.
-            conn.execute("UPDATE swarms SET name = ?, summary = ?, summary_at = ?,"
-                         " updated_at = ? WHERE id = ?",
-                         ((answer.get("name") or "").strip()[:80] or None,
-                          answer.get("summary"), now, now, swarm_id))
+            # The new summaries REPLACE the old ones — the whole point. A name
+            # or summary that came back empty replaces nothing.
+            conn.execute("UPDATE swarms SET name = COALESCE(?, name), updated_at = ?"
+                         " WHERE id = ?",
+                         ((answer.get("name") or "").strip()[:80] or None, now, swarm_id))
+            if answer["summary"]:
+                conn.execute("UPDATE swarms SET summary = ?, summary_at = ? WHERE id = ?",
+                             (answer["summary"], read_at, swarm_id))
         # A member's summary is stored even when the swarm's own call failed.
         for conv, summary in summaries.items():
             if conv in members:
@@ -577,7 +592,12 @@ def run(swarm_id, trigger="turn", question_ids=()):
     finally:
         conn.close()
     # The helper's chat: what it was asked (if anything), then what it said.
+    # A question an earlier run failed on is already there.
+    entry = store.read("bot_chats/index", {}).get(helper) or {}
+    shown_already = entry.get("mail_shown") or ()
     for q in questions:
+        if q["id"] in shown_already:
+            continue
         if q["kind"] == "B":
             peermail.append_line(log_path, {"type": "user", "text": q["text"], "ts": now,
                                             "journaled": False})
@@ -596,6 +616,14 @@ def run(swarm_id, trigger="turn", question_ids=()):
         peermail.append_line(log_path, {"type": "error", "error": error, "ts": now})
     peermail.append_line(log_path, {"type": "result", "subtype": "success" if answer else "error",
                                     "total_cost_usd": cost, "ts": now})
+    # Only now has the mail been read. A failed run puts it back, to be tried
+    # again (routes/observatory.py, "Mail whose turn died before reading it").
+    # Before `running` clears below, so nothing starts a run without it.
+    if answer:
+        observatory._turn_is_reading(helper, list(question_ids))
+    elif questions:
+        observatory._note_mail_shown(helper, [q["id"] for q in questions])
+        observatory._put_mail_back(helper, question_ids)
     with store.mutate("bot_chats/index", {}) as index:
         entry = index.get(helper)
         if isinstance(entry, dict):
@@ -610,9 +638,17 @@ def run(swarm_id, trigger="turn", question_ids=()):
             else:
                 entry.pop("last_error", None)
     # Its messages go out through the normal mailbox, from the helper's session.
+    # They go to members still working — a message would wake a finished one
+    # and bring it back — and to whoever asked, member or not. Mail for one
+    # that handed off goes to its successor, so the successor is what counts.
+    import continuation
+    index = store.read("bot_chats/index", {})
+    reachable = {m for m in members
+                 if not swarms.member_retired(index.get(continuation.successor(m)))}
+    reachable |= {q["from_conv"] for q in questions if q["kind"] == "A" and q["from_conv"]}
     for msg in (answer or {}).get("messages") or []:
         to, body = msg.get("to"), (msg.get("text") or "").strip()
-        if to in members and body:
+        if to in reachable and body:
             try:
                 observatory.peer_send(helper, to, body, mode="inject")
             except (KeyError, ValueError):
@@ -680,11 +716,14 @@ def reshape(swarm_id):
 # --- When it runs -----------------------------------------------------------------
 
 def _spawn(swarm_id, trigger, question_ids=()):
-    """Start a run in its own detached process, marking the helper busy."""
+    """Start a run in its own detached process, marking the helper busy.
+    False if it is busy already — checked in the same locked write that marks
+    it, so two members' turns ending together can't start two runs."""
+    from routes import observatory
     helper = ensure_helper(swarm_id)
     with store.mutate("bot_chats/index", {}) as index:
         entry = index.get(helper)
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or observatory._effective_running(helper, entry):
             return False
         entry["running"] = True
         entry["last_at"] = _now()
@@ -692,7 +731,11 @@ def _spawn(swarm_id, trigger, question_ids=()):
     args = ["run", str(swarm_id), trigger]
     if question_ids:
         args += ["--questions", ",".join(str(i) for i in question_ids)]
-    _detach(swarm_id, args)
+    try:
+        _detach(swarm_id, args)
+    except OSError:
+        _not_busy(swarm_id)
+        raise
     return True
 
 
@@ -713,10 +756,12 @@ def _spawn_close(swarm_id, helper):
     """Start the closing of a retired swarm in its own detached process,
     marking the helper busy. `helper_closing_at` says a closing was started:
     the minute tick never starts a second one for the same retirement
-    (watch_retirement), so the closing summary costs one model call."""
+    (watch_retirement), so the closing summary costs one model call. False if
+    the helper got busy meanwhile; the next tick tries again."""
+    from routes import observatory
     with store.mutate("bot_chats/index", {}) as index:
         entry = index.get(helper)
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or observatory._effective_running(helper, entry):
             return False
         entry["running"] = True
         entry["last_at"] = entry["helper_closing_at"] = _now()
@@ -742,26 +787,37 @@ def poke(swarm_id, trigger="turn"):
     recent = last and (datetime.now() - datetime.fromisoformat(last)
                        < timedelta(seconds=config.SWARM_HELPER_MIN_SEC))
     from routes import observatory
-    if recent or observatory._effective_running(helper, entry):
-        with store.mutate("bot_chats/index", {}) as index:
-            if isinstance(index.get(helper), dict):
-                index[helper]["helper_pending"] = trigger
-        return False
-    return _spawn(swarm_id, trigger)
+    if not recent and not observatory._effective_running(helper, entry) \
+            and _spawn(swarm_id, trigger):
+        return True
+    with store.mutate("bot_chats/index", {}) as index:
+        if isinstance(index.get(helper), dict):
+            index[helper]["helper_pending"] = trigger
+    return False
 
 
 def answer_mail(helper_conv):
     """Messages to the helper — from her or an agent — get a run of their own
-    right away, not debounced: someone is waiting on the answer."""
+    right away, not debounced: someone is waiting on the answer. The mail stays
+    'starting' until the run has answered it (run), and goes back to waiting
+    if the run can't start or fails."""
     from routes import observatory
     entry = store.read("bot_chats/index", {}).get(helper_conv)
     if not is_helper(entry) or observatory._effective_running(helper_conv, entry):
         return False
     rows = peermail.waiting(helper_conv)
-    won = peermail.claim(rows, "batched")
+    won = peermail.claim(rows, "starting")
     if not won:
         return False
-    return _spawn(entry["swarm_id"], "message", [r["id"] for r in won])
+    try:
+        if _spawn(entry["swarm_id"], "message", [r["id"] for r in won]):
+            return True
+    except Exception as e:
+        print(f"{_now()} answering mail for {helper_conv} failed: {e}", file=sys.stderr)
+        observatory._put_mail_back(helper_conv, [r["id"] for r in won])
+        return False
+    peermail.unclaim(won)       # busy after all: the run under way drains it
+    return False
 
 
 def tick():
@@ -778,9 +834,12 @@ def tick():
                 continue
         except Exception as e:
             print(f"{_now()} closing check for {conv} failed: {e}", file=sys.stderr)
-        if entry.get("helper_pending"):
-            if poke(entry["swarm_id"], entry["helper_pending"]):
+        # One helper that can't start mustn't stop the others.
+        try:
+            if entry.get("helper_pending") and poke(entry["swarm_id"], entry["helper_pending"]):
                 started += 1
+        except Exception as e:
+            print(f"{_now()} starting the run for {conv} failed: {e}", file=sys.stderr)
     return started
 
 
@@ -1289,6 +1348,23 @@ def _not_busy(swarm_id):
                 entry["running"] = False
 
 
+def _after_run(swarm_id, question_ids, failed):
+    """The run's process is about to exit. After a failure, put back any mail
+    it died without answering (run does it itself when only the model call
+    failed) and free the helper. Then answer whatever arrived meanwhile. Only
+    a failure frees it: after a good run it's free already, and may by now be
+    busy with somebody else's."""
+    from routes import observatory
+    try:
+        helper = ensure_helper(swarm_id)
+        if failed:
+            observatory._put_mail_back(helper, question_ids)
+            _not_busy(swarm_id)
+        observatory.drain_inbox(helper)
+    except Exception as e:
+        print(f"{_now()} finishing the run for swarm {swarm_id} failed: {e}", file=sys.stderr)
+
+
 def main(argv):
     if len(argv) >= 3 and argv[1] == "run":
         swarm_id, trigger = int(argv[2]), (argv[3] if len(argv) > 3 else "turn")
@@ -1299,8 +1375,9 @@ def main(argv):
             run(swarm_id, trigger, ids)
         except Exception as e:
             print(f"{_now()} helper run for swarm {swarm_id} failed: {e}", file=sys.stderr)
-            _not_busy(swarm_id)
+            _after_run(swarm_id, ids, failed=True)
             return 1
+        _after_run(swarm_id, ids, failed=False)
         return 0
     # The closing of a retired swarm (started by the minute tick; by hand it
     # writes a closing for a swarm that closed without one).

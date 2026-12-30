@@ -21,6 +21,7 @@ No microphone, no Whisper: frames are synthetic, the network is a fake.
 import json
 import math
 import pathlib
+import sys
 import threading
 import time
 import urllib.error
@@ -166,6 +167,39 @@ def test_the_device_name_is_made_safe_for_a_tag(client):
         "secret": ear_route._secret(), "text": "hi", "device": "Owner's Mac, [Kitchen]",
     })
     assert stream.read_card(resp.get_json()["id"]).tags == ["voice", "via:owner-s-mac-kitchen"]
+
+
+def test_deleting_takes_the_entry_and_the_keepers_answer_out_and_refuses_anything_else(client):
+    """The delete door. It must take the Keeper's answer out along with the
+    entry — a reply left behind would hang under nothing — and it must only
+    ever reach a card the ear itself made, because the secret it checks
+    belongs to the listening machine, not to the owner."""
+    secret = ear_route._secret()
+    entry = client.post("/api/ear/heard", json={
+        "secret": secret, "text": "the bread needs a longer proof",
+        "heard_at": "2026-03-04T09:15:00", "device": "kitchen-mac"}).get_json()
+    answer = stream.record(who="K", body="I heard the bread rose.", reply_to=entry["id"],
+                           tags=["voice", "via:kitchen-mac"],
+                           ts=datetime(2026, 3, 4, 9, 16, 0))
+    typed = stream.record(who="B", body="a thought typed in the journal itself",
+                          ts=datetime(2026, 3, 4, 9, 17, 0))
+
+    assert client.post("/api/ear/delete", json={"secret": "nope", "card": entry["id"]}).status_code == 403
+    assert client.post("/api/ear/delete", json={"secret": secret}).status_code == 400
+    refused = client.post("/api/ear/delete", json={"secret": secret, "card": typed})
+    assert refused.status_code == 403, "not an entry from the ear: this door must not reach it"
+    assert stream.card_exists(typed)
+
+    resp = client.post("/api/ear/delete", json={"secret": secret, "card": entry["id"]})
+    assert resp.status_code == 200 and resp.get_json()["ok"]
+    assert set(resp.get_json()["deleted"]) == {entry["id"], answer}
+    assert not stream.card_exists(entry["id"]), "the entry is out of the journal"
+    assert not stream.card_exists(answer), "and the Keeper's answer went with it"
+    assert stream.card_exists(typed), "nothing else was touched"
+
+    # asking again is the outcome she wanted, not an error
+    again = client.post("/api/ear/delete", json={"secret": secret, "card": entry["id"]})
+    assert again.status_code == 200 and again.get_json()["ok"]
 
 
 def _pin_keeper(conv_id="2026-03-04.030000"):
@@ -468,17 +502,87 @@ def ear(tmp_path, monkeypatch):
     monkeypatch.setattr(ear_tool, "Transcriber", lambda model, language: None)
     say = FakeSay()
     monkeypatch.setattr(ear_tool, "_say", say)
+    # No `say` program, whatever machine this is: on a Mac the real one would
+    # make sound files, and these tests are about when nothing can.
+    real_which = ear_tool.shutil.which
+    monkeypatch.setattr(ear_tool.shutil, "which", lambda name: None if name == "say" else real_which(name))
     args = __import__("argparse").Namespace(
         light=None, model="small", language="en", dry_run=False, url="https://exo", secret="s",
         draft_timeout=60.0, close_phrase=[], device_name="kitchen-mac", speak=True, voice=None,
     )
     player = FakePlayer()
     monkeypatch.setattr(ear_tool, "_play_file", player)
+    monkeypatch.setattr(ear_tool, "_play_stream", lambda rate: None)     # no live player: the whole file is played
     ear = ear_tool.Ear(args, tmp_path)
     ear.sender = FakeSender()
     ear.say = say
     ear.player = player
     return ear
+
+
+def test_the_ear_drops_whisper_talking_to_itself_but_never_a_real_sentence():
+    """Whisper was trained largely on subtitles, so a quiet room decodes to the
+    way a video ends, and a cough comes back honestly transcribed as one. About
+    a third of everything saved on the listening Mac was this.
+
+    The rule has to be one-sided, and that is what this pins down. A cough left
+    in the journal is noise she can see and delete; a real thought dropped is
+    gone and she would never know it had been there. So nothing is dropped
+    unless the WHOLE of it says nothing — every sentence filler or a known
+    sign-off, or one short sentence on a loop. The second list is the one that
+    matters: every entry there contains sign-off words and must survive."""
+    for nothing in [
+        "Thank you.", "thanks for watching",
+        "Thanks for watching. I will see you next time.",
+        "Well, that's it for today. Thanks for watching. I will see you next time.",
+        "Cough, cough, cough.", "Cough, cough, cough, cough!", "I Cough, cough, cough.",
+        "Oh", "I", "Yeah ah",
+        "Bye. Bye. Bye. Bye. Bye.",
+        "So, thank you and we'll see you next time. Bye. Bye. Bye. Bye.",
+        "Thank you. OK. Thanks so much. Thanks for listening. Thank you. OK. Bye. Bye. Bye.",
+        "", "   ", "...",
+    ]:
+        assert not ear_tool.worth_keeping(nothing), f"should have been dropped: {nothing!r}"
+
+    for real in [
+        "Today the bread finally rose.",
+        "Can you hear me?",
+        "Thank you for sorting the lease out, that was a weight off.",
+        "I coughed all night and I think I should see someone about it.",
+        "Remind me to call the plumber. Bye.",
+        "That's it for today - I finished the deck and sent it on.",
+        "Bye for now, I'll write more tomorrow.",
+        "Yeah, I think that's the right call.",
+    ]:
+        assert ear_tool.worth_keeping(real), f"should have been kept: {real!r}"
+
+
+def test_an_entry_keeps_the_sound_of_itself_and_no_more(ear):
+    """The transcript is a guess and the recording isn't, so each finished
+    entry keeps the sound of the utterances that went into it. The trap this
+    closes: a command spoken in between ("hey exo, what time is it") is not
+    part of any entry, so its sound must not be left behind and filed with
+    whatever she says next."""
+    ear.args.keep_audio = True
+    quiet, loud = [0.2] * 1600, [0.9] * 1600      # a tenth of a second each
+
+    ear.handle_utterance("Today the bread finally rose.", now=10.0, samples=quiet)
+    assert len(ear._entry_audio) == 1
+    ear.handle_utterance("Hey exo, what time is it", now=12.0, samples=loud)
+    assert len(ear._entry_audio) == 1, "a command is not part of the entry, nor is its sound"
+    ear.handle_utterance("It was the warmer kitchen. send it", now=14.0, samples=quiet)
+
+    entry = [json.loads(line) for line in ear.heard_log.read_text().splitlines()][-1]
+    assert entry["text"] == "Today the bread finally rose. It was the warmer kitchen."
+    kept = ear.home / entry["audio"]
+    assert kept.exists() and kept.stat().st_size > 0, "the sound is written where the entry says"
+    assert ear._entry_audio == [], "let go with the entry, so it never follows the next one"
+
+    # switched off, nothing is written and the entry says nothing about sound
+    ear.args.keep_audio = False
+    ear.handle_utterance("A second thought. send it", now=30.0, samples=quiet)
+    later = [json.loads(line) for line in ear.heard_log.read_text().splitlines()][-1]
+    assert later["text"] == "A second thought." and "audio" not in later
 
 
 def test_an_entry_sent_on_purpose_that_the_server_answers_itself_is_shown_not_spoken(ear):
@@ -814,6 +918,99 @@ def test_the_window_reopens_on_todays_entries_with_where_each_one_is(tmp_path):
     assert [e["status"] for e in ear_tool.earlier_entries(log, spool)] == ["sent", "sent", "refused"]
 
 
+def test_the_window_reopens_on_the_keepers_answers_and_leaves_deleted_entries_out(tmp_path):
+    """What a restart has to bring back. The log is append-only, and an entry
+    is written down the moment it is sent — before the Keeper has answered it
+    — so the answer arrives as a later line naming the same card, and whether
+    she deleted it is another. Without folding those back in, the page came
+    back showing every entry of the day with nothing underneath it."""
+    today = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0)
+    lines = [
+        {"heard_at": today.isoformat(), "kind": "note", "text": "answered at once", "sent": True,
+         "closed_by": "command", "card": "c1", "reply": "said back straight away"},
+        {"heard_at": today.isoformat(), "kind": "note", "text": "answered later", "sent": True,
+         "closed_by": "command", "card": "c2"},
+        {"heard_at": today.isoformat(), "card": "c2", "reply": "the Keeper took a minute"},
+        {"heard_at": today.isoformat(), "kind": "note", "text": "she deleted this", "sent": True,
+         "closed_by": "silence", "card": "c3"},
+        {"heard_at": today.isoformat(), "card": "c3", "deleted": True},
+        # a change naming a card from before today, or one never written down:
+        # nothing to fold it onto, and it must not become an entry of its own
+        {"heard_at": today.isoformat(), "card": "gone", "reply": "answering nothing"},
+    ]
+    log = tmp_path / "heard.jsonl"
+    log.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    spool = tmp_path / "spool.jsonl"
+
+    back = ear_tool.earlier_entries(log, spool)
+    assert [(e["text"], e["reply"]) for e in back] == [
+        ("answered at once", "said back straight away"),
+        ("answered later", "the Keeper took a minute")], "deleted gone, answers kept"
+    assert [e["card"] for e in back] == ["c1", "c2"], "the card is carried back, so it can be deleted"
+    assert all("deleted" not in entry for entry in back), "the fold leaves no bookkeeping behind"
+
+
+def test_deleting_an_entry_from_the_page_takes_the_right_card_and_only_then_lets_it_go(ear):
+    """Deleting from the listening page. What matters is that the page and the
+    journal never disagree: the row leaves only once the server says the card
+    is really gone, a refusal leaves it where it is and says why, and the
+    deletion is written down so the next restart doesn't bring it back."""
+    import window as windows
+    asked, answer = [], {"ok": True}
+
+    def delete_card(card):
+        asked.append(card)
+        return answer
+    ear.sender.delete_card = delete_card
+    ear.window = windows.Window(ear.actions.put, port=0, device="kitchen-mac", key="k")
+    try:
+        number = ear.window.add_entry(kind="note", text="a thought", status="sent", card="card-7")
+        ear.window.update_entry(number, reply="the Keeper said something")
+
+        # the server refuses it: the card is older than a day and locked
+        answer = {"ok": False, "refused": 409, "message": "card card-7 is locked — it was saved more than 24 hours ago"}
+        ear.delete_entry(number)
+        assert asked == ["card-7"], "the card the entry became, not its number on the page"
+        still = ear.window.entry(number)
+        assert still is not None and still["status"] == "sent", "refused: it stays where it was"
+        assert "locked" in still["trouble"], "and says why, in the server's own words"
+
+        # she tries again and it works
+        answer = {"ok": True, "deleted": ["card-7"]}
+        ear.delete_entry(number)
+        assert ear.window.entry(number) is None, "gone from the page once the journal let it go"
+        assert ear.delete_entry(number) is None, "and asking again is harmless"
+
+        deleted = [json.loads(line) for line in ear.heard_log.read_text().splitlines()]
+        assert {"card": "card-7", "deleted": True}.items() <= deleted[-1].items(), \
+            "written down, so a restart doesn't bring it back"
+    finally:
+        ear.window.close()
+
+
+def test_an_entry_the_ear_cannot_place_in_the_journal_is_never_said_to_be_deleted(ear):
+    """The honest half of deleting. An entry that never reached the journal
+    can simply leave the page. One that did reach it but whose card the ear
+    never wrote down cannot be deleted at all — and must not be taken off the
+    page, because the card would still be in the journal with nothing here
+    left to say so."""
+    import window as windows
+    ear.sender.delete_card = lambda card: pytest.fail(f"should not have asked to delete {card}")
+    ear.window = windows.Window(ear.actions.put, port=0, device="kitchen-mac", key="k")
+    try:
+        never_sent = ear.window.add_entry(kind="note", text="the server was away", status="waiting")
+        ear.delete_entry(never_sent)
+        assert ear.window.entry(never_sent) is None, "it was never in the journal: it can just go"
+
+        no_card = ear.window.add_entry(kind="note", text="saved before cards were kept", status="sent")
+        ear.delete_entry(no_card)
+        left = ear.window.entry(no_card)
+        assert left is not None, "still in the journal, so still on the page"
+        assert "still in the journal" in left["trouble"]
+    finally:
+        ear.window.close()
+
+
 # ---- the pop-up: when it comes up and when it puts itself away ---------------
 
 def test_the_popup_comes_up_for_an_entry_and_goes_away_after_it_is_settled():
@@ -849,16 +1046,86 @@ def test_the_popup_stays_up_while_the_reply_plays_and_goes_after_the_linger():
     assert popper.feed(reply, 30.0, wall=1030.0) == "hide"
 
 
-def test_a_popup_closed_by_hand_stays_away_for_that_entry_and_returns_for_the_next():
-    popper = ear_popup.Popper(linger_seconds=20)
+def test_the_popup_opens_little_at_the_keyboard_and_big_when_she_is_away():
+    """The two sizes, and the whole point of them: a panel beside her work
+    while she is working, the across-the-room view when she is not at the
+    machine. Speech is not an input event, so narrating from bed keeps the
+    idle clock climbing, which is what makes the rule readable at all.
+
+    The rest of this is the two rules that keep it from being twitchy. The
+    size is settled once per show and never judged again while the window is
+    up — one that resized itself mid-reply would be horrible. The single
+    exception runs in one direction only: big drops to little when she comes
+    back to the keyboard, and little never grows on its own, so the two sizes
+    cannot flap between each other."""
+    since = {"touch": 0.0}
+    popper = ear_popup.Popper(linger_seconds=20, big_after=180,
+                              idle=lambda: since["touch"])
     talking = {"draft": {"text": "Hello"}, "entries": []}
     quiet = {"draft": {"text": ""}, "entries": []}
     popper.feed(quiet, 0.0)
+
+    # at the keyboard: the little panel, beside what she is working in
+    since["touch"] = 4.0
     assert popper.feed(talking, 1.0) == "show"
-    popper.dismiss()
-    assert popper.feed(talking, 2.0) is None and popper.feed(talking, 30.0) is None
-    assert popper.feed(quiet, 31.0) is None
-    assert popper.feed(talking, 40.0) == "show"
+    assert popper.size == "little"
+    since["touch"] = 600.0        # she stops typing mid-entry and only talks
+    assert popper.feed(talking, 2.0) is None, "settled once; not re-judged under her eyes"
+    assert popper.size == "little"
+    assert popper.feed(quiet, 40.0) == "hide"
+
+    # away from the machine: the whole screen, which is what big is for
+    since["touch"] = 600.0
+    assert popper.feed(talking, 50.0) == "show"
+    assert popper.size == "big"
+
+    # she comes back and touches the keyboard: full screen is in her way now
+    since["touch"] = 0.1
+    assert popper.feed(talking, 51.0) == "shrink"
+    assert popper.size == "little"
+    for moment in (52.0, 70.0, 300.0):
+        assert popper.feed(talking, moment) is None, "little never grows back on its own"
+    assert popper.size == "little"
+
+    # a size she picked herself is not taken back off her while it is up
+    assert popper.feed(quiet, 400.0) == "hide"
+    since["touch"] = 600.0
+    assert popper.feed(talking, 420.0) == "show"
+    assert popper.size == "big"
+    popper.resize_by_hand("big")
+    since["touch"] = 0.1
+    assert popper.feed(talking, 421.0) is None, "hers to keep: no shrink out from under her"
+    assert popper.size == "big"
+    # and once it has gone away, the next show settles the size afresh
+    assert popper.feed(quiet, 460.0) == "hide"
+    since["touch"] = 2.0
+    assert popper.feed(talking, 480.0) == "show"
+    assert popper.size == "little" and not popper.size_by_hand
+
+
+def test_a_mac_that_wont_say_how_long_she_has_been_away_opens_little():
+    """Where the Mac won't answer (no Quartz, as on the machine these tests
+    run on), the window must still appear, and it opens little: the safer of
+    the two to be wrong about, since a surprise big one takes the display."""
+    popper = ear_popup.Popper(linger_seconds=20, idle=lambda: None)
+    popper.feed({"draft": {"text": ""}, "entries": []}, 0.0)
+    assert popper.feed({"draft": {"text": "Hello"}, "entries": []}, 1.0) == "show"
+    assert popper.size == "little"
+
+
+def test_a_popup_she_opened_herself_stays_until_she_puts_it_away():
+    """One rule decides it: what the ear opened it closes again once things go
+    quiet, and what she opened stays until she puts it away. So an opened
+    window is not taken off her however long the ear has nothing to say."""
+    popper = ear_popup.Popper(linger_seconds=20, idle=lambda: 4.0)
+    quiet = {"draft": {"text": ""}, "entries": []}
+    talking = {"draft": {"text": "Hello"}, "entries": []}
+    popper.feed(quiet, 0.0)
+    popper.open_by_hand()
+    assert popper.showing and popper.size == "little", "asking for it means she is right there"
+    for moment in (1.0, 30.0, 600.0, 90000.0):
+        assert popper.feed(quiet, moment) is None, "hers to put away, not the ear's to take"
+    assert popper.feed(talking, 90001.0) is None, "and talking doesn't change a window she opened"
 
 
 def test_a_paused_ear_pops_the_window_up_once_so_resume_can_be_reached():
@@ -880,6 +1147,71 @@ def test_a_paused_ear_pops_the_window_up_once_so_resume_can_be_reached():
     # and pausing from the window shows it again, confirming the pause
     assert popper.feed({"state": "paused", "draft": {"text": ""}, "entries": paused["entries"]}, 9002.0) is None
     assert popper.feed(talking, 9400.0) is None, "still up: the new pause renewed the linger"
+
+
+def test_closing_the_popup_puts_it_away_until_the_next_entry_and_opening_holds_it():
+    """Closing and opening by hand. One rule decides all of it: what the ear
+    opened it closes again once things go quiet, and what she opened stays
+    until she puts it away. Closing is the exception on purpose — it yields to
+    the next entry, which is how talking brings the window back."""
+    popper = ear_popup.Popper(linger_seconds=20)
+    talking = {"draft": {"text": "Hello"}, "entries": []}
+    quiet = {"draft": {"text": ""}, "entries": []}
+    popper.feed(quiet, 0.0)
+    assert popper.feed(talking, 1.0) == "show"
+
+    # closed mid-entry: it must not bounce straight back while she is still talking
+    popper.close()
+    assert popper.feed(talking, 2.0) is None
+    assert popper.feed(talking, 30.0) is None, "still the entry she closed it on"
+    assert popper.feed(quiet, 31.0) is None, "and it doesn't reappear just because she stopped"
+    assert popper.feed(talking, 60.0) == "show", "the next entry brings it back: talking opens it"
+
+    # opened from the menu bar with nothing happening at all: it stays
+    popper.close()
+    assert popper.feed(quiet, 61.0) is None
+    popper.open_by_hand()
+    assert popper.feed(quiet, 62.0) is None
+    assert popper.feed(quiet, 600.0) is None, "opened by hand, so it waits for her"
+    # and putting it away from there hands it back to the ear again
+    popper.close()
+    assert popper.closed and not popper.held_open
+    assert popper.feed(quiet, 700.0) is None
+
+
+def test_the_opener_app_opens_the_window_from_wherever_it_was():
+    """The little app in the Dock or the Finder sidebar. It can't talk to the
+    pop-up — that's another process — so it presses the ear's open-window door
+    and the ear counts the asks up; the pop-up sees the count change in the
+    picture it already reads. A count rather than a flag, so asking twice is
+    two asks, and the count it starts on is never acted on: a pop-up that
+    restarts must not fly open because of an ask from before it existed."""
+    popper = ear_popup.Popper(linger_seconds=20)
+
+    def picture(opens, talking=False):
+        return {"draft": {"text": "Hello" if talking else ""}, "entries": [], "open_window": opens}
+
+    # a count already standing when the pop-up starts is history, not an ask
+    assert popper.feed(picture(7), 0.0) is None
+    assert popper.feed(picture(7), 1.0) is None
+
+    # pressed: open, and held open afterwards because she asked for it
+    assert popper.feed(picture(8), 2.0) == "open"
+    assert popper.held_open and popper.showing
+    assert popper.feed(picture(8), 600.0) is None, "stays until she puts it away"
+
+    # pressed again while it is up in the big view: it has to come back to the
+    # little panel, so it is still an "open" even though it was already on screen
+    popper.resize_by_hand("big")
+    assert popper.feed(picture(8), 601.0) is None
+    assert popper.feed(picture(9), 602.0) == "open"
+    assert popper.held_open and popper.size == "little"
+
+    # and pressed after she closed it
+    popper.close()
+    assert popper.feed(picture(9), 603.0) is None
+    assert popper.feed(picture(10), 604.0) == "open"
+    assert popper.showing
 
 
 # ---- always running: the launch agent ---------------------------------------
@@ -1011,6 +1343,72 @@ def test_a_keeper_reply_plays_in_its_own_voice_in_step_with_the_page(windowed, v
     assert len(speaking["levels"]) == 2.0 * speaking["levels_per_second"], "the wave covers the whole sound"
     ear.player.alive = False
     assert not ear.is_speaking()
+
+
+def test_a_reply_starts_playing_while_the_rest_of_it_is_still_being_made(windowed, monkeypatch):
+    """The point of streaming, end to end through the real voice server: the
+    player has sound, the ear is deaf and the page is told, all before the
+    model has finished — and every sample still arrives, in order."""
+    ear = windowed
+    received, may_finish, seen_early = bytearray(), threading.Event(), []
+
+    class Pipe:
+        def write(self, sound):
+            received.extend(sound)
+            seen_early.append((may_finish.is_set(), len(received)))
+            may_finish.set()          # only now is the model allowed to make the last piece
+
+        def flush(self): pass
+        def close(self): pass
+
+    class Player:
+        stdin = Pipe()
+        def poll(self): return None
+
+    def pieces(text):
+        if text == "Hello there.":
+            return                    # the warm-up, said to nobody
+        for _ in range(3):
+            yield tone(0.8)
+            time.sleep(0.2)           # made at four times the speed it plays
+        assert may_finish.wait(5), "nothing was played before the last piece"
+        yield tone(0.8)
+    speaker = voice_serve.Speaker(lambda text: (tone(1.0), 16000), pieces, 16000)
+    streaming = voice_serve.make_server(speaker, port=0)
+    threading.Thread(target=streaming.serve_forever, daemon=True).start()
+    ear.voice.server_url = f"http://127.0.0.1:{streaming.server_address[1]}"
+    monkeypatch.setattr(ear_tool, "_play_stream", lambda rate: Player())
+    try:
+        keeper_answers(ear, "Rest now, the day is done.")
+    finally:
+        streaming.shutdown()
+        streaming.server_close()
+    assert seen_early[0][0] is False
+    assert bytes(received) == ear_sounds.pcm16(tone(0.8)) * 4
+    assert ear.is_speaking() and ear.player.voices == []
+    speaking = ear.look()["speaking"]
+    assert speaking["voice"] == "keeper" and "preparing" not in speaking
+    assert speaking["words_per_minute"] == pytest.approx(6 / 3.2 * 60, abs=0.1), "put right once the length is known"
+
+
+@pytest.mark.parametrize("speed", [0.6, 0.9, 1.4, 5.0])
+def test_a_streamed_reply_never_runs_dry_however_fast_the_voice_is_made(speed):
+    """Play a 16 second reply made at each speed: from the moment HoldBack says
+    go, there must always be sound left, and a fast voice must not be kept waiting."""
+    from tools.ear.reply_stream import HoldBack
+    hold_back = HoldBack(" ".join(["word"] * 45))         # guessed a little longer than it is
+    began, made = None, 0.0
+    while made < 16.0:
+        made = min(16.0, made + 0.8)
+        now = 1.0 + made / speed
+        # each piece comes off the network in two halves, a moment apart
+        if began is None and (hold_back.ready(made - 0.4, now) or hold_back.ready(made, now + 0.001)):
+            began = now
+        if began is not None and made < 16.0:
+            next_piece = 1.0 + min(16.0, made + 0.8) / speed
+            assert next_piece - began <= made, "the voice would stop mid-sentence"
+    if speed > 1:
+        assert began is not None and began <= 1.0 + 1.6 / speed + 0.5, "two pieces are enough"
 
 
 def fake_mac_render(monkeypatch):
@@ -1249,3 +1647,83 @@ def test_sound_recorded_while_the_keeper_spoke_is_never_taken_for_her_however_la
     assert ear.heard_itself(time.monotonic() + 0.3), "and the echo just after"
     assert not ear.heard_itself(before - 1), "what she said before it is hers"
     assert not ear.heard_itself(time.monotonic() + 1.0), "and so is what she says after"
+
+
+# ---- the window as an ordinary Mac app --------------------------------------
+
+def test_the_opener_app_can_hold_the_window_and_still_opens_when_pressed(tmp_path):
+    """Built and run for real: pressed (no arguments) the app runs the opener
+    script; handed a script, it runs it in Python inside itself — which is what
+    gives the window its own Dock icon — and in the venv it was built from."""
+    import shutil
+    import subprocess
+    from tools.ear import mac_window
+    library = mac_window.python_library()
+    if sys.platform != "darwin" or not library or not shutil.which("cc"):
+        pytest.skip("needs a Mac, a framework Python and a C compiler")
+    app = tmp_path / "Open The Ear.app"
+    info = {**ear_tool.opener_info("open-the-ear"), mac_window.HOLDS_WINDOW: True}
+    assert ear_tool.build_app(app, info, "#!/bin/sh\necho opened\n", "open-the-ear", tmp_path, library) == ""
+    program = mac_window.window_program(app)
+    assert subprocess.run([program], capture_output=True, text=True).stdout == "opened\n"
+    inside = subprocess.run([program, "-c", "import sys; print(sys.prefix, sys.argv[1])", "http://page"],
+                            capture_output=True, text=True).stdout.split()
+    assert inside == [sys.prefix, "http://page"]
+
+
+def test_an_opener_that_cannot_hold_the_window_leaves_it_to_plain_python(tmp_path):
+    """An app built before this, or the fallback build, must not be handed the
+    window: its program would only ask the ear to open one, for ever."""
+    from tools.ear import mac_window
+    app = tmp_path / "Open The Ear.app"
+    assert mac_window.window_program(app) == "", "not installed at all"
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    program = app / "Contents" / "MacOS" / "open-the-ear"
+    program.touch(mode=0o755)
+    import plistlib
+    (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(ear_tool.opener_info("open-the-ear")))
+    assert mac_window.window_program(app) == ""
+
+
+# ---- hearing: Parakeet, and Whisper behind it --------------------------------
+
+def test_the_ear_hears_with_parakeet_and_falls_back_to_whisper_and_comes_back():
+    """Through the real hearing server with a fake model: the sound arrives
+    whole, a server that is loading or gone costs no words, and Whisper is
+    loaded only when needed and let go afterwards."""
+    from tools.ear.voice import hear
+    heard, loaded = [], []
+
+    class Whisper:
+        def __init__(self): loaded.append(self)
+        def transcribe(self, samples): return "from whisper"
+    listener = hear.Listener()
+    server = hear.make_server(listener, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    fast = ear_tool.FastTranscriber(Whisper, f"http://127.0.0.1:{server.server_address[1]}")
+    try:
+        assert not fast.ready() and fast.transcribe([0.0, 0.5]) == "from whisper", "still loading"
+        listener.transcribe = lambda sound: heard.append(sound) or "from parakeet"
+        assert fast.ready() and fast.transcribe([0.0, 0.5, -1.0, 2.0]) == "from parakeet"
+        assert heard == [ear_sounds.pcm16([0.0, 0.5, -1.0, 1.0])], "too loud is clipped, not wrapped round"
+        assert fast._whisper is None
+
+        def breaks(sound):
+            raise RuntimeError("no")
+        listener.transcribe = breaks
+        assert fast.transcribe([0.1]) == "from whisper" and len(loaded) == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_eager_live_words_show_at_once_all_but_the_one_still_being_said():
+    shown = []
+    fake = FakeLiveTranscriber(["Today the bre", "Today the bread fin", "Today the bread fin"])
+    live = ear_tool.LiveWords(fake, shown.append, start=False, every=0.25, eager=True)
+    audio = lambda: [0.1] * 100
+    assert not live.offer(audio, 10.0) and not live.offer(audio, 10.8), "under a second is only a guess"
+    for now in (11.0, 11.3, 11.6):
+        assert live.offer(audio, now)
+        live.step(block=False)
+    assert shown == ["Today the", "Today the bread", "Today the bread fin"], "the last word once two passes agree"

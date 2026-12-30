@@ -26,7 +26,9 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
           └ Contents/Resources/launch.sh     (exports EXO_EAR_URL / EXO_EAR_SECRET, execs ↓)
               └ venv/bin/python3 ear.py …    (the listener; stdout+stderr → ear.log)
                   ├ window.py               (page server on http://127.0.0.1:8765/?k=<key>)
-                  ├ popup.py <page url>     (second process: the full-screen window, pywebview)
+                  ├ popup.py <page url> [big-after]  (second process: the window, pywebview; run by the
+                  │                          program in ~/Applications/Open The Ear.app, see below)
+                  ├ voice/venv/bin/python3 voice/hear.py    (the hearing: Parakeet on 127.0.0.1:8767)
                   └ voice/venv/bin/python3 voice/serve.py   (third process, only once the voice is
                                              set up and designed: the Keeper's voice on 127.0.0.1:8766)
 ```
@@ -34,6 +36,8 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 - State folder: `~/.local/share/exo-ear/` — `ear.log` (everything all three
   processes print), `heard.jsonl`, `spool.jsonl`, `paused`, `quiet`,
   `window_key`, `ear.pid`, `lifx.json`, `sounds/` (the cue wavs),
+  `audio/<date>/<time>.m4a` (the sound of each saved entry; `--no-audio`
+  turns it off, and the entry's line in `heard.jsonl` names its file),
   `voice/keeper.wav` + `keeper.json` (the designed voice) and
   `voice/replies/` (the last ten minutes of spoken replies).
 - Reinstall / update: `git pull` then `./venv/bin/python3 ear.py --install`
@@ -47,14 +51,47 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
   working on 3.9: every file has `from __future__ import annotations`; don't
   use `match`, `X | Y` outside annotations, or other 3.10+ syntax at runtime.
 
+## What never reaches the journal
+
+Whisper was trained on subtitles, so a quiet room decodes to a video outro and
+a cough is transcribed as one. This was about **a third of everything saved**.
+It is not a confidence problem — the `no_speech_prob < 0.6` gate in
+`Transcriber.transcribe` doesn't catch it, because Whisper is confidently
+wrong, not unsure. `worth_keeping` instead looks for the two marks of such a
+transcript: every sentence is filler (`FILLER_WORDS`) or a known sign-off
+(`SIGNOFF_SENTENCES`), or one short sentence repeats `LOOP_REPEATS` times.
+
+**Keep the rule one-sided when you touch it.** It drops an utterance only when
+the WHOLE of it says nothing; one real sentence keeps everything. A cough in
+the journal is visible and deletable, a dropped thought is gone and unknowable,
+so `FILLER_WORDS` deliberately leaves out words that turn up in real sentences
+("like", "please", "time") even though sign-offs use them. `_sentences` strips
+apostrophes, so the sets hold only the plain spelling — Whisper punctuates the
+same sign-off both ways, and matching missed half of them until it did.
+
+## Hearing
+
+`FastTranscriber` posts each stretch of sound to `voice/hear.py` (Parakeet, on
+the graphics chip): 4 s of talk in about 0.1 s on the 8 GB M1, where Whisper
+`small` on the processor took 1.5 s idle and 12-18 s in real use. So the same model also
+does the live words, every 0.25 s, on the whole stretch so far. It is kept at
+half precision (1.3 GB, not 2.5): the same words on every recording compared,
+and memory is what makes this Mac slow. If it can't answer, Whisper is loaded
+then, and let go once Parakeet is back.
+
 ## Voices and sounds
 
 - **Only the Keeper has a voice.** `Ear.speak(..., speaker="keeper")` (only
-  `await_reply`'s real reply) renders through `Voice`: POST to `serve.py`
-  with `--voice-timeout` (20 s), else `say -o <file>.wav`, else plain `say`.
+  `await_reply`'s real reply) goes through `_speak_streamed`: `serve.py` sends
+  the sound while still making it, `reply_stream.HoldBack` waits until it can
+  play through without a gap (about a second), and `reply_stream.py`, a small
+  program, plays it. No sound within `--voice-timeout` (20 s): `say -o
+  <file>.wav`, else plain `say`. The clone model is the **4-bit** one on
+  purpose: on an 8 GB M1 the bf16 one made sound slower than it plays, so every
+  reply timed out and nobody ever heard the designed voice.
   Each fallback logs `keeper voice: … using the Mac voice instead` and why.
-  The sound plays with `afplay`; `self.speaking` is that process, so the ear
-  is deaf only while it plays. The page gets `words_per_minute` from the
+  `self.speaking` is the program playing it, so the ear is deaf only while it
+  plays: every frame is judged by when it was recorded (`heard_itself`). The page gets `words_per_minute` from the
   sound's real length and `levels` (its loudness shape, 20 a second).
 - **The voice venv is separate** (`voice/venv`, Python 3.12 via `uv`,
   `sh voice/setup.sh`). `ear.py` never imports it; it starts `serve.py` as a
@@ -77,43 +114,69 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 ## What the pop-up should do
 
 `popup.py` asks the ear's `/state` door every 0.3 s for the "picture"
-(`window.py` describes it). `Popper.feed` turns pictures into "show"/"hide":
-show when the draft has text or live words, an entry is sending, the Keeper
-is thinking, a reply is still playing, or a new entry arrives; hide 20 s after
-all of that stops. Showing is `show_quietly`: `orderFrontRegardless` on
-pywebview's native NSWindow, so it comes up **without taking the keyboard** from
-the app she's typing in. Clicking into the page gives it the keyboard. The window
-is frameless, the size of the main screen, `on_top`, set to show on every Space
-and over full-screen apps. Hide/Esc in the page call `window.pywebview.api.hide`.
+(`window.py` describes it). `Popper.feed` turns pictures into
+"show"/"hide"/"open"/"shrink": show when the draft has text or live words, an
+entry is sending, the Keeper is thinking, a reply is still playing, or a new
+entry arrives; hide 20 s after all of that stops. Showing is `show_quietly`:
+`orderFrontRegardless` on pywebview's native NSWindow, so it comes up
+**without taking the keyboard** from the app she's typing in. Clicking into
+the page gives it the keyboard. The window has a normal title bar, is `on_top`, and is
+set to show on every Space and over full-screen apps. Esc in the page calls
+`window.pywebview.api.close`; the red button and Cmd-W reach the same place.
 
-## The open bug (as of 2026-12-29): the pop-up never appears
+**Its own Dock icon** (`mac_window.py`). The Mac names a Dock icon after the
+app bundle a program runs from, so `Open The Ear.app`'s main program has Python
+loaded inside it: with no arguments it is the opener, with a script it runs the
+script. `ear.py` starts `popup.py` through it. `--install` tries it for real and
+falls back to a plain opener and a plain-Python window with no Dock icon.
+Minimizing calls `Popper.close`, so the next entry brings the window back.
 
-What the log showed after a reinstall, with nothing appearing on speech:
+**Two sizes, chosen by whether she's at the keyboard.** `seconds_since_touch()`
+reads `CGEventSourceSecondsSinceLastEventType` (Quartz, already a pywebview
+dependency — no new install). Under `--big-after` seconds since her last
+keyboard or mouse event it opens **little**: a `PANEL_WIDTH x PANEL_HEIGHT`
+panel off the right edge, centred down it — or wherever she last dragged it
+(`use_remembered_place`). Longer than that she's away from
+the machine, so it opens **big**: the whole screen, which is the across-the-room
+view the state tint was sized for. Speech is not an input event, so narrating
+from bed keeps that number climbing — that is what makes the rule work.
+
+Two rules keep it from being twitchy, and both matter:
+- The size is settled **once per show** and never judged again while it's up.
+  A window that resized itself under her eyes mid-reply would be horrible.
+- The one exception runs in **one direction only**: big drops to little when
+  she touches the keyboard (`TOUCH_SECONDS`), because the whole screen is in
+  the way the moment she types. Little never grows on its own, so the two
+  sizes cannot flap. A size she picked by hand (`resize_by_hand`) is exempt.
+
+`apply_size` is the single door for both shapes, so a show never leaves the
+window in whatever shape it had last time. The page follows the **window**
+rather than being told: `fitShape` in `window.html` adds `small` to the body
+whenever the window is narrower than `PANEL_AT_MOST`, and the "little panel"
+block in the stylesheet steps everything down. There is **no bar along the
+bottom of the screen** any more.
+
+## If the pop-up doesn't appear
+
+The 2026-12-29 bug ("the pop-up never appears") is **fixed** — `ear.log` on
+2026-12-30 shows the full cycle working:
 
 ```
-pop-up: started as process 61607
-pop-up: starting (python 3.9.6, …/tools/ear/venv/bin/python3)
-pop-up: pywebview ? loaded
-pop-up: covering the main screen: 1440x900
-pop-up: window made, hidden until you speak; handing over to pywebview
-pop-up: watching the ear
+pop-up: show: something is in flight
+pop-up: shown without taking the keyboard (orderFrontRegardless)
+pop-up: hide: quiet for a while
+pop-up: hidden, and the keyboard handed back
 ```
 
-No `show:` line ever followed, and no `Traceback`. So the window process runs,
-but `Popper` never asked for "show". Not yet known: did the ear actually hear
-speech then (look for `◉ hearing` / `+ <words>` lines in `ear.log`), and could the
-pop-up read `/state`? Later code logs `reached the ear; it is '<state>'` or
-`the ear didn't answer at …` once each, which answers the second question.
+It was two faults, both closed: a pop-up left running by a stopped ear
+reconnected to the new one (so several piled up, each with its own Dock icon),
+and nothing said whether `Popper` had asked for "show" at all. The pop-up now
+exits when its parent ear goes, has the one Dock icon described above, is
+stopped by the ear on SIGTERM, and logs `reached the ear; it is '<state>'`
+or `the ear didn't answer at …` once each. If stale ones from before that fix
+ever turn up: `pkill -f popup.py`, then reinstall.
 
-The Mac also showed **three Python icons in the Dock**. Cause: when the ear was
-stopped (reinstall, launchd) its pop-up kept running and reconnected to the
-new ear (same port and key), and pywebview makes each one a regular app with
-a Dock icon. Fixed in code: the pop-up exits when its parent ear goes, makes
-itself an accessory app (no Dock icon), and the ear stops its pop-up on
-SIGTERM. **Leftovers from before that fix still need killing by hand:**
-`pkill -f popup.py` (then reinstall).
-
-Ways to look, in order:
+Ways to look, in order, if it goes quiet again:
 1. `ps aux | grep -E "ear.py|popup.py" | grep -v grep`: one ear and one pop-up
    is right.
 2. `tail -40 ~/.local/share/exo-ear/ear.log` after talking for a few sentences.
@@ -125,8 +188,13 @@ Ways to look, in order:
    url from the log (`window: …`) to watch it live.
 5. If `show:` is logged and `shown without taking the keyboard` follows but
    nothing is visible, it's the AppKit side (`show_quietly`, window level,
-   Spaces, the hidden first show). The fallback is pywebview's own
-   `window.show()`, which works but takes the keyboard.
+   Spaces). The fallback is pywebview's own `window.show()`, which works but
+   takes the keyboard.
+6. If it appears in the wrong size, the `change_shape` line in the log says
+   which it went to and where ("the little panel on the right (360x440 at
+   1056,230)"). A shape change asked from the watching thread is **silently
+   ignored** by macOS — that is what `change_shape`'s `AppHelper.callAfter`
+   is for, and it looks exactly like nothing happening.
 
 ## Changing code from this Mac
 

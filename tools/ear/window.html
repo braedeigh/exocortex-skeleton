@@ -1,14 +1,26 @@
 <!doctype html>
 <!--
   The ear's window — the page window.py serves on the listening machine,
-  shown full screen by popup.py or in any browser tab.
+  shown by popup.py in a window of its own, or in any browser tab.
 
-  Top to bottom: what the ear is doing (the dot, one word, and the Pause,
-  "Read replies aloud" and Hide buttons); the word stage, where each word
-  lands in the centre and slides left as she speaks, and the same for what
-  the ear says back; the entry being spoken, in a box she can click into
-  and edit while speech keeps arriving; the Keeper's latest reply in full;
-  and every finished entry with whether it is in the journal yet.
+  Top to bottom: what the ear is doing (the dot, one word, the Pause and
+  "Read replies aloud" buttons, and the size button in the corner); the
+  word stage (big view only), where each word lands in the centre and slides
+  left as she speaks; the entry being spoken, in a box that grows as she
+  talks and that she can click into and edit; the Keeper's latest reply in
+  full; and every finished entry with whether it is in the
+  journal yet.
+
+  While the Keeper speaks, its reply takes the middle of the window instead,
+  each word lighting as it is said (showAnswer).
+
+  Two sizes, and the page follows the window rather than being told: it adds
+  `small` to the body whenever the window is narrower than PANEL_AT_MOST, and
+  everything steps down for the little panel on the right of the screen (see
+  "the little panel" in the stylesheet). The whole screen is the other, the
+  across-the-room view. popup.py decides which, from how long it has been
+  since she touched the keyboard; the size button in the corner swaps them by
+  hand. Closing, minimizing and moving are the window's own title bar.
 
   Behind the cards, a soft wide wave shows the shape of whoever is talking:
   her voice while she speaks (the `level` events), the Keeper's while it
@@ -103,6 +115,15 @@
   }
   .dot.breathing { animation: breathe 1400ms ease-in-out infinite; }
   @keyframes breathe { 50% { transform: scale(1.35); opacity: 0.75; } }
+
+  /* The size button in the right-hand corner, which swaps between the little
+     panel and the whole screen. Only in the pop-up — in a browser tab there is
+     no window of ours to resize, so the page never adds `in-popup` and it
+     stays hidden. */
+  .corner-btn { width: 40px; height: 40px; padding: 0; display: none; font-size: 18px;
+                line-height: 1; align-items: center; justify-content: center; }
+  body.in-popup .corner-btn { display: flex; }
+  .size-btn { margin-left: auto; }
   .now { flex: 1; min-width: 200px; margin-left: 4px; }
   .now strong { display: block; font-size: 26px; font-weight: 600; line-height: 1.25; }
   .now span { font-size: 14px; color: var(--secondary); }
@@ -128,6 +149,9 @@
      slide left and fade. The track moves, not the words, so a slide is one
      smooth step. */
   .stage { position: relative; height: 112px; overflow: hidden; margin: 8px 0 24px calc(50% - 50vw); width: 100vw; }
+  /* Folded away while no word is on it, so it never leaves an empty gap. */
+  .stage { transition: height 300ms ease, margin 300ms ease; }
+  .stage.empty { height: 0; margin-top: 0; margin-bottom: 0; }
   .track {
     position: absolute; left: 0; top: 0; height: 100%; display: flex; align-items: center; gap: 0.45em;
     font-size: 48px; font-weight: 600; white-space: nowrap; will-change: transform;
@@ -135,25 +159,54 @@
   }
   .track.resting { opacity: 0; }
   .w { transition: opacity 240ms ease; animation: land 160ms ease; }
-  .w.reply { color: var(--accent); }
   @keyframes land { from { opacity: 0; } }
 
   /* The entry being spoken: a box she can click into and fix. */
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; }
   .draft { margin-bottom: 24px; }
+  /* The box grows as she speaks. Two layers share one grid cell: `echo`
+     underneath holds the same words, invisible, plus the ones still being
+     heard, faint; the cell is as tall as those words need, and the textarea on
+     top fills it. Both must wrap identically, so they share every type rule. */
+  .writing { display: grid; min-height: 120px; font-size: 22px; line-height: 1.45; }
+  .writing > * {
+    grid-area: 1 / 1; min-width: 0; margin: 0; padding: 0; border: none;
+    font: inherit; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word;
+  }
+  .writing .echo { color: transparent; pointer-events: none; }
+  .writing .echo span { color: var(--muted); }
   .draft textarea {
-    display: block; width: 100%; min-height: 120px; resize: none; overflow: hidden;
-    background: transparent; color: var(--text); border: none; outline: none; padding: 0;
-    font: inherit; font-size: 22px; line-height: 1.45;
+    display: block; width: 100%; height: 100%; resize: none; overflow: hidden;
+    background: transparent; color: var(--text); outline: none;
   }
   .draft textarea::placeholder { color: var(--muted); }
   .draft:focus-within { border-color: var(--accent); }
-  .draft .live { margin: 8px 0 0; font-size: 18px; color: var(--muted); min-height: 27px; }
   .draft footer {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
     margin-top: 16px; min-height: 40px;
   }
   .draft footer span { font-size: 14px; color: var(--secondary); }
+
+  /* The Keeper speaking: its reply comes up in the middle of the window, big,
+     and each word lights as it is said. Everything else steps aside, except a
+     box she already has words in. It fades in; nothing jumps or flashes. */
+  .answer {
+    display: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; cursor: pointer;
+    text-align: center; font-size: 38px; line-height: 1.4; font-weight: 600;
+    animation: come-up 400ms ease;
+  }
+  @keyframes come-up { from { opacity: 0; } }
+  /* The auto margins centre it, and unlike centring with flex they leave the
+     top of a long reply reachable. */
+  .answer p { margin: auto; max-width: 22em; padding: 8px 0; }
+  .answer span { color: var(--text); opacity: 0.45; transition: opacity 260ms ease; }
+  .answer span.said { opacity: 1; }
+  body.answering main { display: flex; flex-direction: column; height: 100vh; }
+  body.answering .answer { display: flex; }
+  body.answering :is(.stage, .keeper-now, h2, ol) { display: none; }
+  body.answering:not(.writing-now) .draft { display: none; }
+  body.answering .draft { flex: none; margin: 12px 0 0; max-height: 45%; overflow-y: auto; }
+  body.small .answer { font-size: 20px; line-height: 1.45; }
 
   /* The Keeper's latest reply, in full. */
   .keeper-now { margin-bottom: 48px; border-left: 4px solid var(--accent); }
@@ -177,13 +230,68 @@
   .keeper b { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
   .nothing { color: var(--muted); font-size: 15px; padding: 16px; border-radius: 12px; background: var(--card); }
 
+  /* Taking an entry back out of the journal. The button is plain to read and
+     a comfortable size to hit, and it asks first: pressed once it becomes
+     "Delete it?" beside a Cancel, and only the second press sends. */
+  .where .delete-btn { margin-left: 8px; min-height: 32px; padding: 0 12px; font-size: 14px; }
+  .where .delete-btn.sure { color: var(--offline); border-color: var(--offline); font-weight: 600; }
+  .where time + .delete-btn { margin-left: 8px; }
+  .trouble { margin: 8px 0 0; font-size: 14px; color: var(--offline); }
+  li.going { opacity: 0.55; }
+
   /* The wave: the shape of whoever is talking, drawn on a canvas that fills
      the screen behind the cards (main sits above it). Faint on purpose. */
   #wave { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
 
+  /* ---- the little panel ------------------------------------------------
+     The same page in a window of PANEL_WIDTH x PANEL_HEIGHT (popup.py), so
+     every measure steps down: less padding, smaller type, a shorter word
+     stage, and the whole thing scrolls inside the window rather than running
+     off the bottom of it. Nothing goes below 12px and the buttons stay 40px
+     tall — it is a small window, not a cramped one; the header wraps Aloud
+     and Pause onto a line of their own instead of shrinking them.
+
+     The page knows it is the panel from its own width (fitShape below), the
+     same way it used to know it was the bar from its own height. */
+  body.small main { max-width: none; height: 100vh; overflow-y: auto; padding: 14px 14px 20px; }
+  /* Two rows, because the state and three buttons will not fit across 360px:
+     the dot, what the ear is doing, and the size button on the first;
+     Aloud and Pause on the second. `order` puts the size button after the
+     state even though it comes last in the markup, and the empty ::after,
+     a whole row wide, is what forces the break before Aloud. Without this the
+     state word was squeezed to nothing and spilled out behind the buttons. */
+  body.small header { gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  body.small .dot { order: 0; width: 18px; height: 18px; }
+  body.small .now { order: 1; flex: 1 1 auto; min-width: 0; margin-left: 0; }
+  body.small .size-btn { order: 2; margin-left: auto; }
+  body.small header::after { content: ""; order: 4; flex-basis: 100%; height: 0; }
+  body.small #aloud { order: 5; }
+  body.small #pause { order: 6; }
+  /* One line, cut with an ellipsis rather than spilling: the state word is
+     the one thing here that must always be readable. */
+  body.small .now strong {
+    font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  body.small .now span { display: none; }   /* the line of advice: no room, and she knows it by now */
+  body.small .notice { font-size: 14px; margin: -2px 0 10px; }
+  body.small .notice.warning { font-size: 16px; }
+  /* No word stage here: the words land in the box itself, right under the
+     buttons, and saying them twice in 360px only pushed the box down. */
+  body.small .stage { display: none; }
+  body.small .card { padding: 14px; border-radius: 12px; }
+  body.small .draft { margin-bottom: 12px; }
+  body.small .writing { min-height: 48px; font-size: 16px; }
+  body.small .draft footer { margin-top: 10px; gap: 10px; }
+  body.small .keeper-now { margin-bottom: 16px; }
+  body.small .keeper-now p { font-size: 15px; }
+  body.small h2 { margin: 0 0 8px; }
+  body.small li { padding: 12px; }
+  body.small li .said { font-size: 14px; }
+  body.small .keeper { font-size: 13px; margin-top: 8px; padding-left: 12px; }
+
   /* Reduce motion: colours still fade (a plain fade), nothing moves. */
   @media (prefers-reduced-motion: reduce) {
-    .dot.breathing, .w, li { animation: none; }
+    .dot.breathing, .w, li, .answer { animation: none; }
     .track { transition: opacity 1200ms ease; }
     #wave { display: none; }
   }
@@ -197,16 +305,21 @@
     <div class="now"><strong id="word">Connecting</strong><span id="detail"></span></div>
     <button class="quiet" id="aloud" aria-pressed="true">Read replies aloud: on</button>
     <button class="quiet" id="pause">Pause</button>
-    <button class="quiet" id="hide" hidden>Hide</button>
+    <button class="quiet corner-btn size-btn" id="size"
+            aria-label="Make the window big" aria-pressed="false">⤢</button>
   </header>
   <p class="notice" id="notice" hidden></p>
 
-  <section class="stage" aria-hidden="true"><div class="track" id="track"></div></section>
+  <section class="stage empty" aria-hidden="true"><div class="track" id="track"></div></section>
+
+  <section class="answer" id="answer" aria-live="polite"><p id="answerWords"></p></section>
 
   <section class="card draft">
-    <textarea id="draft" rows="3" spellcheck="true"
-              placeholder="What you say appears here. Click in to fix a word."></textarea>
-    <p class="live" id="live"></p>
+    <div class="writing">
+      <p class="echo" id="echo" aria-hidden="true"></p>
+      <textarea id="draft" rows="1" spellcheck="true"
+                placeholder="What you say appears here. Click in to fix a word."></textarea>
+    </div>
     <footer>
       <span id="draftNote"></span>
       <button class="primary" id="send" disabled>Send it</button>
@@ -221,6 +334,7 @@
   <h2>Earlier</h2>
   <ol id="entries"></ol>
 </main>
+
 
 <script>
 // The key from the address bar; every request to the ear carries it.
@@ -237,7 +351,7 @@ const STATES = {
   hearing:   ["Hearing you", "Keep going. Pauses are fine."],
   heard:     ["Writing that down", "Turning what you said into words."],
   drafting:  ["Entry open", "Say “send it” when you’re done, or just stop."],
-  thinking:  ["The Keeper is thinking", "The reply takes about half a minute."],
+  thinking:  ["The Keeper is thinking", "The reply usually takes about ten seconds."],
   sent:      ["Sent", "It’s in the journal."],
   saved:     ["Saved quietly", "It’s in the journal."],
   offline:   ["Can’t reach the exocortex", "Kept on this Mac. It goes in when the server answers."],
@@ -259,6 +373,7 @@ const MIX = {
 
 // Where a finished entry is, in plain words, and which colour marks it.
 function whereIsIt(entry, dryRun) {
+  if (entry.status === "deleting") return ["Taking it out of the journal…", "heard"];
   if (dryRun) return ["Dry run. Not sent anywhere.", "listening"];
   if (entry.status === "sending") return ["Sending…", "heard"];
   if (entry.status === "waiting") return ["Not in the journal yet. Kept on this Mac until the server answers.", "offline"];
@@ -270,6 +385,14 @@ function whereIsIt(entry, dryRun) {
 
 let picture = null;
 let connected = false;
+// Which entry's Delete has been pressed once and is waiting to be pressed
+// again. Kept out here, not in the row, because the list is rebuilt whenever
+// the ear's picture changes — speech arriving mid-ask would otherwise drop it.
+let confirming = null;
+// Whether replies are read out loud. Kept here because the button's label is
+// written in two places — every picture, and every change of size, since the
+// little panel says "Aloud: on" where there is no room for the whole sentence.
+let readingAloud = true;
 
 // ---------------------------------------------------------------------------
 // The word stage.
@@ -277,13 +400,12 @@ let connected = false;
 
 // Play words one at a time onto the stage. Her words wait in a queue and go
 // at ~220 ms each, faster (~120 ms) when more than six are waiting, so the
-// stage catches up instead of falling behind. Reply words are timed by the
-// clock instead (see playReply). Old words fade; the fifth one back is gone.
+// stage catches up instead of falling behind. Old words fade; the fifth one back is gone.
 const stage = { queue: [], timer: null, x: 0, resting: null };
 const FADES = [1, 0.5, 0.3, 0.16, 0.07];
 
 function enqueueWords(words) {
-  stage.queue.push(...words.map((word) => ({ word, kind: "said" })));
+  stage.queue.push(...words.map((word) => ({ word })));
   if (!stage.timer) playNext();
 }
 
@@ -294,10 +416,11 @@ function playNext() {
   stage.timer = setTimeout(playNext, stage.queue.length > 6 ? 120 : 220);
 }
 
-function showWord({ word, kind }) {
+function showWord({ word }) {
   const track = el("track");
+  track.parentElement.classList.remove("empty");
   const span = document.createElement("span");
-  span.className = `w ${kind}`;
+  span.className = "w";
   span.textContent = word;
   track.append(span);
   // Drop the oldest word without a jump: take it out, move the track back
@@ -322,7 +445,10 @@ function showWord({ word, kind }) {
   // a stale word; the next one brings it back.
   track.classList.remove("resting");
   clearTimeout(stage.resting);
-  stage.resting = setTimeout(() => track.classList.add("resting"), 6000);
+  stage.resting = setTimeout(() => {
+    track.classList.add("resting");
+    track.parentElement.classList.add("empty");
+  }, 6000);
 }
 
 // Her words: the stream is the draft's text plus the live words. Play only
@@ -339,28 +465,90 @@ function playHeard(draft) {
   if (words.length > from) enqueueWords(words.slice(from));
 }
 
-// What the ear says: each word at its own moment, from when the voice began
-// at its pace. A page that opens late (or a reply already half said) starts
-// from the word being said now.
-const reply = { key: null, timers: [] };
+// The Keeper's reply, in the middle of the window. The words go up, faint,
+// the moment they arrive, and light one by one in step with the voice. Every
+// tick works out afresh, from the clock, how many should be lit: so a page
+// that opens late, or a pace corrected part-way (the ear only knows the real
+// one once the whole sound is made), lands on the right word by itself.
+const ANSWER_STAYS_SECONDS = 6;     // how long it stays up after the last word
+const answer = { speaking: null, key: null, dismissed: null, ends: [], ticking: null };
 
-function playReply(speaking) {
-  const replyKey = speaking ? `${speaking.started_at}|${speaking.text}` : null;
-  if (replyKey === reply.key) return;
-  reply.key = replyKey;
-  reply.timers.forEach(clearTimeout);
-  reply.timers = [];
-  if (!speaking) return;
-  const words = wordsOf(speaking.text);
-  const perWord = 60000 / (speaking.words_per_minute || 185);
-  const startedMs = speaking.started_at * 1000;
-  const now = Date.now();
-  words.forEach((word, index) => {
-    const due = startedMs + index * perWord - now;
-    if (due < -perWord) return;      // already said
-    reply.timers.push(setTimeout(() => showWord({ word, kind: "reply" }), Math.max(0, due)));
-  });
+// How long each word takes, as a share of the whole: longer words take longer,
+// and the voice rests at the end of a sentence. Returns where each word ends, 0..1.
+function wordEnds(words) {
+  const lengths = words.map((word) => word.length + 2 + (/[.!?…]["”’)]*$/.test(word) ? 7 : /[,;:—]$/.test(word) ? 3 : 0));
+  const whole = lengths.reduce((sum, length) => sum + length, 0);
+  let soFar = 0;
+  return lengths.map((length) => (soFar += length) / whole);
 }
+
+function showAnswer(speaking) {
+  if (!speaking || speaking.speaker !== "keeper" || !speaking.text) return hideAnswer();
+  // `n` is the entry it answers, so the same words twice are two answers.
+  const answerKey = `${speaking.n}|${speaking.text}`;
+  if (answerKey === answer.dismissed) return;
+  const words = wordsOf(speaking.text);
+  if (answerKey !== answer.key) {
+    if (answerOver(speaking)) return;        // finished before this page looked
+    answer.key = answerKey;
+    answer.dismissed = null;
+    answer.ends = wordEnds(words);
+    el("answerWords").replaceChildren(...words.flatMap((word) => {
+      const span = document.createElement("span");
+      span.textContent = word;
+      return [span, " "];
+    }));
+    el("answer").scrollTop = 0;
+    document.body.classList.add("answering");
+    clearInterval(answer.ticking);
+    answer.ticking = setInterval(lightWords, 100);
+  }
+  answer.speaking = speaking;
+  lightWords();
+}
+
+function answerSeconds(speaking) {
+  return wordsOf(speaking.text).length * 60 / (speaking.words_per_minute || 185);
+}
+
+function answerOver(speaking) {
+  return !speaking.preparing
+    && Date.now() / 1000 > speaking.started_at + answerSeconds(speaking) + ANSWER_STAYS_SECONDS;
+}
+
+function lightWords() {
+  const { speaking } = answer;
+  if (!speaking) return;
+  const past = speaking.preparing ? -1 : (Date.now() / 1000 - speaking.started_at) / answerSeconds(speaking);
+  // It gives way early to her: once it is said and she starts on something new.
+  const talking = picture && ["hearing", "heard", "drafting"].includes(picture.state);
+  if (answerOver(speaking) || (past > 1 && talking)) { answer.dismissed = answer.key; return hideAnswer(); }
+  const spans = el("answerWords").children;
+  let newest = null;
+  for (let index = 0; index < spans.length; index += 1) {
+    const lit = past >= (index ? answer.ends[index - 1] : 0);
+    if (lit && !spans[index].classList.contains("said")) newest = spans[index];
+    spans[index].classList.toggle("said", lit);
+  }
+  // A reply taller than the window scrolls along with the voice.
+  const pane = el("answer");
+  if (newest && pane.scrollHeight > pane.clientHeight) {
+    const middle = newest.offsetTop - pane.offsetTop - pane.clientHeight / 2;
+    pane.scrollTo({ top: middle, behavior: reduceMotion.matches ? "auto" : "smooth" });
+  }
+}
+
+function hideAnswer() {
+  if (!answer.key) return;
+  clearInterval(answer.ticking);
+  answer.key = null;
+  answer.speaking = null;
+  document.body.classList.remove("answering");
+  draw();
+}
+
+// A click puts it aside; the reply is still there in full underneath.
+el("answer").onclick = () => { answer.dismissed = answer.key; hideAnswer(); };
 
 // ---------------------------------------------------------------------------
 // The draft box: hers to edit while speech keeps arriving.
@@ -403,12 +591,21 @@ function mergeDraft(draft) {
     }
   }
   box.seen = draft.parts || 0;
-  grow(area);
 }
 
-function grow(area) {
-  area.style.height = "auto";
-  area.style.height = `${area.scrollHeight}px`;
+// The layer under the box: her words, unseen, and the ones being heard now,
+// faint, after them. It is what makes the box grow. While it grows the page
+// follows it down, so the newest words and "Send it" stay in view.
+function drawEcho() {
+  const text = el("draft").value;
+  const live = (picture && picture.draft && picture.draft.live) || "";
+  const faint = document.createElement("span");
+  faint.textContent = live ? (text && !/\s$/.test(text) ? " " : "") + live : "";
+  const before = el("echo").offsetHeight;
+  // The invisible letter at the end gives a last empty line its height.
+  el("echo").replaceChildren(text, faint, "\u200b");
+  el("draft").placeholder = live ? "" : "What you say appears here. Click in to fix a word.";
+  if (el("echo").offsetHeight > before) el("send").scrollIntoView({ block: "nearest" });
 }
 
 // Send her edit ~300 ms after the last keystroke (a debounce). Once sent,
@@ -427,7 +624,7 @@ function postEdit(action = "edit") {
 
 el("draft").addEventListener("input", () => {
   box.touched = true;
-  grow(el("draft"));
+  drawEcho();
   clearTimeout(box.debounce);
   box.debounce = setTimeout(() => postEdit(), 300);
   heardStream.played = Infinity;     // her own typing isn't played back to her
@@ -451,7 +648,7 @@ el("draft").addEventListener("blur", () => { clearInterval(box.holding); box.hol
 function draw() {
   if (!picture) return;
   const state = connected ? picture.state : "stopped";
-  const [word, detail] = STATES[state] || [state, ""];
+  const [word, detail] = connected && answer.speaking ? ["The Keeper", ""] : STATES[state] || [state, ""];
   el("word").textContent = word;
   el("detail").textContent = picture.device && state === "listening" ? `${detail} This is ${picture.device}.` : detail;
   el("dot").style.setProperty("--now", `var(--${state === "stopped" ? "paused" : state})`);
@@ -463,13 +660,14 @@ function draw() {
 
   el("pause").textContent = state === "paused" ? "Resume" : "Pause";
   el("pause").disabled = !connected;
-  const aloud = picture.aloud !== false;
-  el("aloud").textContent = `Read replies aloud: ${aloud ? "on" : "off"}`;
-  el("aloud").setAttribute("aria-pressed", String(aloud));
+  readingAloud = picture.aloud !== false;
+  drawAloud();
   el("aloud").disabled = !connected;
 
   const draft = picture.draft || { text: "" };
-  el("live").textContent = draft.live ? `… ${draft.live}` : "";
+  drawEcho();
+
+  document.body.classList.toggle("writing-now", Boolean(el("draft").value.trim() || draft.text || draft.live));
   el("send").disabled = !(el("draft").value.trim() || draft.text) || !connected;
   drawCountdown();
   drawNotice();
@@ -481,6 +679,15 @@ function draw() {
 // stage and for eight seconds after, then gone. An error (speaking.warning,
 // e.g. the microphone isn't allowed) stays, in the offline red, until
 // something else is said.
+function drawAloud() {
+  // Shortened in the panel: "Read replies aloud: on" does not fit 360px, and
+  // wrapping it would push Pause onto a third line.
+  const short = document.body.classList.contains("small");
+  el("aloud").textContent = (short ? "Aloud: " : "Read replies aloud: ")
+                          + (readingAloud ? "on" : "off");
+  el("aloud").setAttribute("aria-pressed", String(readingAloud));
+}
+
 function drawNotice() {
   const speaking = picture && picture.speaking;
   let text = "";
@@ -509,7 +716,7 @@ function drawEntries() {
   const shown = picture.entries.slice().reverse();
   // Redraw only when the entries changed, so a new one fades in once and
   // the rest don't flicker on every state change.
-  const signature = JSON.stringify(shown) + picture.dry_run;
+  const signature = JSON.stringify(shown) + picture.dry_run + `|${confirming}|${connected}`;
   if (list.dataset.signature === signature) return;
   const known = new Set((list.dataset.numbers || "").split(",").filter(Boolean));
   list.dataset.signature = signature;
@@ -538,7 +745,40 @@ function drawEntries() {
     const when = document.createElement("time");
     when.textContent = new Date(entry.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     where.append(mark, words, when);
+    // Delete: asked for from here, done by the ear (it knows which journal
+    // card this became). Pressed once it asks; pressed again it sends.
+    const remove = document.createElement("button");
+    remove.className = "quiet delete-btn";
+    const asking = confirming === entry.n;
+    remove.classList.toggle("sure", asking);
+    remove.textContent = asking ? "Delete it?" : "Delete";
+    remove.setAttribute("aria-label", asking
+      ? "Press again to take this entry out of the journal"
+      : "Delete this entry from the journal");
+    remove.disabled = entry.status === "deleting" || !connected;
+    remove.onclick = () => {
+      if (confirming !== entry.n) { confirming = entry.n; draw(); return; }
+      confirming = null;
+      press("delete", { n: entry.n });
+    };
+    where.append(remove);
+    if (asking) {
+      const cancel = document.createElement("button");
+      cancel.className = "quiet delete-btn";
+      cancel.textContent = "Cancel";
+      cancel.onclick = () => { confirming = null; draw(); };
+      where.append(cancel);
+    }
     item.append(said, where);
+    if (entry.status === "deleting") item.classList.add("going");
+    // Why a delete didn't happen — the server unreachable, or a card too old
+    // to take back. It stays until the entry changes again.
+    if (entry.trouble) {
+      const trouble = document.createElement("p");
+      trouble.className = "trouble";
+      trouble.textContent = entry.trouble;
+      item.append(trouble);
+    }
     if (entry.reply) {
       const answer = document.createElement("p");
       answer.className = "keeper";
@@ -577,7 +817,7 @@ stream.onmessage = (event) => {
   connected = true;
   mergeDraft(picture.draft);
   playHeard(picture.draft);
-  playReply(picture.speaking);
+  showAnswer(picture.speaking);
   draw();
 };
 stream.onerror = () => {
@@ -738,16 +978,53 @@ el("send").onclick = () => {
 el("pause").onclick = () => press(picture && picture.state === "paused" ? "resume" : "pause");
 el("aloud").onclick = () => press(picture && picture.aloud === false ? "aloud-on" : "aloud-off");
 
-// Hide: only inside the pop-up (popup.py gives the page window.pywebview).
-// The pop-up has no title bar, so this button and Esc are how it goes away.
-function hideWindow() {
-  if (window.pywebview && window.pywebview.api && window.pywebview.api.hide) window.pywebview.api.hide();
+// Changing size, and getting out of the way: only inside the pop-up (popup.py
+// gives the page window.pywebview). Closing, minimizing and moving are the
+// title bar's own buttons; Esc puts it away too. The size button in the corner
+// swaps between the little panel and the whole screen.
+const PANEL_AT_MOST = 560;   // a window this narrow is the little panel, not the big view
+
+function inPopup() {
+  return !!(window.pywebview && window.pywebview.api);
 }
-window.addEventListener("pywebviewready", () => { el("hide").hidden = false; });
-if (window.pywebview) el("hide").hidden = false;
-el("hide").onclick = hideWindow;
+
+// The page knows which size it is in from its own width, because the window is
+// resized around it. That holds however it got there — the size button, the
+// rule in popup.py that drops the big view the moment she comes back to the
+// keyboard, or a screen that changed under it.
+function fitShape() {
+  const small = inPopup() && window.innerWidth <= PANEL_AT_MOST;
+  document.body.classList.toggle("small", small);
+  el("size").textContent = small ? "⤢" : "⤡";
+  el("size").setAttribute("aria-label",
+    small ? "Make the window big" : "Shrink it to the little panel");
+  el("size").setAttribute("aria-pressed", String(!small));
+  drawAloud();        // its label is the short one in the panel
+}
+window.addEventListener("resize", fitShape);
+
+function resizeWindow() {
+  if (!inPopup()) return;
+  // Asked of popup.py, which moves the window; the resize event that follows
+  // is what sets the class. Not set here as well — the window is the one that
+  // knows, and guessing here would fight it if the move failed.
+  if (document.body.classList.contains("small")) {
+    if (window.pywebview.api.bigger) window.pywebview.api.bigger();
+  } else if (window.pywebview.api.smaller) {
+    window.pywebview.api.smaller();
+  }
+}
+function closeWindow() {
+  if (!inPopup() || !window.pywebview.api.close) return;
+  window.pywebview.api.close();
+}
+
+function popupReady() { document.body.classList.add("in-popup"); fitShape(); }
+window.addEventListener("pywebviewready", popupReady);
+if (window.pywebview) popupReady();
+el("size").onclick = resizeWindow;
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { el("draft").blur(); hideWindow(); }
+  if (event.key === "Escape") { el("draft").blur(); closeWindow(); }
 });
 </script>
 </body>

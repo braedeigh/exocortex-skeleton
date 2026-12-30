@@ -6,13 +6,17 @@ ear.py starts this beside itself (with the voice venv's python, only when
 that venv and keeper.wav exist) and asks it for every Keeper reply. It runs
 on 127.0.0.1 only, so nothing leaves the machine, and it is a separate
 process because the voice library needs Python 3.11+ and the ear's venv is
-3.9. Two doors:
+3.9. Three doors:
 
   GET  /health   {"ok": true, "ready": true|false} — ready once the model
                  has loaded (that takes a while after start)
   POST /speak    {"text": "…"} -> the words as a wav, cloned from
                  ~/.local/share/exo-ear/voice/keeper.wav (design.py made
                  it). 503 while still loading; 400 for no text.
+                 With "stream": true the sound comes while it is being made,
+                 as bare 16-bit samples in chunks, the rate in X-Sample-Rate
+  GET  /warm     says a word to nobody if the voice has been idle, so the
+                 model is back in memory before the reply needs it
 
 The model loads once, on a thread, so the health door answers at once. One
 reply is made at a time. It stops when the ear that started it stops
@@ -51,11 +55,18 @@ def log(message: str):
 
 class Speaker:
     """Holds the synthesize function once the model is ready; makes one
-    reply at a time. `synthesize(text)` returns (samples, rate)."""
+    reply at a time. `synthesize(text)` returns (samples, rate).
+    `pieces(text)`, where the model can do it, yields samples as they are
+    made, at `rate`; without it a streamed reply is one big piece."""
 
-    def __init__(self, synthesize=None):
+    IDLE_SECONDS = 45.0      # quiet this long and the model may have been swapped out of memory
+
+    def __init__(self, synthesize=None, pieces=None, rate: int = 0):
         self.synthesize = synthesize
+        self.pieces = pieces
+        self.rate = rate
         self._lock = threading.Lock()
+        self._last_spoke = None
 
     @property
     def ready(self) -> bool:
@@ -68,6 +79,34 @@ class Speaker:
             taken = time.monotonic() - started
         log(f"spoke {len(text.split())} words: {len(samples) / rate:.1f}s of sound, made in {taken:.1f}s")
         return sounds.wav_bytes(samples, rate)
+
+    def stream(self, text: str):
+        """Yield (rate, 16-bit sound) pieces of `text` as they are made. If
+        whoever asked stops listening, the making stops too."""
+        with self._lock:
+            started = time.monotonic()
+            made, first = 0.0, None
+            if self.pieces is None:
+                parts, rate = self.synthesize(text)
+                parts = [parts]
+            else:
+                parts, rate = self.pieces(text), self.rate
+            for samples in parts:
+                made += len(samples) / rate
+                first = first or time.monotonic() - started
+                yield rate, sounds.pcm16(samples)
+            self._last_spoke = time.monotonic()
+        log(f"spoke {len(text.split())} words: {made:.1f}s of sound, first of it after {first or 0:.1f}s, "
+            f"all in {time.monotonic() - started:.1f}s")
+
+    def warm(self):
+        """Run the model once for nobody, if it has been idle. On a Mac short
+        of memory an idle model is moved out to disk, and the first reply
+        afterwards would pay for bringing it back."""
+        if self.pieces is None or (self._last_spoke and time.monotonic() - self._last_spoke < self.IDLE_SECONDS):
+            return
+        for _ in self.stream("Hello there."):
+            pass
 
 
 def make_server(speaker: Speaker, port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
@@ -96,6 +135,10 @@ def make_server(speaker: Speaker, port: int = DEFAULT_PORT) -> ThreadingHTTPServ
                 return self._send(403, b'{"error": "forbidden"}')
             if self.path == "/health":
                 return self._send(200, json.dumps({"ok": True, "ready": speaker.ready}).encode())
+            if self.path == "/warm":
+                if speaker.ready:
+                    threading.Thread(target=speaker.warm, daemon=True).start()
+                return self._send(200, b'{"ok": true}')
             self._send(404, b'{"error": "not found"}')
 
         def do_POST(self):
@@ -111,19 +154,52 @@ def make_server(speaker: Speaker, port: int = DEFAULT_PORT) -> ThreadingHTTPServ
                 self.close_connection = True
                 return self._send(400, b'{"error": "bad body"}')
             try:
-                text = str(json.loads(self.rfile.read(length).decode("utf-8")).get("text") or "").strip()
+                asked = json.loads(self.rfile.read(length).decode("utf-8"))
+                text, streamed = str(asked.get("text") or "").strip(), bool(asked.get("stream"))
             except (ValueError, AttributeError, UnicodeDecodeError):
-                text = ""
+                text, streamed = "", False
             if not text:
                 return self._send(400, b'{"error": "text required"}')
             if not speaker.ready:
                 return self._send(503, b'{"error": "still loading the voice"}')
+            if streamed:
+                return self._stream(text)
             try:
                 body = speaker.speak(text)
             except Exception as exc:        # a failed reply must not stop the server
                 log(f"could not speak that ({exc!r})")
                 return self._send(500, json.dumps({"error": str(exc)[:200]}).encode())
             self._send(200, body, "audio/wav")
+
+        def _stream(self, text: str):
+            # Send each piece the moment it exists, as an HTTP "chunk" (its
+            # length, then it). The headers wait for the first piece, so a
+            # model that fails at once is still an honest 500. One that fails
+            # later drops the line without the closing chunk, which the ear
+            # sees as cut short.
+            begun = False
+            pieces = speaker.stream(text)
+            try:
+                for rate, sound in pieces:
+                    if not begun:
+                        begun = True
+                        self.send_response(200)
+                        self.send_header("Content-Type", "audio/L16")
+                        self.send_header("X-Sample-Rate", str(rate))
+                        self.send_header("Transfer-Encoding", "chunked")
+                        self.end_headers()
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(sound), sound))
+                    self.wfile.flush()
+                if not begun:
+                    return self._send(500, b'{"error": "the model made no sound"}')
+                self.wfile.write(b"0\r\n\r\n")
+            except Exception as exc:
+                log(f"could not finish speaking that ({exc!r})")
+                self.close_connection = True
+                if not begun:
+                    self._send(500, json.dumps({"error": str(exc)[:200]}).encode())
+            finally:
+                pieces.close()       # lets the next reply in, however this one ended
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
@@ -163,6 +239,9 @@ def main(argv=None):
         try:
             import engine
             model = engine.load(args.model)
+            speaker.rate = int(model.sample_rate)
+            speaker.pieces = lambda text: engine.clone_pieces(model, text, str(clip), reference_text)
+            speaker.warm()       # the first run is several seconds slower; nobody should wait for it
             speaker.synthesize = lambda text: engine.clone(model, text, str(clip), reference_text)
             log(f"ready on 127.0.0.1:{args.port}, cloning from {clip}")
         except Exception as exc:

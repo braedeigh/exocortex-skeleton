@@ -36,7 +36,7 @@ able to kill or queue so both ends have decisions about what to accept."
 """
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import config
 import sqlstore
@@ -264,6 +264,40 @@ def handed(conv_id, kind=None):
         conn.close()
 
 
+def starting(conv_id, older_than=0):
+    """Messages a turn was started with that the agent hasn't shown it read
+    yet, oldest first. `older_than` = only those claimed at least that many
+    seconds ago, so a launch still under way isn't mistaken for a dead one."""
+    cutoff = (datetime.now() - timedelta(seconds=older_than)).isoformat(timespec="seconds")
+    conn = sqlstore.open_db()
+    try:
+        return [_row(v) for v in conn.execute(
+            f"SELECT {', '.join(_COLUMNS)} FROM agent_messages"
+            " WHERE to_conv = ? AND status = 'delivered' AND delivered_how = 'starting'"
+            " AND delivered_at <= ? ORDER BY id", (conv_id, cutoff))]
+    finally:
+        conn.close()
+
+
+def mark_started(message_ids):
+    """The agent read the messages its turn was started with: they count as
+    delivered from now."""
+    if not message_ids:
+        return
+    conn = sqlstore.open_db()
+    try:
+        sqlstore.begin_immediate(conn)
+        at = _now()
+        for message_id in message_ids:
+            conn.execute(
+                "UPDATE agent_messages SET delivered_how = 'batched', delivered_at = ?"
+                " WHERE id = ? AND status = 'delivered' AND delivered_how = 'starting'",
+                (at, message_id))
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+
+
 def mark_read(rows):
     """The agent read these handed-in messages (its echo came back): they
     count as delivered from now, mid-turn."""
@@ -304,14 +338,14 @@ def send_now(message_id, conv_id):
 
 
 def any_waiting():
-    """Every session with a message waiting, or one handed in and never read
-    — the minute safety net's list (drain_inbox puts the unread ones back once
-    their turn is over)."""
+    """Every session with a message waiting, or one handed in or started with
+    and never read — the minute safety net's list (drain_inbox puts the unread
+    ones back once their turn is over)."""
     conn = sqlstore.open_db()
     try:
         return [r[0] for r in conn.execute(
             "SELECT DISTINCT to_conv FROM agent_messages WHERE status = 'waiting'"
-            " OR (status = 'delivered' AND delivered_how = 'handed')")]
+            " OR (status = 'delivered' AND delivered_how IN ('handed', 'starting'))")]
     finally:
         conn.close()
 
