@@ -84,7 +84,8 @@
         "pagestore.py",
         "loadrecord.py",
         "threadsummaries.py",
-        "personsheets.py"
+        "personsheets.py",
+        "semantic.py"
       ],
       "routes": [
         "cards.py",
@@ -132,7 +133,9 @@
         "person_sheet.py",
         "person_cards.py",
         "cricket_housekeep.sh",
-        "make_photo_thumbs.py"
+        "make_photo_thumbs.py",
+        "meaning_index.py",
+        "meaning_bakeoff.py"
       ],
       "tables": [
         "cards",
@@ -155,7 +158,9 @@
         "cards_fts_config",
         "notebooks",
         "notebook_entries",
-        "notebook_entry_edits"
+        "notebook_entry_edits",
+        "card_vectors",
+        "label_vectors"
       ],
       "collections": [
         "recordings",

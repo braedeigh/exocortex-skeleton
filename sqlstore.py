@@ -44,7 +44,7 @@ import store
 import tablelog
 from tools.stream import journaldb, notebookdb
 
-_SCHEMA_VERSION = 63
+_SCHEMA_VERSION = 64
 
 
 def _db_path():
@@ -246,6 +246,8 @@ _EXPECTED_TABLES = (
     "notebooks", "notebook_entries", "notebook_entry_edits",
     # Ask: the plain claude.ai-style chat page (askstore.py, rung 63).
     "ask_chats", "ask_messages",
+    # The meaning index: a vector per card of hers, one per thread and person (rung 64).
+    "card_vectors", "label_vectors",
 )
 
 
@@ -3536,6 +3538,40 @@ def _run_ladder(conn):
         )
         conn.execute("CREATE INDEX IF NOT EXISTS ask_messages_by_chat"
                      " ON ask_messages (chat_id, id)")
+    if version < 64:
+        # The meaning index (semantic.py, filled nightly by
+        # scripts/meaning_index.py). `card_vectors` holds one vector per card
+        # of hers per model: what a small local model makes of its words,
+        # stored as raw float32 bytes, with a fingerprint of the exact text
+        # embedded so a changed card is noticed. `label_vectors` holds one
+        # vector per thread and per person, built from their tagged cards, so
+        # the context-on-mention hook reads a few hundred rows, not thousands.
+        # Both can be rebuilt from the cards at any time; neither is a record.
+        #
+        # Prompt: "matching by meaning, run on this machine".
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS card_vectors ("
+            "  card_id TEXT NOT NULL,"
+            "  model TEXT NOT NULL,"
+            "  fingerprint TEXT NOT NULL,"
+            "  vector BLOB NOT NULL,"
+            "  embedded_at TEXT NOT NULL,"
+            "  PRIMARY KEY (card_id, model))"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS label_vectors ("
+            # The thread's or person's label slug, and 'thread' or 'person'.
+            "  slug TEXT NOT NULL,"
+            "  kind TEXT NOT NULL,"
+            "  model TEXT NOT NULL,"
+            "  vector BLOB NOT NULL,"
+            # How many tagged cards went into it, and whether a fact sheet or
+            # the thread's file did.
+            "  cards INTEGER NOT NULL,"
+            "  extra TEXT,"
+            "  built_at TEXT NOT NULL,"
+            "  PRIMARY KEY (slug, model))"
+        )
     if version < _SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 

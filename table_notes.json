@@ -4672,5 +4672,57 @@
         "holds": "When the message was written, local time."
       }
     }
+  },
+  "card_vectors": {
+    "holds": "One vector per card of hers per model: the list of numbers a small local model makes from the card's words, so cards and messages can be compared by meaning. Stored as raw float32 bytes, with a fingerprint of the exact text embedded so a changed card is embedded again.",
+    "source": "Written nightly by scripts/meaning_index.py (semantic.py runs the model on this machine), right after thread tending. A mirror: it can be wiped and rebuilt from the cards.",
+    "kind": "mirror",
+    "time_column": "embedded_at",
+    "columns": {
+      "card_id": {
+        "holds": "The card, by its id."
+      },
+      "model": {
+        "holds": "Which model made the vector (all-MiniLM-L6-v2)."
+      },
+      "fingerprint": {
+        "holds": "A short fingerprint of the words that were embedded; when the card's words change, it no longer matches."
+      },
+      "vector": {
+        "holds": "The vector: 384 numbers as float32 bytes, scaled to length 1."
+      },
+      "embedded_at": {
+        "holds": "When the vector was made, in local time."
+      }
+    }
+  },
+  "label_vectors": {
+    "holds": "One vector per thread and per person: the average of the vectors of the cards wearing their label now, plus a person's newest fact sheet; a thread with no tagged cards is read from its file. The context-on-mention hook compares her message with these.",
+    "source": "Rebuilt all at once every night by scripts/meaning_index.py from card_vectors, card_labels, person_sheets and the vault's thread files. A mirror: it can be wiped and rebuilt.",
+    "kind": "mirror",
+    "time_column": "built_at",
+    "columns": {
+      "slug": {
+        "holds": "The thread or person, as the stem of their vault file's name."
+      },
+      "kind": {
+        "holds": "'thread' or 'person'."
+      },
+      "model": {
+        "holds": "Which model made the vector."
+      },
+      "vector": {
+        "holds": "The vector: 384 numbers as float32 bytes, scaled to length 1."
+      },
+      "cards": {
+        "holds": "How many tagged cards went into it."
+      },
+      "extra": {
+        "holds": "'sheet' when a person's fact sheet went in, 'file' when a thread was read from its file; empty otherwise."
+      },
+      "built_at": {
+        "holds": "When it was built, in local time."
+      }
+    }
   }
 }

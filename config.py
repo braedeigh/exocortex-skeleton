@@ -448,3 +448,26 @@ MENTION_CONTEXT_CARDS = int(os.environ.get("EXOCORTEX_MENTION_CONTEXT_CARDS", "2
 # Prompt: "a small model is called when a name fits more than one person and
 # judges from context who is meant"
 MENTION_JUDGE = os.environ.get("EXOCORTEX_MENTION_JUDGE", "1") != "0"
+
+# Matching by meaning (semantic.py, tools/mention_context.py): a small model on
+# this machine turns her message into a vector and compares it with one vector
+# per thread and per person, built nightly from their tagged cards. It holds
+# back a thread set off only by a busy alias unless the thread is among the
+# MENTION_MEANING_RANK nearest; picks between two people who share a name when
+# one is nearer by MENTION_MEANING_MARGIN; and loads up to MENTION_MEANING_MAX
+# threads no word named whose similarity reaches MENTION_MEANING_THRESHOLD.
+# MENTION_MEANING=0 turns all three off and matching is by word alone. The
+# numbers come from scripts/meaning_replay.py run over past loads.
+# Prompt: "she wants matching by meaning, run on this machine"
+MENTION_MEANING = os.environ.get("EXOCORTEX_MENTION_MEANING", "1") != "0"
+MENTION_MEANING_THRESHOLD = float(os.environ.get("EXOCORTEX_MENTION_MEANING_THRESHOLD", "0.6"))
+MENTION_MEANING_RANK = int(os.environ.get("EXOCORTEX_MENTION_MEANING_RANK", "3"))
+MENTION_MEANING_MARGIN = float(os.environ.get("EXOCORTEX_MENTION_MEANING_MARGIN", "0.05"))
+MENTION_MEANING_MAX = int(os.environ.get("EXOCORTEX_MENTION_MEANING_MAX", "2"))
+# The longest the hook waits for her message's vector before going on by word.
+MENTION_MEANING_SECONDS = float(os.environ.get("EXOCORTEX_MENTION_MEANING_SECONDS", "3"))
+# Which local model, and the folder its files are kept in (about 90 MB; outside
+# the vault, which is backed up to git). scripts/meaning_index.py --fetch puts it there.
+MEANING_MODEL = os.environ.get("EXOCORTEX_MEANING_MODEL", "all-MiniLM-L6-v2")
+MEANING_MODEL_DIR = os.environ.get(
+    "EXOCORTEX_MEANING_MODEL_DIR", os.path.expanduser("~/.cache/exocortex-models"))

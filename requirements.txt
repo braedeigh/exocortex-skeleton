@@ -22,3 +22,9 @@ openpyxl==3.1.5
 # The meal-prep calculator (nutrition.plan_additions): scipy's linprog solves for
 # grams. Pinned to the version installed on 2026-09-28.
 scipy==1.18.1
+# Matching by meaning (semantic.py): a small local model (all-MiniLM-L6-v2,
+# ONNX) turns text into vectors — onnxruntime runs it, tokenizers splits the
+# words, numpy holds the vectors. Pinned to the versions installed on 2026-12-30.
+numpy==2.5.2
+onnxruntime==1.32.0
+tokenizers==0.23.3
