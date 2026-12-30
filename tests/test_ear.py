@@ -508,6 +508,7 @@ def ear(tmp_path, monkeypatch):
     )
     player = FakePlayer()
     monkeypatch.setattr(ear_tool, "_play_file", player)
+    monkeypatch.setattr(ear_tool, "_play_stream", lambda rate: None)     # no live player: the whole file is played
     ear = ear_tool.Ear(args, tmp_path)
     ear.sender = FakeSender()
     ear.say = say
@@ -1273,6 +1274,72 @@ def test_a_keeper_reply_plays_in_its_own_voice_in_step_with_the_page(windowed, v
     assert len(speaking["levels"]) == 2.0 * speaking["levels_per_second"], "the wave covers the whole sound"
     ear.player.alive = False
     assert not ear.is_speaking()
+
+
+def test_a_reply_starts_playing_while_the_rest_of_it_is_still_being_made(windowed, monkeypatch):
+    """The point of streaming, end to end through the real voice server: the
+    player has sound, the ear is deaf and the page is told, all before the
+    model has finished — and every sample still arrives, in order."""
+    ear = windowed
+    received, may_finish, seen_early = bytearray(), threading.Event(), []
+
+    class Pipe:
+        def write(self, sound):
+            received.extend(sound)
+            seen_early.append((may_finish.is_set(), len(received)))
+            may_finish.set()          # only now is the model allowed to make the last piece
+
+        def flush(self): pass
+        def close(self): pass
+
+    class Player:
+        stdin = Pipe()
+        def poll(self): return None
+
+    def pieces(text):
+        if text == "Hello there.":
+            return                    # the warm-up, said to nobody
+        for _ in range(3):
+            yield tone(0.8)
+            time.sleep(0.2)           # made at four times the speed it plays
+        assert may_finish.wait(5), "nothing was played before the last piece"
+        yield tone(0.8)
+    speaker = voice_serve.Speaker(lambda text: (tone(1.0), 16000), pieces, 16000)
+    streaming = voice_serve.make_server(speaker, port=0)
+    threading.Thread(target=streaming.serve_forever, daemon=True).start()
+    ear.voice.server_url = f"http://127.0.0.1:{streaming.server_address[1]}"
+    monkeypatch.setattr(ear_tool, "_play_stream", lambda rate: Player())
+    try:
+        keeper_answers(ear, "Rest now, the day is done.")
+    finally:
+        streaming.shutdown()
+        streaming.server_close()
+    assert seen_early[0][0] is False
+    assert bytes(received) == ear_sounds.pcm16(tone(0.8)) * 4
+    assert ear.is_speaking() and ear.player.voices == []
+    speaking = ear.look()["speaking"]
+    assert speaking["voice"] == "keeper" and "preparing" not in speaking
+    assert speaking["words_per_minute"] == pytest.approx(6 / 3.2 * 60, abs=0.1), "put right once the length is known"
+
+
+@pytest.mark.parametrize("speed", [0.6, 0.9, 1.4, 5.0])
+def test_a_streamed_reply_never_runs_dry_however_fast_the_voice_is_made(speed):
+    """Play a 16 second reply made at each speed: from the moment HoldBack says
+    go, there must always be sound left, and a fast voice must not be kept waiting."""
+    from tools.ear.reply_stream import HoldBack
+    hold_back = HoldBack(" ".join(["word"] * 45))         # guessed a little longer than it is
+    began, made = None, 0.0
+    while made < 16.0:
+        made = min(16.0, made + 0.8)
+        now = 1.0 + made / speed
+        # each piece comes off the network in two halves, a moment apart
+        if began is None and (hold_back.ready(made - 0.4, now) or hold_back.ready(made, now + 0.001)):
+            began = now
+        if began is not None and made < 16.0:
+            next_piece = 1.0 + min(16.0, made + 0.8) / speed
+            assert next_piece - began <= made, "the voice would stop mid-sentence"
+    if speed > 1:
+        assert began is not None and began <= 1.0 + 1.6 / speed + 0.5, "two pieces are enough"
 
 
 def fake_mac_render(monkeypatch):

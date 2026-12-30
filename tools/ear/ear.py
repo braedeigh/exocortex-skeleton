@@ -19,6 +19,8 @@ nothing in the Flask app imports this. It touches
                  keyboard, the whole screen if she is away from it
   sounds.py      the ear's own sounds (chimes, a blip, a notice tap), made
                  from sine tones, and reading a sound's length and shape
+  reply_stream.py  the player that starts the Keeper's reply while the rest of
+                 it is still being made
   voice/         the Keeper's own designed voice: its own venv (Python 3.11+),
                  and serve.py, a server on this machine started beside the
                  listener, that turns a reply into a wav (see voice/*.py)
@@ -85,6 +87,7 @@ import queue
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -97,6 +100,7 @@ from datetime import datetime
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import draft as drafting  # noqa: E402
 import mac_window         # noqa: E402
+import reply_stream       # noqa: E402
 import segmenter as seg   # noqa: E402
 import sounds             # noqa: E402
 import wake               # noqa: E402
@@ -446,6 +450,17 @@ def _play_file(path) -> "subprocess.Popen | None":
     return subprocess.Popen(["afplay", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _play_stream(rate: int) -> "subprocess.Popen | None":
+    """Start the player that speaks sound as it is fed to it (reply_stream.py).
+    Its standard input takes 16-bit samples; it runs until they are played."""
+    try:
+        return subprocess.Popen([sys.executable, str(pathlib.Path(reply_stream.__file__).resolve()), str(rate)],
+                                stdin=subprocess.PIPE)
+    except OSError as exc:
+        print(f"  keeper voice: the player wouldn't start ({exc}); playing the reply once it is whole", flush=True)
+        return None
+
+
 def words_per_minute(text: str, seconds: float) -> float:
     """The pace of a sound that says `text` in `seconds`, so the page plays
     the words in step with the voice whatever its speed."""
@@ -456,16 +471,16 @@ def words_per_minute(text: str, seconds: float) -> float:
 
 
 class Voice:
-    """The Keeper's voice: turn a reply into a sound file to play.
+    """The Keeper's voice: turn a reply into sound.
 
     First choice is the designed voice, asked of voice/serve.py over
-    127.0.0.1 (`server_url`, set when listen() has started it), with a
-    timeout so a slow model never holds a reply for long. If that is off,
-    not running, slow or fails, the reply is rendered with the Mac's own
-    `say` into a wav instead, in `mac_voice`, and the log says why. Either
-    way the result is a file, so its length and loudness shape can be read
-    (the page plays the words and the background wave from them).
-    render() returns {path, seconds, how}, or None when neither worked."""
+    127.0.0.1 (`server_url`, set when listen() has started it), which sends
+    the sound while it is still making it (open_stream). If that is off, not
+    running, or silent for `timeout` seconds, the reply is made with the
+    Mac's own `say` instead (mac), in `mac_voice`, and the log says why.
+    Either way the sound ends up in a file, so its length and loudness shape
+    can be read (the page plays the words and the background wave from
+    them)."""
 
     KEEP_SECONDS = 600.0      # old reply files are deleted after ten minutes
 
@@ -478,33 +493,51 @@ class Voice:
         self.rate = rate
         self._made = 0
 
-    def render(self, text: str) -> dict | None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        self._tidy()
+    def warm(self):
+        """Tell the voice a reply is coming, so it is ready when the words
+        are. Only a nudge: if it can't be reached the reply will say so."""
         if self.server_url:
             try:
-                return self._designed(text)
-            except Exception as exc:          # anything at all: the Mac voice still answers
-                print(f"  keeper voice: {self._why(exc)}; using the Mac voice instead", flush=True)
-        return self._mac(text)
+                urllib.request.urlopen(self.server_url.rstrip("/") + "/warm", timeout=2.0).close()
+            except Exception:
+                pass
 
-    def _designed(self, text: str) -> dict:
+    def open_stream(self, text: str):
+        """Ask the designed voice for `text` as it is being made. Returns
+        (samples a second, the pieces of 16-bit sound); raises if the first
+        sound doesn't come in time."""
         request = urllib.request.Request(self.server_url.rstrip("/") + "/speak",
-                                         data=json.dumps({"text": text}).encode(),
+                                         data=json.dumps({"text": text, "stream": True}).encode(),
                                          headers={"Content-Type": "application/json"}, method="POST")
-        started = time.monotonic()
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            data = response.read()
-        path = self._new_file()
-        path.write_bytes(data)
-        seconds = sounds.duration(path)
-        if seconds <= 0:
-            raise ValueError("the voice server sent an empty sound")
-        print(f"  keeper voice: {seconds:.1f}s of speech, made in {time.monotonic() - started:.1f}s", flush=True)
-        return {"path": path, "seconds": seconds, "how": "keeper"}
+        response = urllib.request.urlopen(request, timeout=self.timeout)
 
-    def _mac(self, text: str) -> dict | None:
+        def pieces():
+            # A sample is two bytes, and the network may cut one in half: the
+            # odd byte waits for its other half.
+            left = b""
+            with response:
+                while True:
+                    got = response.read1(65536)
+                    if not got:
+                        return
+                    got = left + got
+                    whole = len(got) - len(got) % 2
+                    left = got[whole:]
+                    yield got[:whole]
+        return int(response.headers["X-Sample-Rate"]), pieces()
+
+    def keep(self, sound: bytes, rate: int) -> pathlib.Path:
+        """Save a finished reply as a wav among the last few minutes' ones."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._tidy()
+        path = self._new_file()
+        sounds.write_wav(path, [value / 32767 for value in struct.unpack(f"<{len(sound) // 2}h", sound)], rate)
+        return path
+
+    def mac(self, text: str) -> dict | None:
         """The reply in the Mac voice, written to a wav (16-bit, 22 kHz)."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._tidy()
         if not shutil.which("say"):
             return None
         path = self._new_file()
@@ -516,11 +549,11 @@ class Voice:
                 raise OSError(done.stderr.strip() or f"exit code {done.returncode}")
             return {"path": path, "seconds": sounds.duration(path), "how": "mac"}
         except Exception as exc:
-            print(f"  mac voice: could not render to a file ({self._why(exc)})", flush=True)
+            print(f"  mac voice: could not render to a file ({self.why(exc)})", flush=True)
             return None
 
     @staticmethod
-    def _why(exc: Exception) -> str:
+    def why(exc: Exception) -> str:
         if isinstance(exc, urllib.error.HTTPError):
             return f"the voice server answered {exc.code}"
         if isinstance(exc, (TimeoutError,)) or "timed out" in str(exc):
@@ -574,7 +607,7 @@ class Ear:
 
     REPLY_TIMEOUT = 60.0      # a reply means a model call on the server
     KEEPER_WAIT = 150.0       # how long to wait for the Keeper before giving up out loud
-    POLL_SECONDS = 2.0
+    POLL_SECONDS = 0.5        # how often the server is asked whether the Keeper has answered
 
     def __init__(self, args, home: pathlib.Path):
         self.args = args
@@ -838,7 +871,9 @@ class Ear:
         "thinking" (see idle_state)."""
         self.awaiting += 1
         self.light.set("thinking")
-        print(f"[{_clock()}] the Keeper has it; the reply usually takes about half a minute. keep this running.", flush=True)
+        print(f"[{_clock()}] the Keeper has it", flush=True)
+        if self.aloud():
+            self.voice.warm()
         try:
             deadline = clock() + self.KEEPER_WAIT
             while clock() < deadline:
@@ -877,10 +912,10 @@ class Ear:
         microphone isn't allowed) is the error sound, played even with the
         Read-aloud switch off, and words that stay on the page.
 
-        `speaker="keeper"` is the Keeper's reply: rendered to a file in its
-        own voice (Voice.render: the designed voice, else the Mac voice),
-        played with afplay, and put on the page with the pace and loudness
-        shape of that very sound, timed from when it starts playing."""
+        `speaker="keeper"` is the Keeper's reply: played in its own voice
+        while that is still being made, else in the Mac voice, and put on the
+        page with the pace and loudness shape of that very sound, timed from
+        when it starts playing (_speak_keeper)."""
         rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
         if warning:
             # An error the ear can't fix itself: the error sound (even with
@@ -900,13 +935,17 @@ class Ear:
         self._show_speaking(shown, text, rate, False, speaker="ear")
 
     def _speak_keeper(self, text: str, shown, rate: int):
-        # The Keeper's words, in its voice. Made before anything plays, so
-        # the ear keeps listening while the sound is being made; deaf only
-        # once it plays (self.speaking is the afplay process).
+        # Say the Keeper's words, in the best voice there is. The ear keeps
+        # listening until sound actually plays, and is deaf only from then
+        # (self.speaking is the program playing it).
         if not self.aloud():
             self._show_speaking(shown, text, rate, False, speaker="keeper")
             return
-        rendering = self.voice.render(text)
+        # Put the words up at once; the page lights them as they are spoken.
+        self._show_speaking(shown, text, rate, True, speaker="keeper", preparing=True)
+        if self.voice.server_url and self._speak_streamed(text, shown, rate):
+            return
+        rendering = self.voice.mac(text)
         playing = _play_file(rendering["path"]) if rendering else None
         if playing is None:
             # Nothing to play from a file: the Mac voice straight out, at the
@@ -924,20 +963,83 @@ class Ear:
         self._show_speaking(shown, text, words_per_minute(text, rendering["seconds"]), True,
                             speaker="keeper", levels=levels, voice=rendering["how"])
 
+    def _speak_streamed(self, text: str, shown, rate: int) -> bool:
+        """Say the reply in the designed voice while it is still being made.
+        False when no sound came at all, and the caller uses the Mac voice."""
+        asked = time.monotonic()
+        try:
+            samples_a_second, pieces = self.voice.open_stream(text)
+        except Exception as exc:
+            print(f"  keeper voice: {self.voice.why(exc)}; using the Mac voice instead", flush=True)
+            return False
+        player = _play_stream(samples_a_second)
+        hold_back = reply_stream.HoldBack(text)
+        sound, sent, levels, started_at = bytearray(), 0, [], None
+
+        def feed():
+            """Give the player what it hasn't had yet, and tell the page. The
+            real pace isn't known until the end, so until then the page goes
+            at the usual one."""
+            nonlocal sent, started_at, player
+            try:
+                player.stdin.write(sound[sent:])
+                player.stdin.flush()
+            except OSError as exc:
+                print(f"  keeper voice: the player stopped early ({exc})", flush=True)
+                player = None
+                return
+            sent = len(sound)
+            if started_at is None:
+                started_at = time.time() + 0.1       # the speaker takes a moment to be heard
+                self.speaking = player               # deaf from here until the player ends
+                print(f"  keeper voice: speaking {time.monotonic() - asked:.1f}s after the words came", flush=True)
+            self._show_speaking(shown, text, rate, True, speaker="keeper", voice="keeper",
+                                levels=sounds.as_shares(levels), started_at=started_at)
+        try:
+            for piece in pieces:
+                sound += piece
+                levels += sounds.loudness(struct.unpack(f"<{len(piece) // 2}h", piece),
+                                          samples_a_second, LEVELS_PER_SECOND)
+                made = len(sound) / 2 / samples_a_second
+                if player and (started_at or hold_back.ready(made, time.monotonic())):
+                    feed()
+        except Exception as exc:
+            print(f"  keeper voice: the reply was cut short ({self.voice.why(exc)})", flush=True)
+        if not sound:
+            if player:
+                player.stdin.close()
+            return False
+        if player and sent < len(sound):
+            feed()                                   # a reply too short to need holding back
+        if player:
+            player.stdin.close()
+        seconds = len(sound) / 2 / samples_a_second
+        path = self.voice.keep(bytes(sound), samples_a_second)
+        if started_at is None:
+            # No player to feed: play the whole thing from its file.
+            self.speaking = _play_file(path)
+            started_at = time.time()
+        self._show_speaking(shown, text, words_per_minute(text, seconds), True, speaker="keeper", voice="keeper",
+                            levels=sounds.envelope(path, per_second=LEVELS_PER_SECOND), started_at=started_at)
+        return True
+
     def _show_speaking(self, shown, text: str, pace: float, aloud: bool, speaker: str, levels=None, voice=None,
-                       warning: bool = False):
+                       warning: bool = False, preparing: bool = False, started_at: float | None = None):
         """Tell the page what is being said, from now, at `pace` words a
         minute. `levels` is the sound's loudness shape (LEVELS_PER_SECOND
         values a second) for the background wave; `voice` says whose voice
-        played it ("keeper" for the designed one, "mac" for the Mac's)."""
+        played it ("keeper" for the designed one, "mac" for the Mac's).
+        `preparing` means the words are here and the voice isn't yet."""
         if not self.window:
             return
-        speaking = {"n": shown, "text": text, "started_at": time.time(), "words_per_minute": pace,
+        speaking = {"n": shown, "text": text, "started_at": started_at or time.time(), "words_per_minute": pace,
                     "aloud": aloud, "speaker": speaker}
         if levels:
             speaking.update(levels=levels, levels_per_second=LEVELS_PER_SECOND)
         if voice:
             speaking["voice"] = voice
+        if preparing:
+            speaking["preparing"] = True
         if warning:
             speaking["warning"] = True      # the page keeps these words up until something else is said
         self.window.set_speaking(speaking)

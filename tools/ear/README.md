@@ -99,8 +99,9 @@ the way once you start typing. Little never grows on its own.
   while you speak, the Keeper's while it answers, a still line between.
   With "reduce motion" on (System Settings > Accessibility > Display) it is
   off.
-- **The words** appear one at a time in the middle of the screen and slide
-  left as you speak, and the same for what the Keeper says back. While you
+- **The words** land in the box as you speak, faint until they are settled,
+  and the box grows with them. In the big view they also appear one at a time
+  in the middle of the screen and slide left. While you
   talk these come from a small, fast model and can be rough; at each pause
   the proper transcript takes over. `--no-live-words` turns the rough ones
   off (words then come at each pause); `--live-model base` uses a bigger one.
@@ -109,6 +110,9 @@ the way once you start typing. Little never grows on its own.
   moving your cursor. While your cursor is in the box the quiet minute
   waits. **Send it** sends exactly what's in the box. The local log keeps
   what was actually heard as well, under `spoken`.
+- **When the Keeper answers**, its words come up in the middle of the window
+  and light one by one as they are spoken. Click to put them aside; otherwise
+  they go a few seconds after the last word, or when you start talking.
 - **The Keeper's reply** is shown in full under the entry, and again under
   that entry in the list below. They stay: the answer is written into the
   local log beside the entry it answers, so a restart brings back the day's

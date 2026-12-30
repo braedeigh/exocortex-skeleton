@@ -111,6 +111,11 @@ def _pcm16(samples) -> bytes:
     return b"".join(struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32767)) for s in samples)
 
 
+def pcm16(samples) -> bytes:
+    """Samples -1..1 as bare 16-bit sound, with no wav header around it."""
+    return _pcm16(samples)
+
+
 def wav_bytes(samples, rate: int) -> bytes:
     """A whole mono 16-bit wav file, in memory."""
     buffer = io.BytesIO()
@@ -148,7 +153,19 @@ def envelope(path, per_second: int = 20) -> list:
         data = sound.readframes(sound.getnframes())
     if width != 2:
         raise ValueError(f"only 16-bit wavs are read here (this one is {8 * width}-bit)")
-    values = struct.unpack(f"<{len(data) // 2}h", data)[::channels]
+    levels = loudness(struct.unpack(f"<{len(data) // 2}h", data)[::channels], rate, per_second)
+    return as_shares(levels)
+
+
+def as_shares(levels: list) -> list:
+    """Loudness as a share of the loudest moment, 0..1."""
+    loudest = max(levels, default=0.0)
+    return [round(level / loudest, 3) if loudest else 0.0 for level in levels]
+
+
+def loudness(values, rate: int, per_second: int = 20) -> list:
+    """The average loudness (RMS) of each slice of 16-bit samples,
+    `per_second` slices a second."""
     # Slice at exact boundaries (a slice can be a fraction of a sample
     # long), so a sound of N seconds gives N * per_second values.
     slices = int(math.ceil(len(values) * per_second / float(rate) - 1e-9))
@@ -156,5 +173,4 @@ def envelope(path, per_second: int = 20) -> list:
     for index in range(slices):
         piece = values[int(index * rate / per_second):int((index + 1) * rate / per_second)] or (0,)
         levels.append(math.sqrt(sum(v * v for v in piece) / len(piece)) / 32768.0)
-    loudest = max(levels, default=0.0)
-    return [round(level / loudest, 3) if loudest else 0.0 for level in levels]
+    return levels

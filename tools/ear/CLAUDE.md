@@ -51,8 +51,13 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 ## Voices and sounds
 
 - **Only the Keeper has a voice.** `Ear.speak(..., speaker="keeper")` (only
-  `await_reply`'s real reply) renders through `Voice`: POST to `serve.py`
-  with `--voice-timeout` (12 s), else `say -o <file>.wav`, else plain `say`.
+  `await_reply`'s real reply) goes through `_speak_streamed`: `serve.py` sends
+  the sound while still making it, `reply_stream.HoldBack` waits until it can
+  play through without a gap (about a second), and `reply_stream.py`, a small
+  program, plays it. No sound within `--voice-timeout` (12 s): `say -o
+  <file>.wav`, else plain `say`. The clone model is the **4-bit** one on
+  purpose: on an 8 GB M1 the bf16 one made sound slower than it plays, so every
+  reply timed out and nobody ever heard the designed voice.
   Each fallback logs `keeper voice: … using the Mac voice instead` and why.
   The sound plays with `afplay`; `self.speaking` is that process, so the ear
   is deaf only while it plays. The page gets `words_per_minute` from the
