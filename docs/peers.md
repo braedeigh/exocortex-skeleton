@@ -29,6 +29,8 @@ map of how, across the files that do it.
    there. `mail_retry` and `mail_shown` on the session's index entry keep the
    count, and stop a retry writing the message into the chat or journal twice.
    If she presses Stop before it's read, it counts as delivered.
+   A swarm helper's mail follows the same rule: it is read once the helper's
+   run has answered it (`swarm_helper.answer_mail`).
 3. Recipient mid-turn → its turn's companion thread sees the row within a
    second. `inject` (the default) is written into the agent's open input and
    read after its current step; `queue` waits; `interrupt` stops the turn

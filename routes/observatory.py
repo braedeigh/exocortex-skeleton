@@ -1646,6 +1646,28 @@ def _turn_is_reading(conv_id, mail_ids):
         print(f"marking mail read failed for {conv_id}: {e}", file=sys.stderr)
 
 
+def _note_mail_shown(conv_id, mail_ids):
+    """Remember these messages are in the transcript, in case they have to go
+    out again (`mail_shown`)."""
+    with store.mutate("bot_chats/index", {}) as index:
+        entry = index.get(conv_id)
+        if isinstance(entry, dict):
+            entry["mail_shown"] = sorted({*(entry.get("mail_shown") or ()), *mail_ids})
+
+
+def _put_mail_back(conv_id, mail_ids):
+    """What was started with these messages failed before reading them: count
+    the failure and return them to waiting. Safe to call twice — only the
+    ones still 'starting' are touched."""
+    rows = [r for r in peermail.starting(conv_id) if r["id"] in mail_ids]
+    if not rows:
+        return
+    # Counted first, so nothing can pick the mail up between the two writes
+    # and relaunch at once.
+    _mail_failed(conv_id)
+    peermail.unclaim(rows)
+
+
 def _settle_unread_mail(conv_id, mail_ids, turn_input):
     """A turn ended before the agent read the mail that started it.
 
@@ -1662,10 +1684,7 @@ def _settle_unread_mail(conv_id, mail_ids, turn_input):
     if conv_id in _stop_requested or (isinstance(entry, dict) and entry.get("stop_requested")):
         peermail.mark_started(mail_ids)
         return
-    # Counted first, so nothing can pick the mail up between the two writes
-    # and relaunch at once.
-    _mail_failed(conv_id)
-    peermail.unclaim(rows)
+    _put_mail_back(conv_id, mail_ids)
 
 
 def _note_model_call(event, open_calls, log, conv_id):
@@ -5452,11 +5471,7 @@ def begin_turn(conv_id, text, record=True, decision=None, operator=False,
         _deliver_lines(conv_id, log_path, batch, conv_journals)
         # Remember they're in the transcript, in case this turn dies before
         # the agent reads them and they have to go out again.
-        with store.mutate("bot_chats/index", {}) as index:
-            shown_entry = index.get(conv_id)
-            if isinstance(shown_entry, dict):
-                shown_entry["mail_shown"] = sorted(
-                    {*(shown_entry.get("mail_shown") or ()), *(r["id"] for r in batch)})
+        _note_mail_shown(conv_id, [r["id"] for r in batch])
         # The turn marks these read (_run_turn's `mail_ids`).
         config["mail_ids"] = [r["id"] for r in batch]
         journaled = False
