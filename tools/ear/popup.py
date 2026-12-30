@@ -13,8 +13,10 @@ the listener and stops it when the listener stops. It touches
               system's own WebKit, the engine Safari uses)
   AppKit      the Mac's own window calls, through pywebview's native window,
               to come up without taking the keyboard (see show_quietly)
+  mac_window.py  the ordinary-Mac-window parts: the Dock icon, minimizing, and
+              remembering where she drags it
 
-The window has no title bar, floats above everything, and shows on every
+The window has a normal title bar, floats above everything, and shows on every
 desktop and over apps in full screen — not macOS's own full-screen mode,
 which moves to a Space of its own with an animation. It comes up WITHOUT
 taking the keyboard from the app she is typing in; clicking into the page
@@ -24,7 +26,8 @@ can't.
 
 Two sizes, and the Mac decides which one by whether she is at the keyboard:
 
-  little   a panel PANEL_WIDTH x PANEL_HEIGHT, sitting off the right edge of
+  little   where she last dragged it, at the size she left it. Until she has
+           moved it: PANEL_WIDTH x PANEL_HEIGHT, off the right edge of
            the screen and centred down it, so it is beside what she is
            working in rather than on top of it
   big      the whole screen: the across-the-room view, which is what the
@@ -65,15 +68,16 @@ again once things go quiet, and what she opened stays until she puts it away.
   open      she opened it herself, from the menu bar. It comes up little,
             because clicking the dot means she is right there at the machine,
             and it stays until she puts it away
-  away      the × in the corner (also Esc, also Cmd-W) put it away into the
+  away      the red button (also Esc, Cmd-W and Cmd-Q) put it away into the
             menu bar. Not a standing choice — the next entry pops it up
             again, which is how talking brings it back
 
-Away, the dot in the Mac's menu bar (MenuBar below) is the one way back: one
-click opens the window, the next puts it away, and its colour is what the ear
-is doing. The app has no Dock icon to click instead — it is a listener. There
-is no strip along the bottom of the screen any more: the dot is the single
-home, so there is one place to look for the ear rather than two.
+            The yellow button is the same, except that the Dock holds it.
+
+Away, a click on its Dock icon opens it, and so does the dot in the Mac's menu
+bar (MenuBar below): one click opens the window, the next puts it away, and its
+colour is what the ear is doing. Run as plain Python there is no Dock icon, and
+the dot is the only one of the two.
 
 Prompt that produced this (technical part): "a process running all the time
 and it automatically pops up whenever it hears any speech"; "have to click
@@ -91,6 +95,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+
+import mac_window
 
 LINGER_SECONDS = 20.0     # how long the window stays after the last thing happened
 ASK_SECONDS = 0.3         # how often the ear is asked for the picture
@@ -343,6 +349,7 @@ def show_quietly(window):
             app = AppKit.NSApplication.sharedApplication()
             app.unhideWithoutActivation()          # in case hide_quietly hid the app
             join_every_space(window.native)
+            mac_window.come_out_of_the_dock(window.native)
             window.native.orderFrontRegardless()
             log("shown without taking the keyboard (orderFrontRegardless)")
         except Exception as exc:
@@ -446,22 +453,19 @@ def shrink_to_panel(window, fallback):
     left, top = panel_place(fallback)
 
     def shape():
-        window.resize(PANEL_WIDTH, PANEL_HEIGHT)
-        window.move(left, top)
-    change_shape(window, shape,
-                 f"the little panel on the right ({PANEL_WIDTH}x{PANEL_HEIGHT} at {left},{top})")
+        # Where she last dragged it wins over the usual spot on the right.
+        if not mac_window.use_remembered_place(window.native):
+            window.resize(PANEL_WIDTH, PANEL_HEIGHT)
+            window.move(left, top)
+    change_shape(window, shape, "the little panel, where you last left it "
+                                f"(or on the right, at {left},{top})")
 
 
 def grow_to_screen(window, fallback):
-    """Make the window the big view: the whole of the main screen. Moved to the
-    top left first and then grown — the opposite order to shrinking, and for
-    the same reason."""
-    width, height = screen_now(fallback)
-
-    def shape():
-        window.move(0, 0)
-        window.resize(width, height)
-    change_shape(window, shape, f"the big view, the whole screen ({width}x{height})")
+    """Make the window the big view: the main screen between the menu bar and
+    the Dock (see mac_window.fill_screen)."""
+    change_shape(window, lambda: mac_window.fill_screen(window.native),
+                 "the big view, the whole screen")
 
 
 def apply_size(window, size: str, fallback):
@@ -503,8 +507,7 @@ STATE_COLOURS = {
 
 class MenuBar:
     """The ear's dot in the Mac's menu bar: the one thing that is always there
-    to click, since the app has no icon in the Dock (it is a listener, not a
-    place to click — see LSUIElement in ear.py's app_info). Clicking it opens
+    to click, whether or not the window has a Dock icon. Clicking it opens
     the window or closes it again; its colour is what the ear is doing.
 
     The status item and its click handler are both held here on purpose: let
@@ -580,10 +583,9 @@ class MenuBar:
 
 
 class PageApi:
-    """What the page may call: window.pywebview.api.close(), from the × in the
-    corner, Esc and Cmd-W; and .bigger() / .smaller(), from the size button
-    beside the ×. The window has no title bar, so this is how it is opened,
-    put away and changed in size. Only public methods are offered to the page,
+    """What the page may call: window.pywebview.api.close(), from Esc; and
+    .bigger() / .smaller(), from the size button in the corner. The title bar's
+    red button and Cmd-W reach close() through closed_by_hand in main. Only public methods are offered to the page,
     which is why the shared resizing step below is named with an underscore.
 
     close() and open() are what the menu bar dot drives too (see main), so
@@ -630,7 +632,12 @@ def watch(window, state_url: str, popper: Popper, menu_bar=None,
     been unreachable for a while, so a stopped ear never leaves a window
     behind."""
     log("watching the ear")
-    no_dock_icon()
+    # In its own app the window keeps its Dock icon. Run as plain Python the
+    # icon would only say "Python", so it is taken away.
+    if mac_window.has_own_app():
+        log("running as its own app, with an icon in the Dock")
+    else:
+        no_dock_icon()
     parent = os.getppid()         # the ear that started this pop-up
     last_reached = time.monotonic()
     reached_once = False          # the first answer, and the first silence, are logged once each
@@ -712,12 +719,12 @@ def main(argv=None):
     # show sets the size outright either way (apply_size), so this is only
     # about what shape the hidden window is made in.
     left, top = panel_place((width, height))
-    # No title bar (frameless), not draggable by its page (easy_drag off, so
+    # An ordinary title bar, not draggable by its page (easy_drag off, so
     # selecting words in the box doesn't move the window), floating above
     # other windows, hidden until she speaks.
     window = webview.create_window("The ear", page_url, x=left, y=top,
                                    width=PANEL_WIDTH, height=PANEL_HEIGHT,
-                                   frameless=True, easy_drag=False, on_top=True, hidden=True,
+                                   frameless=False, easy_drag=False, on_top=True, hidden=True,
                                    focus=True, js_api=api, background_color="#14101e")
     api._window = window
 
@@ -733,7 +740,7 @@ def main(argv=None):
     def closed_by_hand():
         # Cmd-W puts it away instead of quitting the whole pop-up: returning
         # False cancels the close, and the window goes into the menu bar dot,
-        # exactly as the × in the corner does.
+        # exactly as Esc does.
         api.close()
         return False
 
@@ -742,6 +749,7 @@ def main(argv=None):
     # started only once the window exists.
     log("window made, hidden until you speak; handing over to pywebview")
     menu_bar.put_up()
+    window.events.before_show += lambda: mac_window.behave_like_a_mac_window(window, popper, api)
     webview.start(watch, (window, state_url, popper, menu_bar, width, height))
     return 0
 

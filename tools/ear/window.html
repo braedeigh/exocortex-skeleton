@@ -4,7 +4,7 @@
   shown by popup.py in a window of its own, or in any browser tab.
 
   Top to bottom: what the ear is doing (the dot, one word, the Pause and
-  "Read replies aloud" buttons, and the size button and × in the corner); the
+  "Read replies aloud" buttons, and the size button in the corner); the
   word stage, where each word lands in the centre and slides left as she
   speaks, and the same for what the ear says back; the entry being spoken, in
   a box she can click into and edit while speech keeps arriving; the Keeper's
@@ -17,8 +17,7 @@
   "the little panel" in the stylesheet). The whole screen is the other, the
   across-the-room view. popup.py decides which, from how long it has been
   since she touched the keyboard; the size button in the corner swaps them by
-  hand. The × puts the window away into the ear's dot in the Mac's menu bar,
-  which is what opens it again (see popup.py).
+  hand. Closing, minimizing and moving are the window's own title bar.
 
   Behind the cards, a soft wide wave shows the shape of whoever is talking:
   her voice while she speaks (the `level` events), the Keeper's while it
@@ -114,17 +113,14 @@
   .dot.breathing { animation: breathe 1400ms ease-in-out infinite; }
   @keyframes breathe { 50% { transform: scale(1.35); opacity: 0.75; } }
 
-  /* The two buttons in the right-hand corner: the size button, which swaps
-     between the little panel and the whole screen, and the ×, which puts the
-     window away into the menu bar. Only in the pop-up — in a browser tab
-     there is no window of ours to resize or put away, so the page never adds
-     `in-popup` and both stay hidden. */
+  /* The size button in the right-hand corner, which swaps between the little
+     panel and the whole screen. Only in the pop-up — in a browser tab there is
+     no window of ours to resize, so the page never adds `in-popup` and it
+     stays hidden. */
   .corner-btn { width: 40px; height: 40px; padding: 0; display: none; font-size: 18px;
                 line-height: 1; align-items: center; justify-content: center; }
   body.in-popup .corner-btn { display: flex; }
   .size-btn { margin-left: auto; }
-  .size-btn + .close-btn { margin-left: 0; }
-  .close-btn { font-size: 20px; }
   .now { flex: 1; min-width: 200px; margin-left: 4px; }
   .now strong { display: block; font-size: 26px; font-weight: 600; line-height: 1.25; }
   .now span { font-size: 14px; color: var(--secondary); }
@@ -223,17 +219,16 @@
      The page knows it is the panel from its own width (fitShape below), the
      same way it used to know it was the bar from its own height. */
   body.small main { max-width: none; height: 100vh; overflow-y: auto; padding: 14px 14px 20px; }
-  /* Two rows, because the state and four buttons will not fit across 360px:
-     the dot, what the ear is doing, the size button and the × on the first;
-     Aloud and Pause on the second. `order` puts the corner buttons after the
-     state even though they come last in the markup, and the empty ::after,
+  /* Two rows, because the state and three buttons will not fit across 360px:
+     the dot, what the ear is doing, and the size button on the first;
+     Aloud and Pause on the second. `order` puts the size button after the
+     state even though it comes last in the markup, and the empty ::after,
      a whole row wide, is what forces the break before Aloud. Without this the
      state word was squeezed to nothing and spilled out behind the buttons. */
   body.small header { gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
   body.small .dot { order: 0; width: 18px; height: 18px; }
   body.small .now { order: 1; flex: 1 1 auto; min-width: 0; margin-left: 0; }
   body.small .size-btn { order: 2; margin-left: auto; }
-  body.small .close-btn { order: 3; }
   body.small header::after { content: ""; order: 4; flex-basis: 100%; height: 0; }
   body.small #aloud { order: 5; }
   body.small #pause { order: 6; }
@@ -279,8 +274,6 @@
     <button class="quiet" id="pause">Pause</button>
     <button class="quiet corner-btn size-btn" id="size"
             aria-label="Make the window big" aria-pressed="false">⤢</button>
-    <button class="quiet corner-btn close-btn" id="close"
-            aria-label="Put it away — the ear in the menu bar opens it again">×</button>
   </header>
   <p class="notice" id="notice" hidden></p>
 
@@ -874,10 +867,9 @@ el("pause").onclick = () => press(picture && picture.state === "paused" ? "resum
 el("aloud").onclick = () => press(picture && picture.aloud === false ? "aloud-on" : "aloud-off");
 
 // Changing size, and getting out of the way: only inside the pop-up (popup.py
-// gives the page window.pywebview). The window has no title bar, so the × in
-// the corner, Esc and Cmd-W are how it is put away — into the ear in the menu
-// bar, which opens it again — and the size button beside the × is how it swaps
-// between the little panel and the whole screen.
+// gives the page window.pywebview). Closing, minimizing and moving are the
+// title bar's own buttons; Esc puts it away too. The size button in the corner
+// swaps between the little panel and the whole screen.
 const PANEL_AT_MOST = 560;   // a window this narrow is the little panel, not the big view
 
 function inPopup() {
@@ -919,7 +911,6 @@ function popupReady() { document.body.classList.add("in-popup"); fitShape(); }
 window.addEventListener("pywebviewready", popupReady);
 if (window.pywebview) popupReady();
 el("size").onclick = resizeWindow;
-el("close").onclick = closeWindow;
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") { el("draft").blur(); closeWindow(); }
 });

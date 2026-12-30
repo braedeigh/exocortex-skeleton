@@ -137,28 +137,33 @@ Three ways it can be, and one rule between them: **what the ear opened it
 closes again once things go quiet, and what you opened stays until you put it
 away.**
 
-- **×** in the top right corner puts the window away into the ear's dot in
-  the menu bar (Esc and Cmd-W do too). Nothing is left on screen. Not for
+- **The red button** puts the window away (Esc, Cmd-W and Cmd-Q do too).
+  The ear keeps listening. Nothing is left on screen. Not for
   good: the next entry pops it up again, which is how talking brings it back.
   Put away part-way through an entry it stays away for the rest of that one,
   so it never springs back a moment after you dismissed it.
-- **The size button**, beside the ×, swaps between the little panel and the
+- **The yellow button** minimizes it into the Dock; click it there to bring
+  it back. Talking brings it back too, once the entry you minimized it on is
+  finished.
+- **Drag it by the title bar, or by an edge to resize it**, and it comes back
+  there next time. Until you move it, it sits on the right of the screen.
+- **The size button**, in the corner of the page, swaps between the little panel and the
   whole screen by hand. A size you pick yourself is yours to keep — the rule
   that shrinks the big view when you touch the keyboard leaves it alone —
   until the window goes away and the next one works the size out afresh.
 - **The ear's dot in the Mac's menu bar** is what opens it when nothing is
   happening — one click opens the window, the next puts it away, and its
-  colour is what the ear is doing. It's the one thing always there to click:
-  the app has no Dock icon, being a listener rather than a place to click.
+  colour is what the ear is doing. Its **Dock icon** opens it too.
 - **Opened by hand** — from the menu bar or the opener app — it comes up
   little, because asking for it means you're right there, and it stays until
   you put it away. You asked for it open, so the ear doesn't take it away
   while you're reading.
 
 **"Open The Ear"**, installed in `~/Applications` beside the ear itself, is a
-little app whose only job is to bring the window up. **Drag it into the Dock,
-or into the sidebar of a Finder window**, and press it whenever you want the
-page.
+little app that holds the window, which is why the window has an icon of its
+own in the Dock. **To keep it there, right-click the icon > Options > Keep in
+Dock**, or drag the app into the sidebar of a Finder window, and press it
+whenever you want the page.
 
 It exists because pressing the ear's *own* app does nothing: the ear is
 already running (launchd keeps it so), it has no Dock icon, and it has no

@@ -21,6 +21,7 @@ No microphone, no Whisper: frames are synthetic, the network is a fake.
 import json
 import math
 import pathlib
+import sys
 import threading
 import time
 import urllib.error
@@ -1496,3 +1497,39 @@ def test_the_ears_own_chimes_cannot_start_an_utterance_but_the_blip_does_not_hol
     ear._cue_until = ear.light._held_until = 0
     ear.light.set("listening"); ear.light.set("hearing")     # the blip, while she talks
     assert ear.player.cues[-1] == "blip" and not ear.cue_playing(time.monotonic())
+
+
+# ---- the window as an ordinary Mac app --------------------------------------
+
+def test_the_opener_app_can_hold_the_window_and_still_opens_when_pressed(tmp_path):
+    """Built and run for real: pressed (no arguments) the app runs the opener
+    script; handed a script, it runs it in Python inside itself — which is what
+    gives the window its own Dock icon — and in the venv it was built from."""
+    import shutil
+    import subprocess
+    from tools.ear import mac_window
+    library = mac_window.python_library()
+    if sys.platform != "darwin" or not library or not shutil.which("cc"):
+        pytest.skip("needs a Mac, a framework Python and a C compiler")
+    app = tmp_path / "Open The Ear.app"
+    info = {**ear_tool.opener_info("open-the-ear"), mac_window.HOLDS_WINDOW: True}
+    assert ear_tool.build_app(app, info, "#!/bin/sh\necho opened\n", "open-the-ear", tmp_path, library) == ""
+    program = mac_window.window_program(app)
+    assert subprocess.run([program], capture_output=True, text=True).stdout == "opened\n"
+    inside = subprocess.run([program, "-c", "import sys; print(sys.prefix, sys.argv[1])", "http://page"],
+                            capture_output=True, text=True).stdout.split()
+    assert inside == [sys.prefix, "http://page"]
+
+
+def test_an_opener_that_cannot_hold_the_window_leaves_it_to_plain_python(tmp_path):
+    """An app built before this, or the fallback build, must not be handed the
+    window: its program would only ask the ear to open one, for ever."""
+    from tools.ear import mac_window
+    app = tmp_path / "Open The Ear.app"
+    assert mac_window.window_program(app) == "", "not installed at all"
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    program = app / "Contents" / "MacOS" / "open-the-ear"
+    program.touch(mode=0o755)
+    import plistlib
+    (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(ear_tool.opener_info("open-the-ear")))
+    assert mac_window.window_program(app) == ""

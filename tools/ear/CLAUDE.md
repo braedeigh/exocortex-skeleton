@@ -26,7 +26,8 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
           └ Contents/Resources/launch.sh     (exports EXO_EAR_URL / EXO_EAR_SECRET, execs ↓)
               └ venv/bin/python3 ear.py …    (the listener; stdout+stderr → ear.log)
                   ├ window.py               (page server on http://127.0.0.1:8765/?k=<key>)
-                  ├ popup.py <page url> [big-after]  (second process: the window, pywebview)
+                  ├ popup.py <page url> [big-after]  (second process: the window, pywebview; run by the
+                  │                          program in ~/Applications/Open The Ear.app, see below)
                   └ voice/venv/bin/python3 voice/serve.py   (third process, only once the voice is
                                              set up and designed: the Keeper's voice on 127.0.0.1:8766)
 ```
@@ -83,15 +84,23 @@ entry is sending, the Keeper is thinking, a reply is still playing, or a new
 entry arrives; hide 20 s after all of that stops. Showing is `show_quietly`:
 `orderFrontRegardless` on pywebview's native NSWindow, so it comes up
 **without taking the keyboard** from the app she's typing in. Clicking into
-the page gives it the keyboard. The window is frameless, `on_top`, and set to
-show on every Space and over full-screen apps. The × and Esc in the page call
-`window.pywebview.api.close`.
+the page gives it the keyboard. The window has a normal title bar, is `on_top`, and is
+set to show on every Space and over full-screen apps. Esc in the page calls
+`window.pywebview.api.close`; the red button and Cmd-W reach the same place.
+
+**Its own Dock icon** (`mac_window.py`). The Mac names a Dock icon after the
+app bundle a program runs from, so `Open The Ear.app`'s main program has Python
+loaded inside it: with no arguments it is the opener, with a script it runs the
+script. `ear.py` starts `popup.py` through it. `--install` tries it for real and
+falls back to a plain opener and a plain-Python window with no Dock icon.
+Minimizing calls `Popper.close`, so the next entry brings the window back.
 
 **Two sizes, chosen by whether she's at the keyboard.** `seconds_since_touch()`
 reads `CGEventSourceSecondsSinceLastEventType` (Quartz, already a pywebview
 dependency — no new install). Under `--big-after` seconds since her last
 keyboard or mouse event it opens **little**: a `PANEL_WIDTH x PANEL_HEIGHT`
-panel off the right edge, centred down it. Longer than that she's away from
+panel off the right edge, centred down it — or wherever she last dragged it
+(`use_remembered_place`). Longer than that she's away from
 the machine, so it opens **big**: the whole screen, which is the across-the-room
 view the state tint was sized for. Speech is not an input event, so narrating
 from bed keeps that number climbing — that is what makes the rule work.
@@ -109,8 +118,7 @@ window in whatever shape it had last time. The page follows the **window**
 rather than being told: `fitShape` in `window.html` adds `small` to the body
 whenever the window is narrower than `PANEL_AT_MOST`, and the "little panel"
 block in the stylesheet steps everything down. There is **no bar along the
-bottom of the screen** any more — the menu bar dot is the single home, so
-there is one place to look for the ear rather than two.
+bottom of the screen** any more.
 
 ## If the pop-up doesn't appear
 
@@ -127,8 +135,8 @@ pop-up: hidden, and the keyboard handed back
 It was two faults, both closed: a pop-up left running by a stopped ear
 reconnected to the new one (so several piled up, each with its own Dock icon),
 and nothing said whether `Popper` had asked for "show" at all. The pop-up now
-exits when its parent ear goes, makes itself an accessory app (no Dock icon),
-is stopped by the ear on SIGTERM, and logs `reached the ear; it is '<state>'`
+exits when its parent ear goes, has the one Dock icon described above, is
+stopped by the ear on SIGTERM, and logs `reached the ear; it is '<state>'`
 or `the ear didn't answer at …` once each. If stale ones from before that fix
 ever turn up: `pkill -f popup.py`, then reinstall.
 

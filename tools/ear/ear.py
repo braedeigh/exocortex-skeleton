@@ -96,6 +96,7 @@ from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import draft as drafting  # noqa: E402
+import mac_window         # noqa: E402
 import segmenter as seg   # noqa: E402
 import sounds             # noqa: E402
 import wake               # noqa: E402
@@ -1215,7 +1216,10 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
     # window of its own, hidden until she speaks. It needs pywebview; where
     # that isn't installed the page opens in the browser instead (_show_draft).
     if importlib.util.find_spec("webview"):
-        ear.popup = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "popup.py"),
+        # Run as the opener app's own program where that was built, so the Dock
+        # shows the ear and not "Python"; plain Python otherwise.
+        program = mac_window.window_program(_opener_path()) or sys.executable
+        ear.popup = subprocess.Popen([program, str(pathlib.Path(__file__).resolve().parent / "popup.py"),
                                       ear.window.url, str(args.big_after)])
         atexit.register(ear.popup.terminate)
         print(f"pop-up: started as process {ear.popup.pid}", flush=True)
@@ -1470,12 +1474,14 @@ def _opener_path():
 
 
 def build_app(app_path: pathlib.Path, info: dict, script: str, executable: str,
-              home: pathlib.Path) -> str:
+              home: pathlib.Path, library: str = "") -> str:
     """Build one of the two little apps: a folder macOS treats as one thing,
     holding its description, the shell script that does the work, and a
     compiled stand-in as its main program (see stub_source — a script in that
     seat is refused on an Apple-chip Mac). Built fresh each time so old
-    settings never linger. Returns "" when it worked, else what went wrong."""
+    settings never linger. Given Python's `library`, the main program can also
+    hold the window (mac_window.window_app_source), and the app gets an icon.
+    Returns "" when it worked, else what went wrong."""
     shutil.rmtree(app_path, ignore_errors=True)
     (app_path / "Contents" / "MacOS").mkdir(parents=True)
     (app_path / "Contents" / "Resources").mkdir(parents=True)
@@ -1486,7 +1492,13 @@ def build_app(app_path: pathlib.Path, info: dict, script: str, executable: str,
     launcher.chmod(0o700)
     program = app_path / "Contents" / "MacOS" / executable
     source = home / f"{executable}_stub.c"
-    source.write_text(stub_source(str(launcher)))
+    if library:
+        source.write_text(mac_window.window_app_source(str(launcher), sys.executable, library))
+        icon_trouble = mac_window.draw_icon(app_path / "Contents" / "Resources" / "ear.icns")
+        if icon_trouble:
+            print(f"  (no icon for {app_path.stem}: {icon_trouble})", file=sys.stderr)
+    else:
+        source.write_text(stub_source(str(launcher)))
     built = subprocess.run(["cc", "-O1", "-o", str(program), str(source)], capture_output=True, text=True) \
         if shutil.which("cc") else None
     source.unlink(missing_ok=True)
@@ -1526,9 +1538,21 @@ def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
               "(`xcode-select --install`).\n" + trouble, file=sys.stderr)
         return 1
     opener_path = _opener_path()
-    opener_trouble = build_app(opener_path, opener_info("open-the-ear"),
-                               opener_script(str(home / "window_key"), args.window_port, str(app_path)),
-                               "open-the-ear", home)
+    opener_says = opener_script(str(home / "window_key"), args.window_port, str(app_path))
+    # Built so the window can run inside it, then tried for real. If that
+    # doesn't work here it is built again as the plain opener, and the window
+    # runs as plain Python with no Dock icon.
+    library = mac_window.python_library()
+    window_trouble = "this Python can't be loaded into an app"
+    if library:
+        window_trouble = build_app(opener_path, {**opener_info("open-the-ear"), mac_window.HOLDS_WINDOW: True,
+                                                 "CFBundleIconFile": "ear.icns"},
+                                   opener_says, "open-the-ear", home, library)
+        window_trouble = window_trouble or mac_window.program_works(mac_window.window_program(opener_path))
+    opener_trouble = ""
+    if window_trouble:
+        print(f"  (the window gets no Dock icon of its own: {window_trouble})", file=sys.stderr)
+        opener_trouble = build_app(opener_path, opener_info("open-the-ear"), opener_says, "open-the-ear", home)
     if opener_trouble:
         # Not fatal: the ear itself is fine, she just has nothing to press.
         print(f"  (couldn't build \"{OPENER_NAME}\": {opener_trouble})", file=sys.stderr)
