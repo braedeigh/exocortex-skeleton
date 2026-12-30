@@ -28,6 +28,7 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
                   ├ window.py               (page server on http://127.0.0.1:8765/?k=<key>)
                   ├ popup.py <page url> [big-after]  (second process: the window, pywebview; run by the
                   │                          program in ~/Applications/Open The Ear.app, see below)
+                  ├ voice/venv/bin/python3 voice/hear.py    (the hearing: Parakeet on 127.0.0.1:8767)
                   └ voice/venv/bin/python3 voice/serve.py   (third process, only once the voice is
                                              set up and designed: the Keeper's voice on 127.0.0.1:8766)
 ```
@@ -67,6 +68,16 @@ so `FILLER_WORDS` deliberately leaves out words that turn up in real sentences
 ("like", "please", "time") even though sign-offs use them. `_sentences` strips
 apostrophes, so the sets hold only the plain spelling — Whisper punctuates the
 same sign-off both ways, and matching missed half of them until it did.
+
+## Hearing
+
+`FastTranscriber` posts each stretch of sound to `voice/hear.py` (Parakeet, on
+the graphics chip): 4 s of talk in about 0.1 s on the 8 GB M1, where Whisper
+`small` on the processor took 1.5 s idle and 12-18 s in real use. So the same model also
+does the live words, every 0.25 s, on the whole stretch so far. It is kept at
+half precision (1.3 GB, not 2.5): the same words on every recording compared,
+and memory is what makes this Mac slow. If it can't answer, Whisper is loaded
+then, and let go once Parakeet is back.
 
 ## Voices and sounds
 

@@ -502,6 +502,10 @@ def ear(tmp_path, monkeypatch):
     monkeypatch.setattr(ear_tool, "Transcriber", lambda model, language: None)
     say = FakeSay()
     monkeypatch.setattr(ear_tool, "_say", say)
+    # No `say` program, whatever machine this is: on a Mac the real one would
+    # make sound files, and these tests are about when nothing can.
+    real_which = ear_tool.shutil.which
+    monkeypatch.setattr(ear_tool.shutil, "which", lambda name: None if name == "say" else real_which(name))
     args = __import__("argparse").Namespace(
         light=None, model="small", language="en", dry_run=False, url="https://exo", secret="s",
         draft_timeout=60.0, close_phrase=[], device_name="kitchen-mac", speak=True, voice=None,
@@ -1679,3 +1683,47 @@ def test_an_opener_that_cannot_hold_the_window_leaves_it_to_plain_python(tmp_pat
     import plistlib
     (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(ear_tool.opener_info("open-the-ear")))
     assert mac_window.window_program(app) == ""
+
+
+# ---- hearing: Parakeet, and Whisper behind it --------------------------------
+
+def test_the_ear_hears_with_parakeet_and_falls_back_to_whisper_and_comes_back():
+    """Through the real hearing server with a fake model: the sound arrives
+    whole, a server that is loading or gone costs no words, and Whisper is
+    loaded only when needed and let go afterwards."""
+    from tools.ear.voice import hear
+    heard, loaded = [], []
+
+    class Whisper:
+        def __init__(self): loaded.append(self)
+        def transcribe(self, samples): return "from whisper"
+    listener = hear.Listener()
+    server = hear.make_server(listener, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    fast = ear_tool.FastTranscriber(Whisper, f"http://127.0.0.1:{server.server_address[1]}")
+    try:
+        assert not fast.ready() and fast.transcribe([0.0, 0.5]) == "from whisper", "still loading"
+        listener.transcribe = lambda sound: heard.append(sound) or "from parakeet"
+        assert fast.ready() and fast.transcribe([0.0, 0.5, -1.0, 2.0]) == "from parakeet"
+        assert heard == [ear_sounds.pcm16([0.0, 0.5, -1.0, 1.0])], "too loud is clipped, not wrapped round"
+        assert fast._whisper is None
+
+        def breaks(sound):
+            raise RuntimeError("no")
+        listener.transcribe = breaks
+        assert fast.transcribe([0.1]) == "from whisper" and len(loaded) == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_eager_live_words_show_at_once_all_but_the_one_still_being_said():
+    shown = []
+    fake = FakeLiveTranscriber(["Today the bre", "Today the bread fin", "Today the bread fin"])
+    live = ear_tool.LiveWords(fake, shown.append, start=False, every=0.25, eager=True)
+    audio = lambda: [0.1] * 100
+    assert not live.offer(audio, 10.0) and not live.offer(audio, 10.8), "under a second is only a guess"
+    for now in (11.0, 11.3, 11.6):
+        assert live.offer(audio, now)
+        live.step(block=False)
+    assert shown == ["Today the", "Today the bread", "Today the bread fin"], "the last word once two passes agree"
