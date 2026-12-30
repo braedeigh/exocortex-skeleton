@@ -232,14 +232,15 @@ def test_what_the_wake_loaded_is_not_loaded_again_when_she_names_someone(
 
 def _journal_manifest(data_dir):
     _manifest(data_dir, {"sections": [
-        {"title": "Journal", "journal": True, "weekly_dir": "Journal/Weekly", "weeklies": 4,
+        {"title": "Journal", "journal": True, "weekly_dir": "Journal/Weekly",
          "monthly_dir": "Journal/Monthly", "months": 6,
          "dir": "Journal/Daily", "glob": "*.md", "last": 14}]})
 
 
 def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, data_dir):
     """Walk every 3 AM wake across six weeks — Mondays, Sundays, a month
-    boundary, and a week whose summary is written a week late — and read the
+    boundary, a week whose summary is written a week late, and monthly
+    paragraphs arriving on the 8th — and read the
     package the way the Keeper would: which days it holds card by card, which
     weeks as summaries, which months as paragraphs. Every day from the oldest
     week held to today must be held exactly once, and the months loaded must
@@ -260,10 +261,15 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
     weekly, monthly = vault / "Journal" / "Weekly", vault / "Journal" / "Monthly"
     weekly.mkdir()
     monthly.mkdir()
-    for key in ("2026-08", "2026-09", "2026-10", "2026-11"):
-        (monthly / f"{key}.md").write_text(f"marker-month {key}")
     late_week = date(2026, 11, 16)                    # its summary lands Dec 7, not Nov 23
     _journal_manifest(data_dir)
+
+    def write_monthlies_due_by(wake):
+        """A month's paragraph is written on the 8th of the month after."""
+        for key, due in (("2026-08", date(2026, 9, 8)), ("2026-09", date(2026, 10, 8)),
+                         ("2026-10", date(2026, 11, 8)), ("2026-11", date(2026, 12, 8))):
+            if due < wake:
+                (monthly / f"{key}.md").write_text(f"marker-month {key}")
 
     def write_weeklies_due_by(wake):
         """A week's summary is written the Monday after it, after the wake (as
@@ -278,8 +284,10 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
 
     wake = date(2026, 11, 2)
     saw_late_as_days = saw_late_as_week = False
+    saw_october_as_weeks = saw_october_as_paragraph = False
     while wake <= end:
         write_weeklies_due_by(wake)
+        write_monthlies_due_by(wake)
         out, cards = boot_context.build_package(wake)
         held = {}
         for found in regex.findall(r"marker-day (\S+)", out):
@@ -298,13 +306,22 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
         days = [d for d, kinds in held.items() if kinds == ["day"]
                 and date.fromisoformat(d) >= this_monday - timedelta(days=7)]
         assert len(days) == wake.weekday() + 8
-        assert len(regex.findall(r"marker-week ", out)) == 4
-        # The months behind start right where the weeks end: the newest one
-        # holds the day before the oldest week, and every one begins before it.
+        # Weeklies: at most this month and last month, and every week of
+        # last month is held until its paragraph is written.
+        last_month_start = (wake.replace(day=1) - timedelta(days=1)).replace(day=1)
+        for found in regex.findall(r"marker-week (\S+)", out):
+            assert date.fromisoformat(found) + timedelta(days=6) >= last_month_start
         months = regex.findall(r"marker-month (\S+)", out)
+        last_key = last_month_start.isoformat()[:7]
+        if last_key not in months:
+            assert oldest <= last_month_start
+        # The months start right where the weeks end, with no gap.
         assert months and boot_context._month_end(max(months)) >= oldest - timedelta(days=1)
-        for key in months:
-            assert date.fromisoformat(f"{key}-01") < oldest
+        assert boot_context._month_end(max(months)) < oldest + timedelta(days=7)
+        if "marker-month 2026-10" in out:
+            saw_october_as_paragraph = True
+        elif wake.month == 11:
+            saw_october_as_weeks = True
         if "marker-day 2026-11-16" in out and wake >= date(2026, 12, 1):
             saw_late_as_days = True
         if "marker-week 2026-11-16" in out:
@@ -313,19 +330,23 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
         wake += timedelta(days=1)
     # The late week was held as days until its summary arrived, then switched.
     assert saw_late_as_days and saw_late_as_week
+    # October was held as weeks until its paragraph came on Nov 8, then as it.
+    assert saw_october_as_weeks and saw_october_as_paragraph
 
 
-def test_a_missing_monthly_paragraph_is_named_and_does_not_stop_the_wake(vault, data_dir):
+def test_a_month_with_no_paragraph_yet_stays_as_its_weeks(vault, data_dir):
+    """November has no paragraph yet (it is written on Dec 8), so on Dec 30
+    its days are still held, not skipped."""
     import sqlstore
     conn = sqlstore.open_db()
-    _card(conn, "2026-06-02.0900b", "the first day of the journal")
+    _card(conn, "2026-11-02.0900b", "early november")
     _card(conn, "2026-12-29.0900b", "yesterday")
     conn.commit()
     conn.close()
     _journal_manifest(data_dir)
     out, cards = boot_context.build_package(date(2026, 12, 30))
-    assert "yesterday" in out and "no monthly paragraph yet for" in out
-    assert [card["id"] for card in cards] == ["2026-12-29.0900b"]
+    assert "early november" in out and "yesterday" in out
+    assert [card["id"] for card in cards] == ["2026-11-02.0900b", "2026-12-29.0900b"]
 
 
 def test_a_heading_loads_only_that_section_of_a_file(vault, data_dir):

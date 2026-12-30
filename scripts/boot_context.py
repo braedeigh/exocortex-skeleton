@@ -19,7 +19,7 @@ dir. Its shape:
      "sections": [
        {"title": "How to be", "files": ["CLAUDE.md", "PROTOCOLS.md"]},
        {"title": "The journal", "journal": true,
-        "weekly_dir": "Journal/Weekly", "weeklies": 4,
+        "weekly_dir": "Journal/Weekly",
         "monthly_dir": "Journal/Monthly", "months": 6,
         "warn_chars": 150000, "dir": "Journal/Daily", "glob": "*.md", "last": 14},
        {"title": "Sunday", "files": ["SUNDAY.md"], "weekday": "sunday"}
@@ -34,11 +34,11 @@ dir. Its shape:
     the truth and whatever writes them keeps writing them.
   - `"journal": true` — the journal, each stretch of time held exactly once
     (the rule is `journal_coverage()` below; docs/keeper-boot.md says why).
-    This week and last week come card by card. Each earlier week comes as
-    its weekly summary, `weeklies` of them; a week whose summary hasn't been
-    written yet stays as its days until it is. Behind the oldest week, up to
-    `months` short monthly paragraphs, one per month, starting with the month
-    of the day before it. A size limit never cuts days out: past `warn_chars`
+    This week and last week come card by card; the rest of this month and
+    last month come as their weekly summaries, until last month's paragraph
+    is written; behind that, up to `months` short monthly paragraphs. A week
+    or month whose summary isn't written yet stays at the finer step until
+    it is. A size limit never cuts days out: past `warn_chars`
     the package says so instead. If the database can't be read, the section
     falls back to the newest `last` day files.
   - `"cards": true` — the older rule: recent days from the cards, newest
@@ -107,7 +107,7 @@ DEFAULT_MANIFEST = {
     "sections": [
         {"title": "How to be", "files": ["CLAUDE.md"]},
         {"title": "The journal", "journal": True, "weekly_dir": "Journal/Weekly",
-         "weeklies": 2, "monthly_dir": "Journal/Monthly", "months": 6,
+         "monthly_dir": "Journal/Monthly", "months": 6,
          "dir": "Journal/Daily", "glob": "*.md", "last": 14},
         {"title": "Your last diary entries", "dir": "keeper-diary", "glob": "[0-9]*.md",
          "last": 2, "source": "database"},
@@ -337,53 +337,62 @@ def _month_end(key):
     return first_of_next - timedelta(days=1)
 
 
-def journal_coverage(today, summarised, earliest, weeklies=4, months=6):
+def _month_before(key):
+    """'YYYY-MM' of the month before `key`."""
+    year, month = int(key[:4]), int(key[5:])
+    return f"{year - (month == 1):04d}-{(month - 2) % 12 + 1:02d}"
+
+
+def journal_coverage(today, summarised, earliest, monthly_done, months=6):
     """Decide how each stretch of the journal is held at a wake.
 
-    `summarised` is the set of Mondays whose week has a weekly summary;
-    `earliest` is the first day the journal has anything for. Returns
+    `summarised` is the set of Mondays whose week has a weekly summary,
+    `monthly_done` the set of 'YYYY-MM' months that have a paragraph, and
+    `earliest` the first day the journal has anything for. Returns
     {"units": [("days", monday) | ("week", monday)] oldest first, "months":
     ["YYYY-MM", …] oldest first}.
 
-    The rule, one week at a time: this week and last week are always days.
-    Walking back from there, a week with a summary is held as that summary,
-    and a week without one stays as its days, until `weeklies` summaries are
-    held (or the journal's start, or MOST_WEEKS, is reached). Weeks run Monday
-    to Sunday, as the weekly summaries do. Behind the oldest week come up to
-    `months` months, the newest being the month of the day before it. Nothing
-    older loads.
+    Weeks and months step down the same way days do (Bradie, 2026-12-30: "Do
+    a gap similar to the messages. Up to 2 months of weeklies until the month
+    is finished"):
 
-    Every week appears once, as one kind, so no day is held twice and none is
-    skipped between the oldest week held and today. The one overlap is at the
-    seam: the newest month's paragraph may also cover days a weekly holds."""
+      - Days: this week and last week, always. Last week turns into its
+        weekly summary once that summary exists.
+      - Weeks: every week of this month and last month, as its weekly
+        summary. Last month turns into its paragraph once that paragraph
+        exists (written on the 8th), so this is up to two months of weeklies.
+        A week whose summary isn't written yet stays as its days, and a month
+        whose paragraph isn't written yet stays as its weeks.
+      - Months: up to `months` paragraphs behind that. Nothing older loads.
+
+    Weeks run Monday to Sunday, as the weekly summaries do. Every week
+    appears once, as one kind, so no day is held twice and none is skipped
+    between the oldest week held and today. The one overlap is at the seam:
+    the week holding a month's 1st also holds a few days of the month before,
+    which that month's paragraph covers too."""
     this_monday = _monday(today)
+    # Where the weeks begin: the 1st of this month, moved back one month at a
+    # time while the month before has no paragraph yet.
+    start_key = _month_key(today)
+    while _month_before(start_key) not in monthly_done \
+            and _month_end(_month_before(start_key)) >= earliest:
+        start_key = _month_before(start_key)
+    start = date(int(start_key[:4]), int(start_key[5:]), 1)
+    # Walk back a week at a time from last week to the week holding `start`.
     units = [("days", this_monday), ("days", this_monday - timedelta(days=7))]
-    held = 0
     monday = this_monday - timedelta(days=14)
-    while held < weeklies and len(units) < MOST_WEEKS \
-            and monday + timedelta(days=6) >= earliest:
-        if monday in summarised:
-            units.append(("week", monday))
-            held += 1
-        else:
-            units.append(("days", monday))
+    while monday + timedelta(days=6) >= max(start, earliest) and len(units) < MOST_WEEKS:
+        units.append(("week" if monday in summarised else "days", monday))
         monday -= timedelta(days=7)
+    capped = len(units) >= MOST_WEEKS and monday + timedelta(days=6) >= max(start, earliest)
     units.reverse()
-    # The months: up to `months` of them behind the oldest week held, newest
-    # first, none from before the journal began. The newest is the month that
-    # holds the day before that week, so the months begin where the weeks end
-    # and no stretch between them is left out (Bradie, 2026-12-30: "4 total
-    # summaries ... Then I want 6 months past that"). Weeks don't line up with
-    # months, so that month's paragraph can also cover a week or so the
-    # weeklies hold.
-    oldest = units[0][1]
-    keys = []
-    cursor = oldest - timedelta(days=1)   # the day before the oldest week
-    while len(keys) < months and _month_end(_month_key(cursor)) >= earliest:
-        keys.append(_month_key(cursor))
-        cursor = cursor.replace(day=1) - timedelta(days=1)
+    # The months: the month before `start`, and back from there.
+    keys, key = [], _month_before(start_key)
+    while len(keys) < months and _month_end(key) >= earliest:
+        keys.append(key)
+        key = _month_before(key)
     keys.reverse()
-    return {"units": units, "months": keys}
+    return {"units": units, "months": keys, "capped": capped}
 
 
 def _pages(root, folder, glob):
@@ -433,8 +442,7 @@ def journal_section(section, root, today):
         starts = [d for d in [date.fromisoformat(first) if first else None,
                               min(summarised) if summarised else None] if d]
         earliest = min(starts) if starts else today
-        plan = journal_coverage(today, set(summarised), earliest,
-                                weeklies=section.get("weeklies", 4),
+        plan = journal_coverage(today, set(summarised), earliest, set(monthly_pages),
                                 months=section.get("months", 6))
 
         blocks, cards, notes = [], [], []
@@ -478,6 +486,9 @@ def journal_section(section, root, today):
                      f" ({weeks[0].isoformat()} to {(weeks[-1] + timedelta(days=6)).isoformat()})")
     shape.append(f"every day from {(_monday(today) - timedelta(days=7)).isoformat()}"
                  f" to {today.isoformat()} card by card")
+    if plan["capped"]:
+        notes.append(f"monthly paragraphs are missing far back, so only the newest"
+                     f" {MOST_WEEKS} weeks are held; older weeks are not loaded")
     if late:
         notes.append("weekly summary not written yet for the week of "
                      + ", ".join(m.isoformat() for m in late) + ", so it is held as days")
