@@ -31,22 +31,34 @@ no clock of its own, so it is tested on its own in tests/test_ear.py:
          that last one so Resume, which lives on this page, can be reached
   hide   nothing like that has been true for LINGER_SECONDS, so there is
          time to read "In the journal" and the Keeper's reply first
-  (none) she has minimized it: the bar at the bottom stays until she pulls
-         it back up
+  (none) she put it where it is — minimized, or opened by hand — so it stays
+         there until she says otherwise
 
-The minimizer in the page's top right corner drops the window to a bar at the
-bottom of the screen (through the `minimize` the page is given, PageApi
-below); so do Esc and Cmd-W. The bar shows what the ear is doing in one line
-and is itself the button that pulls the window back up, full screen. While it
-is the bar it stays the bar, whatever the ear is doing, until she pulls it up:
-minimizing is a standing choice, not a pause. Pulled back up, it puts itself
-away when things go quiet, as it always did.
+Four ways it can be, and one rule between them: what the ear opened it closes
+again once things go quiet, and what she opened stays until she puts it away.
+
+  up        the ear popped it up because something is happening; it puts
+            itself away after LINGER_SECONDS of quiet
+  the bar   the minimizer in the page's top right corner (also Esc, also
+            Cmd-W) dropped it to a strip at the bottom of the screen, showing
+            what the ear is doing in one line. The bar is itself the button
+            that opens it again, and it stays a bar until she does
+  open      she opened it herself, from the bar or from the menu bar: it
+            stays full screen until she closes or minimizes it
+  closed    the × beside the minimizer put it away completely. Not a standing
+            choice — the next entry pops it up again, which is how talking
+            brings it back
+
+Closed, the dot in the Mac's menu bar (MenuBar below) is the only way back:
+one click opens the window, the next closes it, and its colour is what the ear
+is doing. The app has no Dock icon to click instead — it is a listener.
 
 Prompt that produced this (technical part): "a process running all the time
 and it automatically pops up whenever it hears any speech"; "i want it to
 pop up as full screen"; "have to click into the popup"; show it everywhere, over full-screen apps too;
 "i want the hide button to be more like, a minimizer bar up in the corner, and
-i want if i've minimized it, i can pull it back up from the bar at the botton".
+i want if i've minimized it, i can pull it back up from the bar at the botton";
+"i need to be able to close and open it".
 """
 from __future__ import annotations
 
@@ -70,7 +82,12 @@ class Popper:
     def __init__(self, linger_seconds: float = LINGER_SECONDS):
         self.linger_seconds = linger_seconds
         self.showing = False
-        self.minimized = False        # dropped to the bar by hand; stays there until pulled up
+        # The three states she can put the window in by hand. The rule they
+        # follow: what the ear opened, the ear closes once things go quiet;
+        # what she opened stays until she puts it away.
+        self.minimized = False        # dropped to the bar; stays there until opened
+        self.held_open = False        # opened by hand; stays up until closed or minimized
+        self.closed = False           # closed by hand; the next entry may pop it again
         self._active_until = 0.0
         self._entries_seen = None     # None until the first picture: old entries don't pop it
         self._was_paused = None       # None until the first picture: a pause already on then still counts
@@ -113,16 +130,26 @@ class Popper:
         paused = picture.get("state") == "paused"
         just_paused = paused and paused != self._was_paused
         self._was_paused = paused
-        # Minimized: the bar at the bottom stays, whatever the ear is doing,
-        # until she pulls it back up. Minimizing is a standing choice, not a
-        # pause — the full screen doesn't return on its own — so none of the
-        # showing and hiding below applies and the window is left as it is.
-        if self.minimized:
+        # Put there by hand, so it stays put: the bar at the bottom, or the
+        # window she opened herself. Neither is a pause — nothing the ear does
+        # changes them — so none of the showing and hiding below applies and
+        # the window is left exactly as it is.
+        if self.minimized or self.held_open:
             return None
         busy = self.busy(picture, wall)
         if busy or arrived or just_paused:
             self._active_until = now + self.linger_seconds
         active = now < self._active_until
+        # Closed by hand: it stays away while the entry she closed it on is
+        # still going — reappearing a moment later is what makes a close feel
+        # broken. Once that is over the next entry may pop it again, which is
+        # how talking brings it back.
+        if self.closed:
+            if busy:
+                return None
+            self.closed = False
+            self._active_until = 0.0
+            active = False
         if active and not self.showing:
             self.showing = True
             return "show"
@@ -135,15 +162,28 @@ class Popper:
         """She pressed the minimizer: the window becomes the bar at the bottom
         and stays there. It is still on screen, so `showing` stays true."""
         self.minimized = True
+        self.held_open = False
+        self.closed = False
         self.showing = True
 
-    def restore(self, now: float):
-        """She pulled the bar back up: full screen again, and the wait before
-        it puts itself away starts over from now, so from here it behaves as
-        it always did — gone once things have been quiet for a while."""
+    def open_full(self):
+        """She opened it herself — pulled the bar up, or clicked the ear in
+        the menu bar. It stays full screen until she closes or minimizes it:
+        she asked for it open, so it is not for the ear to take it away while
+        she is reading."""
         self.minimized = False
+        self.closed = False
+        self.held_open = True
         self.showing = True
-        self._active_until = now + self.linger_seconds
+
+    def close(self):
+        """She closed it: away completely, no bar left behind. Not a standing
+        choice — the next entry pops it up again, which is how talking brings
+        it back."""
+        self.minimized = False
+        self.held_open = False
+        self.closed = True
+        self.showing = False
 
 
 def fetch_picture(state_url: str):
@@ -325,11 +365,105 @@ def main_screen_size():
         return 1280, 800, False
 
 
+# The ear in the menu bar, tinted with what it is doing — the same colours as
+# the page and the bulb, in the Mac's own dark-background menu bar, so the dark
+# half of the palette is the one used here.
+STATE_COLOURS = {
+    "listening": (0.553, 0.518, 0.600), "hearing": (0.353, 0.663, 0.902),
+    "drafting": (0.310, 0.761, 0.706), "heard": (0.725, 0.545, 0.910),
+    "thinking": (0.878, 0.498, 0.816), "sent": (0.388, 0.773, 0.478),
+    "saved": (0.878, 0.659, 0.290), "offline": (0.941, 0.463, 0.431),
+    "paused": (0.553, 0.518, 0.600),
+}
+
+
+class MenuBar:
+    """The ear's dot in the Mac's menu bar: the one thing that is always there
+    to click, since the app has no icon in the Dock (it is a listener, not a
+    place to click — see LSUIElement in ear.py's app_info). Clicking it opens
+    the window or closes it again; its colour is what the ear is doing.
+
+    The status item and its click handler are both held here on purpose: let
+    go of either and the Mac takes the dot out of the menu bar again."""
+
+    DOT = "●"
+
+    def __init__(self, on_click):
+        self._item = None
+        self._handler = None
+        self._state = None
+        self._on_click = on_click
+
+    def put_up(self):
+        """Make the dot, on the main thread — menu bar calls are window calls.
+        Said in the log either way, because a missing dot is otherwise a
+        silent loss of the only way back to a closed window."""
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+        except ImportError as exc:
+            log(f"no AppKit ({exc}); no ear in the menu bar, so a closed window "
+                f"comes back only when you talk")
+            return
+
+        on_click = self._on_click
+
+        class Clicked(AppKit.NSObject):
+            def clicked_(self, _sender):
+                on_click()
+
+        def make():
+            try:
+                self._handler = Clicked.alloc().init()
+                bar = AppKit.NSStatusBar.systemStatusBar()
+                self._item = bar.statusItemWithLength_(AppKit.NSVariableStatusItemLength)
+                button = self._item.button()
+                button.setTitle_(self.DOT)
+                button.setToolTip_("The ear — click to open or close its window")
+                button.setTarget_(self._handler)
+                button.setAction_("clicked:")
+                log("the ear is in the menu bar; click it to open or close the window")
+            except Exception as exc:
+                log(f"could not put the ear in the menu bar ({exc!r}); a closed window "
+                    f"comes back only when you talk")
+        AppHelper.callAfter(make)
+
+    def show_state(self, state: str):
+        """Tint the dot with the ear's state. Only on a change, because this
+        is asked a few times a second."""
+        if state == self._state or self._item is None:
+            return
+        self._state = state
+        colour = STATE_COLOURS.get(state)
+        if colour is None:
+            return
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+        except ImportError:
+            return
+
+        def tint():
+            try:
+                red, green, blue = colour
+                painted = AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                    self.DOT, {AppKit.NSForegroundColorAttributeName:
+                               AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(red, green, blue, 1.0)})
+                self._item.button().setAttributedTitle_(painted)
+            except Exception:
+                pass        # the dot stays the colour it was; not worth a line each time
+        AppHelper.callAfter(tint)
+
+
 class PageApi:
     """What the page may call: window.pywebview.api.minimize(), from the
-    minimizer in the corner and the Esc key, and .restore() from the bar at
-    the bottom. The window has no title bar, so this is how it changes shape.
-    Only public methods are offered to the page."""
+    minimizer in the corner and the Esc key; .restore() from the bar at the
+    bottom; and .close(), from the × beside the minimizer. The window has no
+    title bar, so this is how it is opened, put away and changed in shape.
+    Only public methods are offered to the page.
+
+    The same three are what the menu bar dot drives (see main), so there is
+    one way of opening and closing the window however she asked for it."""
 
     def __init__(self, popper: "Popper", screen: tuple):
         self._popper = popper
@@ -342,13 +476,25 @@ class PageApi:
             shrink_to_bar(self._window, self._screen)
 
     def restore(self):
-        # time.monotonic() is the same clock watch() measures the wait with.
-        self._popper.restore(time.monotonic())
+        self._popper.open_full()
         if self._window is not None:
             grow_to_screen(self._window, self._screen)
 
+    def close(self):
+        self._popper.close()
+        if self._window is not None:
+            hide_quietly(self._window)
+            log("closed from the page; the ear in the menu bar opens it again")
 
-def watch(window, state_url: str, popper: Popper, sized: bool = True):
+    def open(self):
+        """Open it full screen from wherever it was — closed, or the bar."""
+        self._popper.open_full()
+        if self._window is not None:
+            grow_to_screen(self._window, self._screen)
+            show_quietly(self._window)
+
+
+def watch(window, state_url: str, popper: Popper, sized: bool = True, menu_bar=None):
     """Ask the ear for its picture a few times a second and show or hide
     the window as Popper says. Ends the whole program when the ear has been
     unreachable for a while, so a stopped ear never leaves a window behind."""
@@ -381,6 +527,8 @@ def watch(window, state_url: str, popper: Popper, sized: bool = True):
                 os._exit(0)      # in case the window library is still holding the program open
             continue
         last_reached = now
+        if menu_bar is not None:
+            menu_bar.show_state(str(picture.get("state") or ""))
         if not reached_once:
             reached_once = True
             log(f"reached the ear; it is {picture.get('state')!r}")
@@ -420,6 +568,15 @@ def main(argv=None):
                                    focus=True, js_api=api, background_color="#14101e")
     api._window = window
 
+    # The menu bar dot: one click opens the window, the next closes it. It is
+    # the only way back to a window she has closed, short of talking.
+    def dot_clicked():
+        if popper.showing:
+            api.close()
+        else:
+            api.open()
+    menu_bar = MenuBar(dot_clicked)
+
     def closed_by_hand():
         # Cmd-W minimizes instead of quitting: returning False cancels the
         # close, and the window drops to the bar at the bottom. The page
@@ -433,7 +590,8 @@ def main(argv=None):
     # The library runs the window on the main thread and `watch` beside it,
     # started only once the window exists.
     log("window made, hidden until you speak; handing over to pywebview")
-    webview.start(watch, (window, state_url, popper, sized))
+    menu_bar.put_up()
+    webview.start(watch, (window, state_url, popper, sized, menu_bar))
     return 0
 
 

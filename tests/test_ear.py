@@ -957,12 +957,11 @@ def test_a_minimized_popup_stays_the_bar_until_it_is_pulled_back_up():
     for moment in (60.0, 600.0, 90000.0):
         assert popper.feed(quiet, moment) is None, "however long it is quiet"
     assert popper.feed(talking, 90001.0) is None, "and talking again doesn't take the screen back"
-    # she pulls it up: full screen, and the ordinary wait starts again
-    popper.restore(90002.0)
-    assert popper.feed(quiet, 90003.0) is None, "already up, so nothing to change"
-    assert popper.feed(quiet, 90021.0) is None, "the wait runs from the moment it was pulled up"
-    assert popper.feed(quiet, 90023.0) == "hide", "quiet for a while: away as usual"
-    assert popper.feed(talking, 90030.0) == "show", "and the next entry pops it full screen"
+    # she opens it herself: it stays open, because she asked for it open
+    popper.open_full()
+    assert popper.feed(quiet, 90003.0) is None
+    for moment in (90030.0, 90600.0, 180000.0):
+        assert popper.feed(quiet, moment) is None, "hers to close, not the ear's to take away"
 
 
 def test_a_paused_ear_pops_the_window_up_once_so_resume_can_be_reached():
@@ -984,6 +983,36 @@ def test_a_paused_ear_pops_the_window_up_once_so_resume_can_be_reached():
     # and pausing from the window shows it again, confirming the pause
     assert popper.feed({"state": "paused", "draft": {"text": ""}, "entries": paused["entries"]}, 9002.0) is None
     assert popper.feed(talking, 9400.0) is None, "still up: the new pause renewed the linger"
+
+
+def test_closing_the_popup_puts_it_away_until_the_next_entry_and_opening_holds_it():
+    """Closing and opening by hand. One rule decides all of it: what the ear
+    opened it closes again once things go quiet, and what she opened stays
+    until she puts it away. Closing is the exception on purpose — it yields to
+    the next entry, which is how talking brings the window back."""
+    popper = ear_popup.Popper(linger_seconds=20)
+    talking = {"draft": {"text": "Hello"}, "entries": []}
+    quiet = {"draft": {"text": ""}, "entries": []}
+    popper.feed(quiet, 0.0)
+    assert popper.feed(talking, 1.0) == "show"
+
+    # closed mid-entry: it must not bounce straight back while she is still talking
+    popper.close()
+    assert popper.feed(talking, 2.0) is None
+    assert popper.feed(talking, 30.0) is None, "still the entry she closed it on"
+    assert popper.feed(quiet, 31.0) is None, "and it doesn't reappear just because she stopped"
+    assert popper.feed(talking, 60.0) == "show", "the next entry brings it back: talking opens it"
+
+    # opened from the menu bar with nothing happening at all: it stays
+    popper.close()
+    assert popper.feed(quiet, 61.0) is None
+    popper.open_full()
+    assert popper.feed(quiet, 62.0) is None
+    assert popper.feed(quiet, 600.0) is None, "opened by hand, so it waits for her"
+    # and minimizing from there hands it back to the bar
+    popper.minimize()
+    assert popper.minimized and not popper.held_open
+    assert popper.feed(quiet, 700.0) is None
 
 
 # ---- always running: the launch agent ---------------------------------------
