@@ -125,6 +125,7 @@ import mac_window         # noqa: E402
 import modes              # noqa: E402
 import reply_stream       # noqa: E402
 import segmenter as seg   # noqa: E402
+import show               # noqa: E402
 import sounds             # noqa: E402
 import wake               # noqa: E402
 
@@ -303,6 +304,7 @@ class Sender:
         self.reply_url = url.rstrip("/") + "/api/ear/reply"
         self.delete_url = url.rstrip("/") + "/api/ear/delete"
         self.notices_url = url.rstrip("/") + "/api/ear/notices"
+        self.show_url = url.rstrip("/") + "/api/ear/show"
         self.secret = secret
         self.spool = home / "spool.jsonl"
         self.timeout = timeout
@@ -339,6 +341,16 @@ class Sender:
         if not isinstance(answer, dict) or not isinstance(answer.get("notices"), list):
             return None
         return answer["notices"]
+
+    def show(self, text: str) -> dict | None:
+        """Which page to open for "pull up my coding sessions", and what to
+        say: {ok, what, url, say} (the server's ear_show.py), or None when
+        the server can't be reached or refused. Never spooled: a page opened
+        an hour late is worth nothing."""
+        answer = self._post({"text": text}, url=self.show_url)
+        if not isinstance(answer, dict) or not answer.get("url"):
+            return None
+        return answer
 
     def replay(self) -> int:
         """Push spooled payloads through, stopping at the first failure so
@@ -1105,12 +1117,37 @@ class Ear:
         if key:
             self.bell.mark_heard([key])
             self._show_notices()
+        self.open_on_screen(url, why="notices")
+
+    def open_on_screen(self, url: str, why: str = "show") -> bool:
+        """Open one page of her own server in her browser, in a new window.
+        Only a path on that server (starting with "/") is ever opened, so
+        nothing she said or a server sent can send her somewhere else.
+        Returns whether it was opened."""
+        if not str(url or "").startswith("/") or not self.args.url:
+            return False
         address = self.args.url.rstrip("/") + url
-        print(f"[{_clock()}] notices: opening {address}", flush=True)
+        print(f"[{_clock()}] {why}: opening {address}", flush=True)
         try:
             webbrowser.open_new(address)
         except Exception as exc:
-            print(f"notices: couldn't open the browser ({exc})", flush=True)
+            print(f"{why}: couldn't open the browser ({exc})", flush=True)
+            return False
+        return True
+
+    def show_on_screen(self, text: str):
+        """She asked to see something ("pull up all my coding sessions"):
+        ask the server which page (ear_show.py), open it, and say what it
+        is. Never journaled, in any mode."""
+        print(f"[{_clock()}] show asked: {text}", flush=True)
+        self._show_live("")
+        if not self.sender:
+            return self.speak("I can't reach the exocortex to find that.", warning=True)
+        answer = self.sender.show(text)
+        if answer is None:
+            return self.speak("I can't reach the exocortex to find that.", warning=True)
+        self.open_on_screen(answer["url"])
+        self.speak(answer.get("say") or "Here it is.", cue="sent")
 
     def _show_notices(self):
         if self.window is not None:
@@ -1416,6 +1453,12 @@ class Ear:
             self._show_live("")
             return self.read_notices(asked=True)
         heard = wake.parse(text)
+        # "Pull up my coding sessions" in any mode, the whole utterance only
+        # (show.py): open that page on her screen, and nothing goes to the
+        # journal or to a mode. After "hey exo" it counts too.
+        asked = heard.text if heard.kind == "command" else text
+        if show.asks_to_show(asked):
+            return self.show_on_screen(asked)
         # A mode's wake phrase ("hi house") switches to it; while a mode is
         # on, everything but a "hey exo" command is for it, and its exit
         # phrase ("thanks house") ends it.
