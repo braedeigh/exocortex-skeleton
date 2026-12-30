@@ -237,7 +237,7 @@ transcript needs a finished stretch of speech. The sliding words come sooner.
 ## The Keeper's voice
 
 The Keeper reads its replies in a voice of its own, designed from a
-description (low, warm, unhurried, a soft lilt; the words are in
+description (a young man, smooth, calm and dry; the words are in
 `voice/voices.json`) and made on this Mac by an open model, Qwen3-TTS,
 through `mlx-audio`. Nothing is sent anywhere. It needs an Apple-silicon
 Mac and lives in its own venv, because it needs a newer Python than the

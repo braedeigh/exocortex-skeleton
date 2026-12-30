@@ -1,7 +1,7 @@
 {
   "keeper": {
-    "description": "A young man's voice, bright and warm, sitting in the higher half of a man's range — light, not deep, no gravel. Playful and a little flirty, pleased to see you, smiling while he talks. Soft edges, easy charm, nothing performed. Speaks slowly and lightly, leaving a beat of quiet between sentences.",
-    "sample": "Oh, there you are. I was hoping you'd turn up tonight. Come on then — tell me everything. I've got nowhere else to be, and I'd much rather hear it from you.",
+    "description": "A young man of twenty with a smooth, medium-pitched tenor voice, light in weight, not low. Soft-spoken and very calm, a dry sense of humour, level intonation. No gravel, no excitement.",
+    "sample": "There you are. Take your time, I'm not going anywhere. Tell me how the day went, and we'll see what's worth keeping.",
     "language": "English",
     "design_model": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
     "clone_model": "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit"
