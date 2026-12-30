@@ -3,13 +3,15 @@
 An always-on listener for a machine in the room. It hears you talk, transcribes
 the words on that machine (nothing leaves it but text), and sends each thought
 to your exocortex, where it becomes a journal card in your voice. Say
-**"hey exo, …"** and it's recorded as a command instead, and the ear answers
-out loud.
+**"hey exo, …"** and it's recorded as a command instead. The Keeper answers
+your entries out loud in a voice of its own, made on this machine; the ear
+itself speaks only in soft sounds.
 
 Pieces: `ear.py` (the loop), `segmenter.py` (when speech starts and stops),
 `draft.py` (when an entry is done), `wake.py` (the "hey exo" test), `window.py`
 and `window.html` (the live page), `popup.py` (that page full screen, popping
-up when you talk). The server side is `routes/ear.py`.
+up when you talk), `sounds.py` (the ear's chimes), and `voice/` (the Keeper's
+voice, in its own venv). The server side is `routes/ear.py`.
 
 ## Install on the listening machine (a Mac)
 
@@ -61,10 +63,15 @@ about twenty seconds after things settle. It comes up without taking the
 keyboard from whatever you're typing in; **click into it** to type there.
 It shows on every desktop and over apps in full screen.
 
-- **The background** is softly tinted with the ear's state (blue while it
-  hears you, teal while an entry is open, magenta while the Keeper thinks,
-  green when sent, amber when saved quietly). The cards stay plain. Same
-  colours as the bulb.
+- **The background** lights up with the ear's state, strongly enough to see
+  from bed: a steady glow from the top edge while it listens, a stronger
+  blue one while it hears you, teal while an entry is open, magenta while
+  the Keeper thinks, green when sent, amber when saved quietly. It fades,
+  never flashes. The cards stay plain. Same colours as the bulb.
+- **A soft wave** behind the cards follows whoever is talking: your voice
+  while you speak, the Keeper's while it answers, a still line between.
+  With "reduce motion" on (System Settings > Accessibility > Display) it is
+  off.
 - **The words** appear one at a time in the middle of the screen and slide
   left as you speak, and the same for what the Keeper says back. While you
   talk these come from a small, fast model and can be rough; at each pause
@@ -76,10 +83,12 @@ It shows on every desktop and over apps in full screen.
   waits. **Send it** sends exactly what's in the box. The local log keeps
   what was actually heard as well, under `spoken`.
 - **The Keeper's reply** is shown in full under the entry.
-- **Read replies aloud: on/off** — off, the reply plays on screen only and
-  the ear keeps listening (it's only deaf while it talks). It stays as you
-  left it after a restart. `--speech-rate 200` changes how fast the voice
-  speaks, and the words on screen keep the same pace.
+- **Read replies aloud: on/off** — off, the reply plays on screen only, the
+  sounds are quiet too, and the ear keeps listening (it's only deaf while
+  the Keeper talks). It stays as you left it after a restart. The words on
+  screen always keep the voice's pace.
+- **The ear's own words** ("Nothing to send.", "Saved. The Keeper is
+  busy…") show under the state line, with a sound, instead of being said.
 - **Hide** or **Esc** puts the window away for the rest of that entry
   (Cmd-W does too). **Pause** stops recording.
 
@@ -91,6 +100,60 @@ this off.
 Words in the box appear a stretch at a time, at each pause: the proper
 transcript needs a finished stretch of speech. The sliding words come sooner.
 
+## The Keeper's voice
+
+The Keeper reads its replies in a voice of its own, designed from a
+description (low, warm, unhurried, a soft lilt; the words are in
+`voice/voices.json`) and made on this Mac by an open model, Qwen3-TTS,
+through `mlx-audio`. Nothing is sent anywhere. It needs an Apple-silicon
+Mac and lives in its own venv, because it needs a newer Python than the
+ear's. From `tools/ear`, one line at a time:
+
+```
+sh voice/setup.sh
+voice/venv/bin/python3 voice/check.py
+voice/venv/bin/python3 voice/design.py
+./venv/bin/python3 ear.py --install
+```
+
+1. **setup** makes `voice/venv` (with `uv`; if it isn't installed, it prints
+   the one line that installs it).
+2. **check** prints the chip, memory and Python and times one sentence:
+   designed, then cloned. The models download the first time (a few GB).
+   If a sentence takes more than a few seconds to clone, the voice will lag.
+3. **design** makes four voices from the description, plays each, and asks
+   which to keep (r makes four more). On a Mac with 8 GB it warns first:
+   stop the ear for this step (`./venv/bin/python3 ear.py --uninstall`).
+   The one you keep is saved as `~/.local/share/exo-ear/voice/keeper.wav`;
+   every reply is cloned from it, so the voice stays the same. Run design
+   again any time to replace it.
+4. **reinstall** and the ear starts the voice server beside itself
+   (`ear.log` says `keeper voice: started …`).
+
+If the voice can't answer (not set up, still loading, slower than 12
+seconds, or it fails), the reply is read by the Mac voice instead and the log
+says why. `--keeper-voice Daniel` picks that Mac voice; `--voice-timeout 20`
+waits longer; `--no-neural-voice` turns the designed voice off.
+
+## Sounds
+
+The ear has no voice of its own. It makes small, quiet sounds, made on the
+Mac the first time (nothing downloaded):
+
+- a **listening chime** when it's working and ready: when it starts, when
+  you resume it from a pause, and after a reply finishes (never twice
+  within ten seconds);
+- a **blip** when it starts hearing you;
+- a **thinking chime**, once, when an entry goes to the Keeper;
+- a **done sound**: a falling pair when sent, a single low note when saved
+  quietly;
+- a **notice tap** when there's something to read on the screen, or the
+  server can't be reached.
+
+The "Read replies aloud" switch silences them too; `--no-sounds` turns
+them off for good. Only one thing is still said in the Mac voice: "the
+microphone isn't allowed", because nothing else would reach you then.
+
 ## Always running
 
 ```
@@ -100,7 +163,7 @@ transcript needs a finished stretch of speech. The sliding words come sooner.
 builds a small app, `~/Applications/The Ear.app`, and a macOS launch agent
 (`~/Library/LaunchAgents/org.exocortex.ear.plist`) that opens it at login and
 again if it ever stops; nothing to keep open. Any other options you pass
-(`--voice`, `--light`, `--device`) are kept. What it is doing is in
+(`--voice`, `--light`, `--device`, `--no-sounds`, `--keeper-voice`) are kept. What it is doing is in
 `~/.local/share/exo-ear/ear.log`. `ear.py --uninstall` stops it and removes
 both.
 
@@ -152,20 +215,23 @@ Talk with whatever pauses you like; they don't cut the entry. It ends one of
 two ways:
 
 - **You say "send it"** (or "that's it", "save it", "done" on its own). The
-  entry is sent to the Keeper's open session, the light goes magenta while
-  the Keeper thinks, then green, and the Keeper's reply is spoken. You can
-  keep talking while it thinks. The reply is kept in the journal as the
-  Keeper's card under yours. The ear is deaf while it talks, so its own voice
-  never ends up in your journal. If the Keeper isn't awake or is mid-turn,
-  the ear says so and the entry is still saved.
+  entry is sent to the Keeper's open session, the thinking chime plays and
+  the light goes magenta while the Keeper thinks, then green, and the
+  Keeper's reply is spoken in its voice. You can keep talking while it
+  thinks. The reply is kept in the journal as the Keeper's card under
+  yours. The ear is deaf while the Keeper talks, so that voice never ends
+  up in your journal. If the Keeper isn't awake or is mid-turn, the notice
+  tap plays, the screen says so, and the entry is still saved.
 - **A minute goes by.** The entry is saved without a word and the light goes
   amber. `--draft-timeout 90` changes the minute; `--close-phrase "that'll do"`
   adds a phrase of your own.
 
 The light is soft teal while an entry is open and waiting.
 
-`--voice Ava` picks the Mac voice it answers in (`say -v '?'` lists them;
-better ones download in System Settings under Accessibility, Spoken Content).
+`--voice Ava` picks the Mac voice for the microphone warning, and for the
+Keeper when its own voice can't answer, unless `--keeper-voice` names
+another (`say -v '?'` lists them; better ones download in System Settings
+under Accessibility, Spoken Content).
 
 ## Pausing
 
@@ -176,6 +242,7 @@ resume. Useful for calls and visitors.
 
 A line starting with "hey exo" (Whisper also hears "hey echo", "okay X.O.")
 is sent as a command and recorded with the tag `exo-command` too. Commands go
-to the ear bot, which today only acknowledges them; the router that sends
+to the ear bot, which today only acknowledges them (the sent sound plays and
+its answer shows on the screen); the router that sends
 them on (trigger words first, a model for the rest) is the next step, in
 `routes/ear.py` `_route` and `_answer_command`.

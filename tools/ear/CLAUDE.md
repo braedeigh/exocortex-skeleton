@@ -12,8 +12,10 @@ block, notes describe the code as it is now, names are whole words.
 `README.md` beside this file is the user-facing guide. Read the top block of
 each file before editing it. When explaining, use plain words, keep Terminal
 instructions to **short single lines** (long pasted commands break), and
-keep the screen gentle: nothing that flashes or moves fast; the colour tint
-is meant to be faint.
+keep the screen gentle: nothing that flashes or moves fast. The state tint
+is meant to be **readable from across the room** (she checks it from bed):
+a clear steady glow for listening, a stronger one for hearing, always a
+1.5 s fade, never a flash. The background wave stays faint and slow.
 
 ## How it runs on this Mac
 
@@ -24,12 +26,16 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
           └ Contents/Resources/launch.sh     (exports EXO_EAR_URL / EXO_EAR_SECRET, execs ↓)
               └ venv/bin/python3 ear.py …    (the listener; stdout+stderr → ear.log)
                   ├ window.py               (page server on http://127.0.0.1:8765/?k=<key>)
-                  └ popup.py <page url>     (second process: the full-screen window, pywebview)
+                  ├ popup.py <page url>     (second process: the full-screen window, pywebview)
+                  └ voice/venv/bin/python3 voice/serve.py   (third process, only once the voice is
+                                             set up and designed: the Keeper's voice on 127.0.0.1:8766)
 ```
 
-- State folder: `~/.local/share/exo-ear/` — `ear.log` (everything both
+- State folder: `~/.local/share/exo-ear/` — `ear.log` (everything all three
   processes print), `heard.jsonl`, `spool.jsonl`, `paused`, `quiet`,
-  `window_key`, `ear.pid`, `lifx.json`.
+  `window_key`, `ear.pid`, `lifx.json`, `sounds/` (the cue wavs),
+  `voice/keeper.wav` + `keeper.json` (the designed voice) and
+  `voice/replies/` (the last ten minutes of spoken replies).
 - Reinstall / update: `git pull` then `./venv/bin/python3 ear.py --install`
   (a bare `--install` reuses the installed url, secret and options).
   Stop for good: `./venv/bin/python3 ear.py --uninstall`.
@@ -40,6 +46,31 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 - The venv python here was 3.9 (Apple's command line tools). Code must keep
   working on 3.9: every file has `from __future__ import annotations`; don't
   use `match`, `X | Y` outside annotations, or other 3.10+ syntax at runtime.
+
+## Voices and sounds
+
+- **Only the Keeper has a voice.** `Ear.speak(..., speaker="keeper")` (only
+  `await_reply`'s real reply) renders through `Voice`: POST to `serve.py`
+  with `--voice-timeout` (12 s), else `say -o <file>.wav`, else plain `say`.
+  Each fallback logs `keeper voice: … using the Mac voice instead` and why.
+  The sound plays with `afplay`; `self.speaking` is that process, so the ear
+  is deaf only while it plays. The page gets `words_per_minute` from the
+  sound's real length and `levels` (its loudness shape, 20 a second).
+- **The voice venv is separate** (`voice/venv`, Python 3.12 via `uv`,
+  `sh voice/setup.sh`). `ear.py` never imports it; it starts `serve.py` as a
+  subprocess (pid logged, stopped at exit, and `serve.py` exits when its
+  parent changes, like the pop-up). The mlx calls are all in
+  `voice/engine.py`; argument names were read from mlx-audio 0.6.13.
+- **The ear speaks in sounds** (`sounds.py`, `Cues` in ear.py, played on the
+  light's state changes): listening chime (startup, after resume, after a
+  reply ends; ≥10 s apart), blip (hearing), thinking (once per wait), sent,
+  saved, notice. A cue never sets `self.speaking`. Its own lines go to the
+  page as `speaking` with `speaker: "ear"`, `aloud: false`. Only the
+  microphone warning is still spoken with `say`. The Read-aloud switch,
+  `--no-speak` and `--no-sounds` silence the cues.
+- **Her voice level** goes to the page as a named `event: level` about ten
+  times a second while she talks, through a newest-only slot per page
+  (`window.Watcher`), never the picture queue, and never in `/state`.
 
 ## What the pop-up should do
 
