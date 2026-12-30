@@ -144,6 +144,9 @@ def _card_dict(row, note_on=None, now=None):
         "id": row["id"],
         "who": row["who"],
         "ts": row["said_at"],
+        # How far to trust the time: 'exact', 'about' (placed from an old
+        # hand-written page) or 'none' (only the date is known).
+        "clock": journaldb.clock_of(row["door"]),
         "reply_to": row["reply_to"],
         # The card this one is a later note on, or None.
         "note_on": note_on,

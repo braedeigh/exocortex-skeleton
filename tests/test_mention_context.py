@@ -544,3 +544,24 @@ def test_with_the_switch_off_there_is_no_judge_and_both_load(two_sams, judge, mo
     pack = pack_of(send("Sam says hello"))
     assert "fixed the fence" in pack and "no cavities" in pack and "fits more than one" not in pack
     assert judge.prompts == []
+
+
+def test_old_page_cards_show_only_the_time_they_have_and_chat_summaries_never_load(vault):
+    """Cards copied out of the hand-written days before the cards carry only
+    the time the page gave them; the harness's long-chat summary, captured as
+    a card in July, is not her talking and never goes in a pack."""
+    conn = sqlstore.open_db()
+    from journal_seed import seed_card
+    seed_card(conn, "2026-02-01.0000b", "Robin and I signed the lease",
+              said_at="2026-02-01 00:00:00", door="backfill-day")
+    seed_card(conn, "2026-02-02.1016b", "Robin brought the keys over",
+              said_at="2026-02-02 10:16:00", door="backfill-page")
+    seed_card(conn, "2026-03-27.0900b", "This session is being continued from a previous"
+              " conversation that ran out of context. Robin was discussed at length.")
+    conn.commit()
+    conn.close()
+    pack = pack_of(send("Robin is selling the building"))
+    assert "- 2026-02-01 [2026-02-01.0000b] Robin and I signed the lease" in pack
+    assert "- ~2026-02-02 10:16 [2026-02-02.1016b]" in pack
+    assert "- 2026-03-20 09:00 [2026-03-20.0900b]" in pack
+    assert "being continued" not in pack

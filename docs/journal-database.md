@@ -436,3 +436,65 @@ For anyone touching the nightly agents. Everything is in `scripts/thread_tending
   thread gets a session the night a note lands on it.
 - **Label status keeps step.** Each night every thread label takes its thread file's
   status (`journaldb.set_label_status`).
+
+## The days before the cards
+
+The journal became cards on 2026-06-28 (the cutover script turned Jun 28 to Jul 5
+into cards; every card since is born a card). Before that, Feb 27 to Jun 27, each
+day was a hand-written page in `Journal/Daily/`. The owner asked (2026-12-29) for
+those days to come in as cards: *"look at my Claude chat history when available
+and then split them apart into separate cards but keep the source material …
+Then have a fresh session check if they're all correct. Mark them all with
+whatever time is available in there, but many or most will just have the date.
+Have other agents go back and backfill threads."*
+
+**The tool:** `scripts/journal_backfill.py` (its top block walks it). In order:
+
+1. `stage` reads every old page and every Claude Code transcript on the machine
+   and writes what it would make into `<data>/journal_backfill/days/<day>.json`.
+   Nothing touches the database. For each of her `B:` lines on a page:
+   - if a message she typed in a chat says the same thing (the first 60
+     characters agree, or a photo message names the same file), the card takes
+     the message's **exact words and exact time**, door `backfill`, and
+     `session` = the transcript's id;
+   - otherwise it keeps the page's words (Keeper's `[[links]]` unwrapped),
+     placed **about** then by the page's clock marks and its order, door
+     `backfill-page`; with no clock mark or earlier timed line, **the date only**,
+     door `backfill-day` (the time part of `said_at` is an order counter).
+   - Messages from **journaling chats** the page never kept become cards too, at
+     their exact time, flagged `not-on-page` (her answer: "Yes, all of them"). A
+     chat is journaling when ≥ 2 and ≥ 30 % of its messages are page lines.
+   - The Keeper's `K:` lines and its italic asides stay on the pages (her answer:
+     "Leave them on the pages"). Slash commands, harness text and the long-chat
+     summaries are not her talking and never become cards. A pasted file's
+     marker is replaced by the pasted text when the file is still in the uploads
+     archive.
+2. **A fresh session checks every day:** `show <day>` puts the page's lines
+   beside the cards; `drop` / `body` / `time` fix one; `ok <day> --by <name>`
+   marks it checked. Editing a day un-checks it.
+3. `load --checked` inserts checked days, one transaction per day, with
+   `saved_at` = now, so every copied card still has its 24 hours to be corrected
+   once it lands. A loaded day is never re-staged.
+
+**What a card knows about its time** is read from its door by
+`journaldb.clock_of`: `exact` · `about` · `none`. The API sends it as `clock` on
+every card (`routes/cards.py`, `cardsearch.py`, `routes/threads.py`), the app
+shows `~2:15 PM` or no time at all (`frontend/src/features/journal/cardClock.ts`),
+and the agents' readers say `about …` / `(date only)` (`scripts/journal_cards.py`,
+`tools/mention_context.py`).
+
+**The pages stay the source.** A day holding any `backfill…` card, live or
+deleted, is never re-rendered, never removed when its last card goes, and never
+reported as drifted (`stream.page_is_source`). The journal tab keeps showing those
+days as their hand-written pages (they are before `CARDS_CUTOVER`); the cards show
+in search, thread pages, the name packs and the nightly filing.
+
+**Measured at staging (2026-12-29):** chats on this machine begin 2026-05-10, so
+Feb 27 to May 9 come from the pages alone. 118 days, 3,944 cards: 1,700 exact,
+1,093 about, 1,151 date only; 408 from chats the pages didn't keep. Time zone:
+card times are the machine's local time (America/Chicago), checked against the
+cutover cards: the chat stamp −5 h matches to the second.
+
+**Threads come after.** Once a day is loaded, `scripts/thread_tending.py <day>`
+files it the way the nightly run files yesterday. Nothing files old days by
+itself: the nightly run only ever tends yesterday.

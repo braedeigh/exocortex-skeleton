@@ -4,6 +4,7 @@
  * match the backend responses exactly; never rename/change a field here
  * without a corresponding backend change.
  */
+import type { CardClock } from './cardClock';
 
 export interface JournalDay {
   date: string;
@@ -22,6 +23,8 @@ export interface Card {
   who: CardWho;
   /** "YYYY-MM-DD HH:MM:SS" — always sliced as a string, never Date-parsed. */
   ts: string;
+  /** How far to trust `ts`'s time of day (cardClock.ts). Absent = exact. */
+  clock?: CardClock;
   reply_to?: string | null;
   tags: string[];
   /** "line" | "context" | "ref" | "" */
@@ -303,6 +306,8 @@ export interface ThreadJournalCardEntry {
   date: string;
   /** "YYYY-MM-DD HH:MM:SS" — sliced as a string, never Date-parsed. */
   ts: string;
+  /** How far to trust `ts`'s time of day (cardClock.ts). Absent = exact. */
+  clock?: CardClock;
   who: CardWho;
   text: string;
   /** The parent card's id, or null — a card whose reply_to matches another
@@ -430,6 +435,8 @@ export interface SearchHit {
   id: string;
   day: string;
   ts: string | null;
+  /** How far to trust `ts`'s time of day (cardClock.ts). Absent = exact. */
+  clock?: CardClock;
   who: CardWho;
   kind: string | null;
   tags: string[];

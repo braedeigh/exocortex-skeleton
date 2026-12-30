@@ -13,7 +13,11 @@ so the agent starts its reply already holding the history, without searching.
 
 **How much.** The newest `MENTION_CONTEXT_CARDS` cards (20) about them that
 the session does not already have, however far back that reaches. Only her own
-cards (`who = 'B'`).
+cards (`who = 'B'`), and never the summary the harness writes when a chat runs
+long (a few were captured as cards in July). Reaching back past the cutover
+means cards copied out of the old hand-written days
+(`scripts/journal_backfill.py`): their time shows with a `~` when it is
+approximate and as the date alone when only the date is known.
 
 **Nothing twice.** Every session has a record of the cards it has been handed
 (`loadrecord.py`): the Keeper's boot package puts its cards there at the wake,
@@ -111,6 +115,9 @@ if str(SKELETON) not in sys.path:
 import config as app_config  # noqa: E402
 import loadrecord  # noqa: E402
 import store  # noqa: E402
+
+sys.path.insert(0, str(SKELETON / "tools" / "stream"))
+import journaldb  # noqa: E402
 
 # Everything one run prints stays under this many characters — see "The size
 # limit" in the block above.
@@ -305,6 +312,10 @@ def find_mentions(text, names):
 
 # --- The history, from the database ------------------------------------------
 
+# How a long chat's harness-written summary begins (see matching_cards).
+_COMPACTION_SUMMARY = "This session is being continued from a previous conversation"
+
+
 def _read_only_connection():
     """Open the database so nothing can be written through it — the same
     `mode=ro` + `query_only` pair routes/pond.py uses."""
@@ -339,8 +350,11 @@ def matching_cards(conn, entry):
                 " WHERE l.slug = ? AND cl.removed_at IS NULL")
     tagged = {row[0] for row in conn.execute(labelled, (entry["slug"],))}
 
-    sql = ("SELECT c.id, c.said_at AS ts, c.body FROM cards c"
+    # Not her words: the summary the harness writes when a chat runs long was
+    # captured as a card a few times in July, and is skipped here.
+    sql = ("SELECT c.id, c.said_at AS ts, c.body, c.door FROM cards c"
            " WHERE c.who = 'B' AND c.deleted_at IS NULL"
+           f" AND c.body NOT LIKE '{_COMPACTION_SUMMARY}%'"
            f" AND (c.id IN ({labelled})"
            + ("   OR c.id IN (SELECT card_id FROM cards_fts WHERE cards_fts MATCH ?)"
               if text_terms else "") +
@@ -402,6 +416,16 @@ def _one_line(body, length):
     return flat if len(flat) <= length else flat[:length].rstrip() + "…"
 
 
+def _when(card):
+    """A card's time as far as it is known: `2026-05-16 12:11`, `~2026-05-03 10:16`
+    for a time placed from an old page, or the date alone (journaldb.clock_of)."""
+    stamp = card["ts"] or card["id"]
+    clock = journaldb.clock_of(card["door"] if "door" in card.keys() else None)
+    if clock == "none":
+        return stamp[:10]
+    return ("~" if clock == "about" else "") + stamp[:16]
+
+
 def _span(cards):
     """The days a run of cards covers: `2026-09-03 to 2026-10-02`."""
     first, last = cards[0]["id"][:10], cards[-1]["id"][:10]
@@ -441,7 +465,7 @@ def render_section(entry, cards, room, sheet=None):
         return (top, []) if sheet and len(top) <= room else None
     while cards:
         for length in CARD_LENGTHS:
-            lines = [f"- {(card['ts'] or card['id'])[:16]} [{card['id']}] "
+            lines = [f"- {_when(card)} [{card['id']}] "
                      f"{_one_line(card['body'], length)}" for card in cards]
             head = f"{len(cards)} of her cards, {_span(cards)}, oldest first:"
             text = top + "\n" + head + "\n" + "\n".join(lines)
@@ -455,10 +479,11 @@ PACK_HEADER = (
     "[Context on mention — loaded by the app, not typed by the owner.]\n"
     "Her message names the people or threads below for the first time in this"
     " session, so the app pulled her own journal cards about them from the"
-    " database: the newest ones you have not already been given. Cards in your"
-    " boot package, in an earlier pack, or made from what she typed in this chat"
-    " are left out, so a pack can reach well into the past. Each name loads once"
-    " per session. A card ending in … was cut"
+    " database: the newest ones you have not already been given (your boot"
+    " package, earlier packs and this chat are left out), so a pack can reach"
+    " well into the past. Each name loads once"
+    " per session. A ~ time is approximate; a date alone means no known time."
+    " A card ending in … was cut"
     " short: its full text is in the card pool under the id in brackets. A"
     " person's section may open with their fact sheet, a short dated summary"
     " written by a night helper; where it and a card disagree, trust the card."

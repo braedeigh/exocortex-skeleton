@@ -39,6 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import journalcards  # noqa: E402
+from tools.stream.journaldb import clock_of  # noqa: E402
 import sqlstore  # noqa: E402
 
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -54,9 +55,18 @@ def _as_json(card):
     return out
 
 
+def _when(card):
+    """The card's time as far as it is known: exact, `about …` for one placed
+    from an old hand-written page, or `date only` (journaldb.clock_of)."""
+    clock = clock_of(card.get("door"))
+    if clock == "none":
+        return f"{card['said_at'][:10]} (date only)"
+    return f"about {card['said_at']}" if clock == "about" else card["said_at"]
+
+
 def _as_text(card):
     """A header line, then the words."""
-    head = [card["id"], card["who"], card["said_at"]]
+    head = [card["id"], card["who"], _when(card)]
     if card.get("tags"):
         head.append("tags: " + ", ".join(card["tags"]))
     if "weight" in card:

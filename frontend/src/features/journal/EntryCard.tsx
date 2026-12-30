@@ -30,6 +30,7 @@ import { EditHistorySheet } from './EditHistorySheet';
 import { splitPhotos } from './photoRefs';
 import { marksToHtml, stripMarks } from './searchMarks';
 import { insertAtCursor, timestampMarker } from './timestampInsert';
+import { cardClock } from './cardClock';
 import type { Card } from './types';
 import styles from './EntryCard.module.css';
 
@@ -84,7 +85,6 @@ export interface EntryCardProps {
   onOpenCard?: (date: string, id: string) => void;
 }
 
-/** "8:46 AM" from "YYYY-MM-DD HH:MM:SS" — string ops only, no Date/timezone games. */
 /** "Sep 24" from an `edited` stamp ("YYYY-MM-DD HH:MM:SS") — display only. */
 function formatEditedDay(stamp: string): string {
   const date = new Date(`${stamp.slice(0, 10)}T12:00:00`);
@@ -110,13 +110,6 @@ function lockLine(locksAt: string, today: string | null | undefined): string {
   return `locks at ${cardClock(locksAt)} ${when}`;
 }
 
-function cardClock(ts: string): string {
-  const h = parseInt(ts.slice(11, 13), 10);
-  const m = ts.slice(14, 16);
-  if (Number.isNaN(h)) return '';
-  const h12 = h % 12 || 12;
-  return `${h12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
-}
 
 const MONTH_ABBR = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -302,7 +295,9 @@ export function EntryCard({
         <span className={`${styles.who} ${whoClass}`} title={card.who === 'S' ? 'System reminder' : undefined}>
           {card.who}
         </span>
-        <span className={styles.time}>{cardClock(card.ts)}</span>
+        {/* The time as far as it is known: "~" for one placed from an old
+            page, nothing for a card that only knows its date. */}
+        <span className={styles.time}>{cardClock(card.ts, card.clock)}</span>
         {/* The entry was changed after it was written: say when, and open
             what it used to say. The time above stays the original one. */}
         {card.edited ? (
