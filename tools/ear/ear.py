@@ -24,7 +24,11 @@ nothing in the Flask app imports this. It touches
   reply_stream.py  the player that starts the Keeper's reply while the rest of
                  it is still being made
   voice/hear.py  the hearing: a server on this machine that turns speech into
-                 words, a few times a second while she talks
+                 words, a few times a second while she talks. On a machine
+                 that can't run it (Linux, a Mac without the voice venv) the
+                 ear sends its sound to the exocortex instead, which hears it
+                 with the Mac's Parakeet when that Mac is awake, else its own
+                 (routes/ear.py /api/ear/hearing)
   voice/         the Keeper's own designed voice: its own venv (Python 3.11+),
                  and serve.py, a server on this machine started beside the
                  listener, that turns a reply into a wav (see voice/*.py)
@@ -399,6 +403,7 @@ class FastTranscriber:
         self._whisper = None
         self.url = url                # set by start_hearing; None means Whisper
         self.timeout = timeout
+        self.headers: dict = {}       # the secret, when the hearing is the exocortex's
 
     def ask(self, samples) -> str:
         """Parakeet's words for these samples (-1..1); raises if it can't."""
@@ -409,7 +414,7 @@ class FastTranscriber:
             pass
         sound = sounds.pcm16(samples)
         request = urllib.request.Request(self.url + "/hear", data=sound, method="POST",
-                                         headers={"Content-Type": "application/octet-stream"})
+                                         headers={"Content-Type": "application/octet-stream", **self.headers})
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
             return str(json.loads(response.read().decode()).get("text") or "")
 
@@ -427,7 +432,8 @@ class FastTranscriber:
 
     def ready(self) -> bool:
         try:
-            with urllib.request.urlopen(self.url + "/health", timeout=2.0) as response:
+            request = urllib.request.Request(self.url + "/health", headers=self.headers)
+            with urllib.request.urlopen(request, timeout=5.0) as response:
                 return bool(json.loads(response.read().decode()).get("ready"))
         except Exception:
             return False
@@ -1836,14 +1842,46 @@ def _report_voice_exit(process):
     print(f"keeper voice: the voice server stopped (exit code {code}); replies use the Mac voice now", flush=True)
 
 
+def start_server_hearing(ear: "Ear", args, wants_live: bool):
+    """Hear through the exocortex's /api/ear/hearing door (see start_hearing).
+
+    The timeout is long because the server's own model may still be loading
+    the first time it's asked (the Mac's is already warm). The live words
+    come once a second, not four times, because when the Mac is asleep the
+    server's processor does them, and it is much slower than the Mac's
+    graphics chip."""
+    ear.transcriber.url = args.url.rstrip("/") + "/api/ear/hearing"
+    ear.transcriber.headers = {"X-Ear-Secret": args.secret}
+    ear.transcriber.timeout = 60.0
+    print("hearing: through the exocortex (the Mac's Parakeet when it is awake, else the server's)"
+          + ("" if ear.transcriber.ready() else "; it isn't ready yet, Whisper until it is"), flush=True)
+    if wants_live:
+        ear.live = LiveWords(LiveHearing(ear.transcriber), ear._show_live, every=1.0, eager=True)
+    return None
+
+
 def start_hearing(ear: "Ear", args, wait_seconds: float = 20.0):
     """Start Parakeet (voice/hear.py) and have the ear hear with it, both for
     the words as she talks and the final ones. Where it can't run — no voice
     venv, `--hearing whisper`, or still not ready after `wait_seconds` — the
-    ear hears with Whisper, as it does later on if Parakeet ever stops."""
+    ear hears with Whisper, as it does later on if Parakeet ever stops.
+
+    Where Parakeet can't run here but the ear is connected to the exocortex
+    (`--hearing server`, or `parakeet` with no voice venv), the ear hears
+    with the exocortex's door instead: it sends each stretch there, and the
+    server uses the listening Mac's Parakeet when that Mac is awake and its
+    ear is running, otherwise its own. Whisper stays the backup for any
+    stretch the server can't answer."""
     python = VOICE_DIR / "venv" / "bin" / "python3"
     wants_live = getattr(args, "live_words", False)
-    if getattr(args, "hearing", "parakeet") == "parakeet" and python.exists():
+    hearing = getattr(args, "hearing", "parakeet")
+    can_reach_server = bool(getattr(args, "url", "") and getattr(args, "secret", "")) and not getattr(args, "dry_run", False)
+    if hearing == "server" or (hearing == "parakeet" and not python.exists() and can_reach_server):
+        if can_reach_server:
+            return start_server_hearing(ear, args, wants_live)
+        print("hearing: --hearing server needs --url and --secret; using Whisper", flush=True)
+        hearing = "whisper"
+    if hearing == "parakeet" and python.exists():
         port = getattr(args, "hearing_port", 8767)
         process = subprocess.Popen([str(python), str(VOICE_DIR / "hear.py"), "--port", str(port)])
         atexit.register(process.terminate)
@@ -2331,8 +2369,9 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="listen and print only; no server")
     parser.add_argument("--model", default=os.environ.get("EXO_EAR_MODEL", "small"),
                         help="the backup whisper model: tiny, base, small (default), medium")
-    parser.add_argument("--hearing", choices=("parakeet", "whisper"), default=os.environ.get("EXO_EAR_HEARING", "parakeet"),
-                        help="what turns speech into words: parakeet (default; needs the voice venv) or whisper")
+    parser.add_argument("--hearing", choices=("parakeet", "server", "whisper"), default=os.environ.get("EXO_EAR_HEARING", "parakeet"),
+                        help="what turns speech into words: parakeet (default; on this machine with the voice venv, "
+                             "else through the exocortex), server (always through the exocortex), or whisper")
     parser.add_argument("--hearing-port", type=int, default=int(os.environ.get("EXO_EAR_HEARING_PORT", 8767)),
                         help="the port Parakeet uses, this machine only (default 8767)")
     parser.add_argument("--language", default="en")

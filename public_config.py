@@ -263,6 +263,10 @@ _SHELL_PATHS = (
     "/api/ear/heard",
     "/api/ear/reply",
     "/api/ear/delete",
+    # Its hearing door: a room ear that can't run Parakeet itself (on Linux)
+    # sends sound here, secret in the X-Ear-Secret header.
+    "/api/ear/hearing/health",
+    "/api/ear/hearing/hear",
     # The terrain-mirror door (routes/terrain_mirror.py): the private box
     # POSTs its freshly built map here every few seconds, with no session
     # cookie, authenticated by a shared secret checked inside the route. Only

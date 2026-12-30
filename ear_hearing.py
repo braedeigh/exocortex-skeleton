@@ -1,10 +1,18 @@
-"""Turn a stretch of the phone's sound into words, on this machine.
+"""Turn a stretch of the phone's sound into words: on the listening Mac when
+it's awake, else on this machine.
 
 routes/ear_phone.py calls hear() with the sound the phone sent. The words are
 made by scripts/hearing_server.py, a separate process that holds the speech
 model, so the model is loaded once (not in every web worker) and stays warm
 between stretches. This file finds that server, starts it when it isn't
-running, and waits for it to be ready. It touches
+running, and waits for it to be ready.
+
+Before any of that, each stretch is offered to the listening Mac
+(mac_hearing.py): when the Mac is awake and its ear is running, its own
+Parakeet hears it, much faster, and this machine's model is never loaded.
+It touches
+
+  mac_hearing.py                the Mac first; None from it means "hear here"
 
   config.py                     EAR_HEARING_PORT (where the server listens)
   scripts/hearing_server.py     the server itself; its output goes to
@@ -22,6 +30,7 @@ import urllib.request
 from pathlib import Path
 
 import config
+import mac_hearing
 
 ROOT = Path(__file__).resolve().parent
 LOG_PATH = Path("/var/tmp/exo-hearing.log")
@@ -66,7 +75,10 @@ def _start():
 
 
 def ready() -> bool:
-    """Whether a stretch sent now would be heard without waiting for a start."""
+    """Whether a stretch sent now would be heard without waiting for a start:
+    the Mac can hear, or this machine's model is loaded."""
+    if mac_hearing.mac_can_hear():
+        return True
     health = _health()
     return bool(health and health.get("ready"))
 
@@ -74,14 +86,23 @@ def ready() -> bool:
 def warm():
     """Start the server if it isn't running, without waiting for it — the
     phone page calls this when it opens, so the model is loading while she
-    gets ready to talk."""
+    gets ready to talk. Not when the Mac can hear: then nothing here is
+    needed."""
+    if mac_hearing.mac_can_hear():
+        return
     if _health() is None:
         _start()
 
 
 def hear(sound: bytes) -> str:
     """The words in `sound` (16-bit samples, 16,000 a second). Starts the
-    server when it isn't running and waits while it loads the model."""
+    server when it isn't running and waits while it loads the model.
+
+    The Mac is asked first; only when it can't answer is this machine's
+    server used (and started, if it must be)."""
+    words = mac_hearing.hear_on_mac(sound)
+    if words is not None:
+        return words
     deadline = time.monotonic() + START_WAIT_SECONDS
     started = False
     while True:
