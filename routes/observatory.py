@@ -1498,8 +1498,11 @@ def _deliver_lines(conv_id, log_path, rows, conv_journals, after_step=None):
                 journaled = bool(terminal._capture_journal(r["text"], r["text"]))
             elif conv_journals and not slash:
                 terminal._note_off_record(r["text"])
+            # Her words, written as hers, with the mailbox row they came
+            # in: `mail_id` is how a waiting door (the ear's reply poll,
+            # routes/ear.py) finds the reply to this very message.
             line = {"type": "user", "text": r["text"], "ts": _now(),
-                    "journaled": journaled}
+                    "journaled": journaled, "mail_id": r.get("id")}
             if not r["record"]:
                 line["off_record"] = True
             arrived = _arrival(r, after_step)
