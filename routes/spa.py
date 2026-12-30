@@ -195,6 +195,8 @@ def register(app):
     @app.route("/food")
     @app.route("/food/<path:rest>")
     @app.route("/housing")
+    # The home's lights (features/home, routes/home.py).
+    @app.route("/home")
     @app.route("/people")
     @app.route("/travel")
     # Native standalone pages (ported from their Flask templates):

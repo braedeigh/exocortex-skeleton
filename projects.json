@@ -462,18 +462,24 @@
     },
     "life": {
       "name": "Life",
-      "what": "The rest of the owner's world: things owned and to buy, archivals, car, housing, travel, places and contacts.",
-      "modules": [],
+      "what": "The rest of the owner's world: things owned and to buy, archivals, car, housing, travel, places and contacts. Plus the home itself: its smart lights, the light page, and the house fairy's hands.",
+      "modules": [
+        "home.py"
+      ],
       "routes": [
         "inventory.py",
         "archivals.py",
-        "places.py"
+        "places.py",
+        "home.py"
       ],
       "frontend": [
-        "inventory"
+        "inventory",
+        "home"
       ],
       "tools": [],
-      "scripts": [],
+      "scripts": [
+        "house.py"
+      ],
       "tables": [],
       "collections": [
         "active_inventory",
@@ -511,6 +517,7 @@
         "swarm_helper.py",
         "helper_chat.py",
         "room_helper.py",
+        "spark_session.py",
         "project_rooms.py",
         "watches.py",
         "linear_feed.py",
@@ -573,6 +580,7 @@
         "freeze_swarm.py",
         "helper_watch.py",
         "helper_rule.py",
+        "spark_open.py",
         "linear_feed.py",
         "spinoff_brief.py",
         "import_spinoff_briefs.py"
