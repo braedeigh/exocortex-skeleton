@@ -14,7 +14,7 @@ microphone; it transcribes locally and sends only text. This module touches
                            Parakeet when it's awake (mac_hearing.py), else
                            this machine's
 
-Four doors:
+The doors:
   POST /api/ear/heard   {secret, text, kind (note|command|house|spark), closed_by, heard_at, device}
                         -> {ok, id, reply} or {ok, id, pending: {conv, offset}}
   GET  /api/ear/setup   (logged in) the url and secret to paste into the
@@ -49,6 +49,9 @@ takes longer than a request should wait:
                         -> {ok: true, deleted: [...]} — take an entry back out
                         of the journal from the listening page, the Keeper's
                         answer to it along with it
+  POST /api/ear/notices {secret}
+                        -> {ok, notices: [...]} — every session waiting on
+                        her (notices.py), for the ear's popup, chime and read-out
 
 and two for a room ear that can't hear for itself (on Linux), with the
 secret in an X-Ear-Secret header because the body is sound, not JSON:
@@ -619,6 +622,18 @@ def register(app):
             return jsonify({"text": ear_hearing.hear(sound)})
         except ear_hearing.HearingError as exc:
             return jsonify({"error": str(exc)}), 503
+
+    @app.route("/api/ear/notices", methods=["POST"])
+    def ear_notices():
+        # What is waiting on her right now (notices.py): sessions with
+        # questions, a sudo password, a file to edit or a command to approve.
+        # The ear asks every half minute, and that poll is the watcher. Same
+        # secret as the heard door.
+        data = request.get_json(silent=True) or {}
+        if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
+            return jsonify({"error": "forbidden"}), 403
+        import notices
+        return jsonify({"ok": True, "notices": notices.waiting()})
 
     @app.route("/api/ear/setup")
     def ear_setup():

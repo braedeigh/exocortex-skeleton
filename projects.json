@@ -533,6 +533,7 @@
         "continuation.py",
         "sudo_requests.py",
         "file_edits.py",
+        "notices.py",
         "private_views.py",
         "briefstore.py",
         "message_summaries.py"
