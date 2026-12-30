@@ -56,6 +56,10 @@ if _FIRST_PASS:
     # The spinoff start-up logs default to /var/tmp, not to a folder derived
     # from the data dir, so they need pointing into the throwaway tree by name.
     os.environ["EXOCORTEX_SPINOFF_KICKOFF_DIR"] = os.path.join(_TEST_ROOT, "spinoff-kickoffs")
+    # The local meaning model (semantic.py) defaults to a folder in the home
+    # directory. Pointed at an empty folder, no test loads the real model; a
+    # test about meaning puts the fake in tests/meaning_fake.py in its place.
+    os.environ["EXOCORTEX_MEANING_MODEL_DIR"] = os.path.join(_TEST_ROOT, "meaning-models")
 
 # No test runs as an agent session. EXOCORTEX_CONV_ID is set in every
 # Observatory turn, so a suite started from inside one would inherit that

@@ -583,3 +583,109 @@ def test_a_name_that_starts_or_ends_with_punctuation_still_loads(vault):
     # Still whole words: a letter glued to the name is not the name.
     assert mention_context.find_mentions(
         "xAmen (the book)", mention_context.load_names()) == []
+
+
+# --- Matching by meaning (semantic.py, with tests/meaning_fake.py's model) -----
+
+def build_meaning_index():
+    from scripts import meaning_index
+    conn = sqlstore.open_db()
+    try:
+        meaning_index.update_card_vectors(conn)
+        meaning_index.build_label_vectors(conn)
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def meaning(vault, monkeypatch):
+    """The fake meaning model in place, a thread called by a busy ordinary word
+    ("Job": in many cards, rarely tagged), and three threads about wanting and
+    getting things, so a sentence about getting a job sits nearer them."""
+    from meaning_fake import install
+    install(monkeypatch)
+    (vault / "Threads" / "job-search.md").write_text(
+        "---\nname: Job\naliases: [career spiral]\n---\n\n## What it is\nMade up.\n")
+    conn = sqlstore.open_db()
+    add_card(conn, "2026-01-10.0900b", "software job applications software resume",
+             tags=["job-search"])
+    add_card(conn, "2026-01-11.0900b", "sent the software resume for a job", tags=["job-search"])
+    for minute in range(10, 30):
+        add_card(conn, f"2026-02-03.09{minute}b", f"his job at the bakery, shift {minute}")
+    for slug, words in (("wishes", "wants to get a dog"), ("errands", "wants to get groceries"),
+                        ("gifts", "wants to get a present")):
+        (vault / "Threads" / f"{slug}.md").write_text(f"# {slug.title()}\n\n## What it is\nMade up.\n")
+        add_card(conn, f"2026-03-0{len(slug) % 9}.1{len(slug)}00b", words, tags=[slug])
+    conn.commit()
+    conn.close()
+    build_meaning_index()
+    monkeypatch.setattr(config, "MENTION_MEANING_THRESHOLD", 0.99)
+    return vault
+
+
+def test_a_busy_word_loads_its_thread_only_when_the_message_means_it(meaning, monkeypatch):
+    assert send("he wants to get a job") is None
+    assert [(row[0], row[1], row[2]) for row in loads()] == [("job-search", "job", "held back")]
+    # Held back is not loaded: the thread still loads when she means it.
+    pack = pack_of(send("I need a software job"))
+    assert "Thread: Job" in pack and "software job applications" in pack
+    # A busy word counts by tag alone: the bakery cards only share the word.
+    assert "bakery" not in pack
+    # Its quiet alias still loads it as before, near in meaning or not.
+    monkeypatch.setenv("EXOCORTEX_CONV_ID", "conv-2")
+    assert "Thread: Job" in pack_of(send("he wants to get a job, the career spiral"))
+
+
+def test_meaning_picks_between_two_people_without_the_judge_when_it_is_clear(
+        two_sams, judge, monkeypatch):
+    from meaning_fake import install
+    install(monkeypatch)
+    monkeypatch.setattr(config, "MENTION_MEANING_THRESHOLD", 0.99)
+    build_meaning_index()
+    pack = pack_of(send("Sam says no cavities at the check-up"))
+    assert "no cavities" in pack and "fixed the fence" not in pack
+    assert "judged by meaning as Sam Okafor (people/sam-okafor.md)" in pack
+    assert judge.prompts == []
+    assert sorted((row[0], row[2]) for row in loads()) == [("sam", "judged out"),
+                                                           ("sam-okafor", "loaded")]
+
+
+def test_meaning_hands_an_unclear_shared_name_to_the_judge(two_sams, judge, monkeypatch):
+    from meaning_fake import install
+    install(monkeypatch)
+    monkeypatch.setattr(config, "MENTION_MEANING_THRESHOLD", 0.99)
+    build_meaning_index()
+    judge.reply = "sam"
+    pack = pack_of(send("Sam says hello"))
+    assert len(judge.prompts) == 1
+    assert "judged from the conversation as Sam (people/sam.md)" in pack
+
+
+def test_a_thread_no_word_named_loads_by_meaning_above_the_threshold_only(
+        vault, monkeypatch, data_dir):
+    from meaning_fake import install
+    install(monkeypatch)
+    build_meaning_index()
+    monkeypatch.setattr(config, "MENTION_MEANING_THRESHOLD", 0.99)
+    assert send("boxes everywhere still, again") is None
+    monkeypatch.setattr(config, "MENTION_MEANING_THRESHOLD", 0.8)
+    reply = send("boxes everywhere still")
+    pack = pack_of(reply)
+    assert "## Thread: The Move — file `Threads/the-move.md` — loaded by meaning (similarity" in pack
+    assert "boxes everywhere" in pack and "was not named" in pack
+    (row,) = loads()
+    assert row[0] == "the-move" and row[1] == "~meaning 0.82"
+    line = json.loads((data_dir / "bot_chats" / "conv-1.jsonl").read_text().splitlines()[0])
+    assert line["text"].startswith("loaded: The Move — by meaning 0.82, 1 card")
+    # Once per session, as any load.
+    assert send("boxes everywhere still") is None
+
+
+def test_a_broken_meaning_model_still_loads_by_word(meaning, monkeypatch):
+    import semantic
+
+    def broken(texts):
+        raise RuntimeError("model gone")
+    monkeypatch.setattr(semantic, "_encode", broken)
+    assert "Thread: Job" in pack_of(send("he wants to get a job"))
+    assert "Robin Vale" in pack_of(send("Robin called"))

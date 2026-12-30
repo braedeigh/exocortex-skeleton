@@ -135,7 +135,8 @@
         "cricket_housekeep.sh",
         "make_photo_thumbs.py",
         "meaning_index.py",
-        "meaning_bakeoff.py"
+        "meaning_bakeoff.py",
+        "meaning_replay.py"
       ],
       "tables": [
         "cards",

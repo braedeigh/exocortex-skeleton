@@ -12,8 +12,12 @@ names have one of those problems:
   tagger's verdicts are the evidence: no word list is involved.
 - **shared** — the same name or alias is listed by more than one person file.
 
+Threads get the same test (`busy_thread_terms`): a thread name or alias that
+is in many cards the tagger rarely put the thread on is **busy**.
+
 Two callers use the answer. `tools/mention_context.py` stops loading cards on a
-bare text match for these names. `scripts/thread_tending.py` gives each of them
+bare text match for these names, and loads a thread set off only by a busy word
+just when her message is near the thread in meaning. `scripts/thread_tending.py` gives each of them
 its own nightly check, and tags every other name by plain whole-word matching.
 
 It reads the people files through the app's own person parser
@@ -155,6 +159,31 @@ def classify(conn, people=None, today=None, untagged_counts=False):
         if weak or own_shared:
             risky[person["slug"]] = {"weak": weak, "shared": own_shared}
     return risky
+
+
+def busy_thread_terms(conn, threads, today=None):
+    """Each thread's names and aliases that are busy ordinary words:
+    {slug: [term, ...]}.
+
+    The same test as a person's weak name: the word is in at least
+    WEAK_MIN_HITS settled cards, and the tagger put the thread on fewer than
+    WEAK_MAX_TAGGED_SHARE of them. `threads` is [{slug, terms}]. The thread's
+    own name is tested too: a thread can be called by an ordinary word
+    ("Job"), and the test only catches a name that is mostly used as a plain
+    word. Threads with none are left out. The hook loads a thread set off by
+    one of these only when her message is also near the thread in meaning."""
+    today = today or date.today()
+    before = (today - timedelta(days=SETTLE_DAYS)).isoformat()
+    busy = {}
+    for thread in threads:
+        found = []
+        for term in thread["terms"]:
+            hits, tagged = _tagged_share(conn, thread["slug"], term, before)
+            if hits >= WEAK_MIN_HITS and tagged / hits < WEAK_MAX_TAGGED_SHARE:
+                found.append(term)
+        if found:
+            busy[thread["slug"]] = found
+    return busy
 
 
 # The marks that end a sentence. A capital letter right after one of these (or

@@ -152,13 +152,17 @@ def _state_dir():
 
 # --- The names to listen for -------------------------------------------------
 
+# Changed whenever the cached names gain a field, so an old cache is rebuilt.
+NAMES_SHAPE = "names-3"
+
+
 def _names_signature():
     """A fingerprint of the people and thread folders: how many files, and the
     newest change time. When it differs from the cached one, a file was added,
     removed or edited, and the names are read again. Today's date is part of
     it too: which names are risky is judged from the cards, so it is re-judged
     once a day."""
-    parts = [date.today().isoformat()]
+    parts = [NAMES_SHAPE, date.today().isoformat()]
     for folder in ("people", "Threads"):
         newest, count = 0, 0
         try:
@@ -176,21 +180,28 @@ def _read_names():
     from the vault files through the app's own parsers. `terms` are the words
     that count as a mention: a person's first name, full name and aliases; a
     thread's name and aliases. A person also carries `weak` and `shared`: the
-    terms that can't be trusted as a bare word match (see namerisk.py)."""
+    terms that can't be trusted as a bare word match (see namerisk.py). A
+    thread carries `busy`: its name or aliases that are busy ordinary words,
+    which load it only when her message is near it in meaning."""
     # Imported here, not at the top: these pull in Flask, which costs a third
     # of a second, and the cache below means most runs never need them.
     import namerisk
     from routes import threads
 
     people = namerisk.all_people()
+    threads_by_slug = threads.threads_index()
     try:
         with closing(_read_only_connection()) as conn:
             risky = namerisk.classify(conn, people)
+            busy = namerisk.busy_thread_terms(conn, [
+                {"slug": slug, "terms": _clean_terms([thread["name"]] + list(thread.get("aliases") or []))}
+                for slug, thread in threads_by_slug.items()])
     except sqlite3.Error:
         # No database to judge by: only the shared names can be known.
         shared = namerisk.shared_terms(people)
         risky = {person["slug"]: {"weak": [], "shared": [
             term for term in person["terms"] if term.lower() in shared]} for person in people}
+        busy = {}
     names = []
     for person in people:
         risk = risky.get(person["slug"], {})
@@ -200,12 +211,13 @@ def _read_names():
             "file": person["file"], "terms": person["terms"],
             "weak": risk.get("weak", []), "shared": risk.get("shared", []),
         })
-    for thread in threads.threads_index().values():
+    for thread in threads_by_slug.values():
         terms = [thread["name"]] + list(thread.get("aliases") or [])
         names.append({
             "key": f"thread:{thread['id']}", "kind": "thread",
             "slug": thread["id"], "name": thread["name"],
             "file": thread["file"], "terms": _clean_terms(terms),
+            "busy": busy.get(thread["id"], []),
         })
     return names
 
@@ -280,8 +292,9 @@ def owner_words(prompt):
 
 def _untrusted(entry):
     """The lowercased terms of this entry that a bare text match can't be
-    trusted for: weak ones and shared ones."""
-    return {term.lower() for term in (entry.get("weak") or []) + (entry.get("shared") or [])}
+    trusted for: weak ones, shared ones and a thread's busy words."""
+    return {term.lower() for term in (entry.get("weak") or []) + (entry.get("shared") or [])
+            + (entry.get("busy") or [])}
 
 
 def find_mentions(text, names):
@@ -447,17 +460,20 @@ def newest_sheet(conn, entry):
     return (row[0], row[1]) if row and (row[1] or "").strip() else None
 
 
-def render_section(entry, cards, room, sheet=None):
+def render_section(entry, cards, room, sheet=None, score=None):
     """One person's or thread's section as text that fits in `room`
     characters, or None when even the shortest form won't fit. Returns
     (text, cards shown). The fact sheet, when there is one, sits under the
     header and above the cards and is never cut: it counts inside `room`, and
     the cards are what gives way. Tries shorter and shorter cards first, then
     drops the oldest. A section whose cards all had to go is None (they wait
-    for the next mention), unless there were no cards to begin with."""
+    for the next mention), unless there were no cards to begin with. A thread
+    loaded by meaning (`score`, its similarity) says so in its header."""
     kind = "Person" if entry["kind"] == "person" else "Thread"
     cards = list(cards)
     top = f"## {kind}: {entry['name']} — file `{entry['file']}`"
+    if score is not None:
+        top += f" — loaded by meaning (similarity {score:.2f}), no word of hers named it"
     if sheet:
         top += (f"\nFact sheet, written {(sheet[0] or '')[:10]} (a summary; her cards"
                 f" below are the evidence):\n{sheet[1].strip()}")
@@ -490,6 +506,11 @@ PACK_HEADER = (
     " This is a starting point, not a boundary — read further when the moment"
     " calls for it."
 )
+# Added to the header when a pack holds a thread loaded by meaning.
+MEANING_NOTE = (
+    " A thread marked \"loaded by meaning\" was not named: her message is close"
+    " to it in meaning, so it may be beside the point."
+)
 
 
 def build_pack(mentions, conn, record=None, notes=()):
@@ -507,7 +528,9 @@ def build_pack(mentions, conn, record=None, notes=()):
     sheet and no new cards is 'loaded' with no card ids."""
     record = record if record is not None else {"names": set(), "cards": set(), "texts": set()}
     sections, loaded, results, used_notes = [], [], [], set()
-    room = OUTPUT_BUDGET - len(PACK_HEADER) - 200
+    header = PACK_HEADER + (MEANING_NOTE if any(
+        _meaning_score(matched) is not None for _, matched in mentions) else "")
+    room = OUTPUT_BUDGET - len(header) - 200
     for position, (entry, matched) in enumerate(mentions):
         result = {"entry": entry, "matched": matched, "card_ids": [], "bodies": []}
         results.append(result)
@@ -525,7 +548,8 @@ def build_pack(mentions, conn, record=None, notes=()):
                    if entry["key"] in keys and index not in used_notes]
         lead = "".join(notes[index][1] + "\n" for index in pending)
         share = room // max(1, len(mentions) - position)
-        rendered = (render_section(entry, cards, max(share, SMALLEST_SHARE) - len(lead), sheet)
+        rendered = (render_section(entry, cards, max(share, SMALLEST_SHARE) - len(lead), sheet,
+                                   _meaning_score(matched))
                     if room >= SMALLEST_SHARE else None)
         if rendered is None:
             result["outcome"] = "no room"
@@ -542,11 +566,12 @@ def build_pack(mentions, conn, record=None, notes=()):
                                if mark)
         loaded.append({"key": entry["key"], "kind": entry["kind"], "name": entry["name"],
                        "cards": len(shown), "sheet": bool(sheet),
+                       "meaning": _meaning_score(matched),
                        "first": shown[0]["id"][:10] if shown else None,
                        "last": shown[-1]["id"][:10] if shown else None})
     if not sections:
         return "", loaded, results
-    text = PACK_HEADER + "\n\n" + "\n\n".join(sections)
+    text = header + "\n\n" + "\n\n".join(sections)
     waiting = [result["entry"]["name"] for result in results if result["outcome"] == "no room"]
     if waiting:
         text += ("\n\nAlso named, not loaded for lack of room (they load on their"
@@ -559,10 +584,13 @@ def build_pack(mentions, conn, record=None, notes=()):
 def summary_line(loaded):
     """What the owner is shown: `loaded: Name — 14 cards, 2026-09-03 to 2026-10-02`,
     with "fact sheet, " in front of the count when a sheet came too, and
-    nothing after the dash but "fact sheet" when it came alone."""
+    nothing after the dash but "fact sheet" when it came alone. A thread loaded
+    by meaning starts with "by meaning 0.62, "."""
     parts = []
     for item in loaded:
         pieces = ["fact sheet"] if item.get("sheet") else []
+        if item.get("meaning") is not None:
+            pieces.insert(0, f"by meaning {item['meaning']:.2f}")
         if item["cards"]:
             pieces.append(f"{item['cards']} card" + ("" if item["cards"] == 1 else "s"))
             pieces.append(item["first"] if item["first"] == item["last"]
@@ -725,11 +753,29 @@ def _joined(names):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def decide_shared_names(hook_input, text, groups, have, conn):
+def picked_by_meaning(group, meaning):
+    """The one person in a group her message is clearly nearest in meaning:
+    nearer than every other by at least MENTION_MEANING_MARGIN. None when
+    there is no Meaning, a candidate has no vector, or the margin isn't clear."""
+    if meaning is None:
+        return None
+    scores = [meaning.people.get(entry["slug"]) for entry, _ in group]
+    if any(score is None for score in scores):
+        return None
+    ranked = sorted(zip(scores, range(len(group))), reverse=True)
+    if ranked[0][0] - ranked[1][0] >= app_config.MENTION_MEANING_MARGIN:
+        return group[ranked[0][1]][0]
+    return None
+
+
+def decide_shared_names(hook_input, text, groups, have, conn, meaning=None):
     """Settle each shared-name group. Returns (dropped, notes): `dropped` is
     [(entry, matched)] for people ruled out (not loaded, not put on the record);
     `notes` is [(keys, line)] for build_pack. A group with nobody left to load
-    is skipped without asking."""
+    is skipped without asking.
+
+    Tried in order: a person named in full; then meaning (`meaning`, a Meaning
+    or None), when one person is clearly nearer; then the model judge."""
     dropped, notes = [], []
     for group in groups:
         survivors = [(entry, matched) for entry, matched in group if entry["key"] not in have]
@@ -745,6 +791,9 @@ def decide_shared_names(hook_input, text, groups, have, conn):
         picked = named_in_full(text, group)
         how = f"she named {label(picked)} in full." if picked else None
         if picked is None:
+            picked = picked_by_meaning(group, meaning)
+            how = f"judged by meaning as {label(picked)}." if picked else None
+        if picked is None:
             slug = judge_name(hook_input, text, group, conn)
             picked = next((entry for entry, _ in group if entry["slug"] == slug), None)
             how = f"judged from the conversation as {label(picked)}." if picked else None
@@ -758,6 +807,117 @@ def decide_shared_names(hook_input, text, groups, have, conn):
         notes.append(({picked["key"]}, head + how + f" If that's wrong, it's {files}."))
         dropped += [(entry, matched) for entry, matched in survivors if entry is not picked]
     return dropped, notes
+
+
+# --- Meaning ------------------------------------------------------------------
+
+class Meaning:
+    """How near her message is in meaning to each thread and person, from the
+    meaning index (semantic.py): `threads` is [(slug, similarity)], nearest
+    first; `people` is {slug: similarity}."""
+
+    def __init__(self, threads, people):
+        self.threads = threads
+        self.people = people
+        self._rank = {slug: position + 1 for position, (slug, _) in enumerate(threads)}
+
+    def thread_rank(self, slug):
+        """1 for the nearest thread, 2 for the next…; None for a thread not indexed."""
+        return self._rank.get(slug)
+
+
+def _read_meaning(text):
+    """Her message's Meaning, or None: no model, no index, or any error.
+    Opens its own read-only connection, so it can run on its own thread."""
+    import semantic
+    if not semantic.model_ready():
+        return None
+    with closing(_read_only_connection()) as conn:
+        thread_slugs, thread_table = semantic.label_vectors(conn, "thread")
+        person_slugs, person_table = semantic.label_vectors(conn, "person")
+    if not thread_slugs:
+        return None
+    vector = semantic.embed([text])[0]
+    return Meaning(semantic.nearest(vector, thread_slugs, thread_table),
+                   dict(semantic.nearest(vector, person_slugs, person_table)))
+
+
+def start_meaning(text):
+    """Start working out her message's Meaning on a thread of its own, so the
+    model loads while the names and cards are being read. Returns a function
+    that waits (at most MENTION_MEANING_SECONDS) and gives the Meaning, or
+    None when meaning is off, failed, or was too slow. Never raises."""
+    if not app_config.MENTION_MEANING:
+        return lambda: None
+    import threading
+
+    result = {}
+
+    def work():
+        try:
+            result["meaning"] = _read_meaning(text)
+        except Exception:
+            pass
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+
+    def wait():
+        worker.join(app_config.MENTION_MEANING_SECONDS)
+        return result.get("meaning")
+    return wait
+
+
+def _named_strongly(entry, text):
+    """True when her message names a thread by a word that isn't busy."""
+    busy = {term.lower() for term in entry.get("busy") or []}
+    strong = [term for term in entry["terms"] if term.lower() not in busy]
+    return bool(strong) and bool(_term_pattern(strong).search(text))
+
+
+def held_back_by_meaning(mentions, text, meaning):
+    """The thread mentions that only a busy word set off and that her message
+    is not near in meaning (not among the MENTION_MEANING_RANK nearest
+    threads): [(entry, matched)]. Without a Meaning, none are held back."""
+    if meaning is None:
+        return []
+    held = []
+    for entry, matched in mentions:
+        if entry["kind"] != "thread" or not entry.get("busy"):
+            continue
+        if _named_strongly(entry, text):
+            continue
+        rank = meaning.thread_rank(entry["slug"])
+        if rank is not None and rank > app_config.MENTION_MEANING_RANK:
+            held.append((entry, matched))
+    return held
+
+
+MEANING_MARK = "~meaning"
+
+
+def by_meaning(meaning, names, exclude):
+    """The threads no word named that her message is near enough in meaning to
+    load: at most MENTION_MEANING_MAX, each at or above
+    MENTION_MEANING_THRESHOLD, nearest first, as [(entry, "~meaning 0.62")].
+    `exclude` is the keys already named, held back or loaded."""
+    if meaning is None:
+        return []
+    threads = {entry["slug"]: entry for entry in names if entry["kind"] == "thread"}
+    found = []
+    for slug, score in meaning.threads:
+        if score < app_config.MENTION_MEANING_THRESHOLD or len(found) >= app_config.MENTION_MEANING_MAX:
+            break
+        entry = threads.get(slug)
+        if entry and entry["key"] not in exclude:
+            found.append((entry, f"{MEANING_MARK} {score:.2f}"))
+    return found
+
+
+def _meaning_score(matched):
+    """The similarity in a "~meaning 0.62" mark, or None for a word match."""
+    if not (matched or "").startswith(MEANING_MARK):
+        return None
+    return float(matched[len(MEANING_MARK):])
 
 
 # --- The hook itself ---------------------------------------------------------
@@ -808,6 +968,9 @@ def run(hook_input, terminal=False):
     text = "\n".join(messages)
     if not text:
         return None
+    # Her message's meaning is worked out on the side while the names load;
+    # anything wrong there leaves matching by word, as without it.
+    meaning_of = start_meaning(text)
     # An off-the-record message leaves nothing behind: no fingerprint on the
     # record and no row in the tracker. Its pack still loads.
     private = _off_the_record(hook_input.get("prompt"))
@@ -816,9 +979,19 @@ def run(hook_input, terminal=False):
     record = (loadrecord.read(session_key) if private
               else loadrecord.add(session_key, texts=messages))
     have = record["names"] | preloaded
-    everyone = find_mentions(text, load_names())
+    names = load_names()
+    everyone = find_mentions(text, names)
     mentions = [(entry, matched) for entry, matched in everyone if entry["key"] not in have]
-    if not mentions:
+
+    # Meaning: a thread set off only by a busy word waits unless her message
+    # is near it; threads no word named load when it is near enough.
+    meaning = meaning_of()
+    held = held_back_by_meaning(mentions, text, meaning)
+    held_keys = {entry["key"] for entry, _ in held}
+    mentions = [pair for pair in mentions if pair[0]["key"] not in held_keys]
+    mentions += by_meaning(meaning, names, have | held_keys
+                           | {entry["key"] for entry, _ in everyone})
+    if not mentions and not held:
         return None
 
     with closing(_read_only_connection()) as conn:
@@ -827,7 +1000,7 @@ def run(hook_input, terminal=False):
         dropped, notes = [], []
         if app_config.MENTION_JUDGE:
             dropped, notes = decide_shared_names(
-                hook_input, text, shared_name_groups(everyone), have, conn)
+                hook_input, text, shared_name_groups(everyone), have, conn, meaning)
         ruled_out = {entry["key"] for entry, _ in dropped}
         mentions = [pair for pair in mentions if pair[0]["key"] not in ruled_out]
         pack, loaded, results = build_pack(mentions, conn, record, notes)
@@ -841,6 +1014,10 @@ def run(hook_input, terminal=False):
     if not private:
         for entry, matched in dropped:
             loadrecord.log(session_key, "mention", "judged out", entry=entry, matched=matched)
+        # A thread held back is not put on the record: it can still load
+        # when she names it plainly or talks about it.
+        for entry, matched in held:
+            loadrecord.log(session_key, "mention", "held back", entry=entry, matched=matched)
         for result in results:
             loadrecord.log(session_key, "mention", result["outcome"], entry=result["entry"],
                            matched=result["matched"], card_ids=result["card_ids"],
@@ -871,4 +1048,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
+    # Leave at once, without the interpreter's tidy-up: a meaning worker that
+    # ran out of time may still be inside the model, and tearing the model
+    # down under it could crash the exit and lose the reply printed above.
+    sys.stdout.flush()
+    os._exit(0)

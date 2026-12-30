@@ -460,7 +460,7 @@ MENTION_JUDGE = os.environ.get("EXOCORTEX_MENTION_JUDGE", "1") != "0"
 # numbers come from scripts/meaning_replay.py run over past loads.
 # Prompt: "she wants matching by meaning, run on this machine"
 MENTION_MEANING = os.environ.get("EXOCORTEX_MENTION_MEANING", "1") != "0"
-MENTION_MEANING_THRESHOLD = float(os.environ.get("EXOCORTEX_MENTION_MEANING_THRESHOLD", "0.6"))
+MENTION_MEANING_THRESHOLD = float(os.environ.get("EXOCORTEX_MENTION_MEANING_THRESHOLD", "0.65"))
 MENTION_MEANING_RANK = int(os.environ.get("EXOCORTEX_MENTION_MEANING_RANK", "3"))
 MENTION_MEANING_MARGIN = float(os.environ.get("EXOCORTEX_MENTION_MEANING_MARGIN", "0.05"))
 MENTION_MEANING_MAX = int(os.environ.get("EXOCORTEX_MENTION_MEANING_MAX", "2"))
