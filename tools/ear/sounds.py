@@ -5,7 +5,7 @@ Two jobs:
   the ear's cues    the little sounds the ear makes instead of talking: a
                     listening chime, a blip when it starts hearing you, a
                     thinking chime, a done sound for sent and for saved, and
-                    a notice tap, and an error sound. They are built here from plain sine tones
+                    a notice tap, a waiting chime (a session wants her), and an error sound. They are built here from plain sine tones
                     with a soft start and a slow fade (CUES, make_cue), and
                     written once to ~/.local/share/exo-ear/sounds/. No sound
                     files are downloaded or kept in the repo.
@@ -64,6 +64,10 @@ CUES = {
     # spark: a bright quick rising three, higher than the house's — "you're
     # talking to Spark now".
     "spark":     [(523.3, 0.00, 0.20, 0.14), (659.3, 0.09, 0.20, 0.13), (987.8, 0.18, 0.34, 0.12)],
+    # waiting: a soft low-high pair, quieter than the listening chime —
+    # "a session is waiting on you". Plays at most every five minutes while
+    # something is unheard (ear_notices.Bell).
+    "waiting":   [(440.0, 0.00, 0.30, 0.13), (554.4, 0.16, 0.40, 0.12)],
     # error: three low falling notes — "something is wrong, look at the
     # screen". The one cue meant to be unmistakable, still never loud.
     "error":     [(392.0, 0.00, 0.20, 0.22), (329.6, 0.20, 0.20, 0.22), (261.6, 0.40, 0.32, 0.22)],

@@ -10,6 +10,10 @@ nothing in the Flask app imports this. It touches
   draft.py       holds utterances until the entry is done: "send it" or a
                  minute of quiet (pure, tested)
   wake.py        tells a "hey exo" command from a plain thought (pure, tested)
+  ear_notices.py the sessions waiting on her (the server's /api/ear/notices,
+                 asked every half minute): what she has heard, a soft chime
+                 every five minutes about the rest, and the words that read
+                 them out, in Spark's voice
   modes.py       the conversations the ear can switch into ("hi house", "hey Spark"):
                  who answers, how long it listens after, how it ends (pure)
   window.py      the live page on this machine: the state, the entry being
@@ -116,6 +120,7 @@ from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import draft as drafting  # noqa: E402
+import ear_notices        # noqa: E402
 import mac_window         # noqa: E402
 import modes              # noqa: E402
 import reply_stream       # noqa: E402
@@ -297,6 +302,7 @@ class Sender:
         self.url = url.rstrip("/") + "/api/ear/heard"
         self.reply_url = url.rstrip("/") + "/api/ear/reply"
         self.delete_url = url.rstrip("/") + "/api/ear/delete"
+        self.notices_url = url.rstrip("/") + "/api/ear/notices"
         self.secret = secret
         self.spool = home / "spool.jsonl"
         self.timeout = timeout
@@ -324,6 +330,15 @@ class Sender:
         spooled: nothing should be deleted later, from a queue, once she has
         stopped looking at the list she asked it from."""
         return self._post({"card": card}, url=self.delete_url)
+
+    def notices(self) -> list | None:
+        """The sessions waiting on her (the server's notices.py), or None
+        when the server can't be reached or refused. Never spooled: an old
+        list is worth nothing."""
+        answer = self._post({}, url=self.notices_url)
+        if not isinstance(answer, dict) or not isinstance(answer.get("notices"), list):
+            return None
+        return answer["notices"]
 
     def replay(self) -> int:
         """Push spooled payloads through, stopping at the first failure so
@@ -897,6 +912,10 @@ class Ear:
         self._levels: list = []         # her voice's loudness since the last send to the page
         self._level_open = False
         self._level_sent = 0.0
+        # The sessions waiting on her (ear_notices.py): the newest list the
+        # poll thread fetched (taken up by the loop), and what she has heard.
+        self.bell = ear_notices.Bell(home / "notices_heard.json")
+        self._fresh_notices = None
 
     # --- state the loop asks about ---------------------------------------
 
@@ -1006,6 +1025,96 @@ class Ear:
             return
         if self._cue("listening"):
             self._last_chime = now
+
+    # --- sessions waiting on her ------------------------------------------
+    # The server keeps the list; a thread here asks for it every
+    # NOTICE_POLL_SECONDS (poll_notices) and leaves it for the loop, which
+    # shows it, chimes about what she hasn't heard and reads it out
+    # (mind_notices). ear_notices.py has the rules in plain words.
+
+    NOTICE_POLL_SECONDS = 30.0
+
+    def poll_notices(self, sleep=time.sleep):
+        """Ask the server what is waiting on her, forever (a daemon thread
+        started in listen). A failed ask leaves the last list standing."""
+        said_offline = False
+        while True:
+            found = self.sender.notices() if self.sender else None
+            if found is not None:
+                self._fresh_notices = found
+                said_offline = False
+            elif not said_offline:
+                print("notices: the server didn't answer; keeping the last list", flush=True)
+                said_offline = True
+            sleep(self.NOTICE_POLL_SECONDS)
+
+    def _quiet_for_notices(self, now: float) -> bool:
+        """Nothing is going on that a chime or a read-out would cut into:
+        she isn't talking, no entry is open, nothing is awaited or playing."""
+        idle_lights = {"listening"} | {m.light for m in modes.MODES}
+        return (self.light.state in idle_lights and not self.draft.pending and not self._mode_open
+                and not self.awaiting and not self.is_speaking() and not self.cue_playing(now))
+
+    def mind_notices(self, now: float):
+        """Every frame (the loop calls it after maybe_chime): take up a
+        fresh list, then chime about what she hasn't heard, at most every
+        ear_notices.CHIME_EVERY seconds, or — once a chime has gone
+        unanswered and she has spoken since — read them out as the ear goes
+        back to listening. Neither plays while anything else is going on,
+        and the chime keeps to the Read-aloud switch (cues_allowed)."""
+        fresh, self._fresh_notices = self._fresh_notices, None
+        if fresh is not None:
+            arrived = self.bell.update(fresh)
+            if arrived:
+                print(f"[{_clock()}] notices: {len(arrived)} new — "
+                      + "; ".join(f"{n.get('title')} ({n.get('kind')})" for n in arrived), flush=True)
+            self._show_notices()
+        if self.light.state == "hearing":
+            self.bell.she_spoke()
+            return
+        if not self._quiet_for_notices(now):
+            return
+        if self.bell.read_due():
+            self.read_notices()
+        elif self.bell.chime_due(now) and self.cues_allowed():
+            self._cue("waiting")
+            self.bell.chimed(now)
+
+    def read_notices(self, asked: bool = False):
+        """Read out who is waiting on her, in Spark's voice, and mark it all
+        heard. `asked`: she asked in so many words, so an empty list is
+        said too ("Nothing is waiting")."""
+        waiting = self.bell.unheard() if not asked else self.bell.current
+        if not waiting and not asked:
+            return
+        self.bell.mark_heard()
+        self._show_notices()
+        print(f"[{_clock()}] notices: reading {len(waiting)}", flush=True)
+        # Off the loop, like a reply (await_reply's thread): making the voice
+        # takes a moment, and the loop must keep listening meanwhile.
+        threading.Thread(target=self.speak, args=(ear_notices.words(waiting),),
+                         kwargs={"speaker": "spark"}, daemon=True).start()
+
+    def open_notice(self, payload: dict):
+        """She clicked a notice on the page: open its session in her
+        browser (the chat beside its terrain) and count it heard."""
+        url = str(payload.get("url") or "")
+        if not url.startswith("/") or not self.args.url:
+            return
+        key = payload.get("key")
+        if key:
+            self.bell.mark_heard([key])
+            self._show_notices()
+        address = self.args.url.rstrip("/") + url
+        print(f"[{_clock()}] notices: opening {address}", flush=True)
+        try:
+            webbrowser.open_new(address)
+        except Exception as exc:
+            print(f"notices: couldn't open the browser ({exc})", flush=True)
+
+    def _show_notices(self):
+        if self.window is not None:
+            self.window.set_notices(self.bell.marked())
 
     def idle_state(self) -> str:
         # What the light shows between utterances. The loop sets this on every
@@ -1300,6 +1409,12 @@ class Ear:
         self._show_live("")
 
     def handle_utterance(self, text: str, now: float, samples=None):
+        # "Any notices?" in any mode, the whole utterance only: read who is
+        # waiting on her (ear_notices.ASKS), and nothing goes to the journal.
+        if ear_notices.asks_for_notices(text):
+            print(f"[{_clock()}] notices asked: {text}", flush=True)
+            self._show_live("")
+            return self.read_notices(asked=True)
         heard = wake.parse(text)
         # A mode's wake phrase ("hi house") switches to it; while a mode is
         # on, everything but a "hey exo" command is for it, and its exit
@@ -1749,6 +1864,8 @@ class Ear:
                 paused_flag.unlink(missing_ok=True)
             elif action == "open-window":
                 self.window.ask_to_open()
+            elif action == "open-notice":
+                self.open_notice(payload)
             elif action == "delete":
                 # Off the loop: it is a request to the server, and the loop
                 # must not stop listening while it waits for an answer.
@@ -2400,6 +2517,7 @@ def listen(args):
     start_hearing(ear, args)
     start_voice(ear, args, home)
     if ear.sender:
+        threading.Thread(target=ear.poll_notices, daemon=True).start()
         replayed = ear.sender.replay()
         if replayed:
             print(f"replayed {replayed} spooled transcript(s)", flush=True)
@@ -2472,6 +2590,7 @@ def listen(args):
             ear.hear_level(frame, cutter, now)
             ear.light.set("hearing" if cutter.listening else ear.idle_state())
             ear.maybe_chime(now)
+            ear.mind_notices(now)
             if segment is None:
                 continue
             ear.handle_segment(segment, time.monotonic())

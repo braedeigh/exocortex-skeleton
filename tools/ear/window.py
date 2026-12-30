@@ -9,7 +9,7 @@ popup.py shows it full screen, or the ear opens it in the browser. It touches
 
   ear.py        builds one Window in listen(), tells it about every change
                 (set_state, set_draft, set_live, set_speaking, set_aloud, set_level,
-                set_mode, add_entry, update_entry) and reads what was pressed or typed
+                set_mode, set_notices, add_entry, update_entry) and reads what was pressed or typed
                 in the page from its own `actions` queue
   window.html   the page itself — one file, no build step, read at start
 
@@ -39,6 +39,7 @@ Four doors, all refused without the key in the address:
                     hold                she is in the box: don't save yet
                     pause, resume       stop and start recording
                     aloud-on, aloud-off read replies out loud, or don't
+                    open-notice {key, url}  open a waiting session in her browser
                     The ear gets (action, body) and does it on its own loop.
 
 Prompt that produced this (technical part): "a UI specifically for this ...
@@ -59,7 +60,7 @@ from urllib.parse import parse_qs, urlparse
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window.html"
 ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off", "delete",
-           "open-window")
+           "open-window", "open-notice")
 BODY_LIMIT = 64 * 1024      # an entry is words, not a file
 ENTRIES_SHOWN = 40          # the page is today's talk, not the archive
 KEEPALIVE_SECONDS = 15.0    # a comment line this often keeps an idle stream open
@@ -131,6 +132,10 @@ class Window:
             # a few times a second. A count, not a flag, so two asks in a row
             # are two asks (see Popper.feed).
             "open_window": 0,
+            # The sessions waiting on her (ear_notices.py), each the
+            # server's notice {key, conv, title, kind, about, url} marked
+            # `heard` once she has heard or clicked it.
+            "notices": [],
         }
         self._server = self._bind(port)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
@@ -204,6 +209,10 @@ class Window:
         page says "Talking to the house" so she knows her words aren't
         going to the journal."""
         self._change(lambda picture: picture.update(mode=mode))
+
+    def set_notices(self, notices: list):
+        """The sessions waiting on her, as the ear has them now."""
+        self._change(lambda picture: picture.update(notices=list(notices)))
 
     def set_aloud(self, aloud: bool):
         """The 'Read replies aloud' switch, as the ear has it now."""

@@ -168,6 +168,7 @@ class Popper:
         self._entries_seen = None     # None until the first picture: old entries don't pop it
         self._was_paused = None       # None until the first picture: a pause already on then still counts
         self._opens_seen = None        # None until the first picture: an older ask doesn't open it
+        self._notices_seen = None      # notice keys in the last picture; None until the first
 
     @staticmethod
     def busy(picture: dict, wall: float | None = None) -> bool:
@@ -196,6 +197,12 @@ class Popper:
         newest = max((entry.get("n", 0) for entry in picture.get("entries") or []), default=0)
         arrived = self._entries_seen is not None and newest > self._entries_seen
         self._entries_seen = newest
+        # A session newly waiting on her (a notice she hasn't heard) pops the
+        # window like a new entry, so she sees who it is and can click it.
+        unheard = {n.get("key") for n in picture.get("notices") or [] if not n.get("heard")}
+        if self._notices_seen is not None and unheard - self._notices_seen:
+            arrived = True
+        self._notices_seen = unheard
         # Come up when the ear falls silent, so Resume can be reached. While
         # paused nothing is ever in flight, so nothing below would ever pop the
         # window again — and the Resume button lives on that page. A pause left
