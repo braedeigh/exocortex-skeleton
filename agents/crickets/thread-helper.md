@@ -39,6 +39,8 @@ journal, or the card pool. Everything you need is in the job file and the thread
 ## What to do
 
 1. **Read the thread file** so you know what the thread is and what it already holds.
+   If the charter says the thread is an umbrella that holds no cards, no card belongs:
+   put every untagged candidate in neither list, propose no fact, and say so in the summary.
 2. **Judge every card against this thread.**
    - A card that is clearly about the thread goes in `belongs`, with one plain line
      saying why — it is kept beside the tag, and the owner reads it when she asks "why

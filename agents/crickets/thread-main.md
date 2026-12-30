@@ -35,7 +35,9 @@ card you leave off a thread's list may never be looked at for that thread.
 1. **Threads the day touched.** For each card, ask which threads it is about. Be
    generous: you are choosing candidates, not making the final call. A card may go on
    several threads' lists. Use the charter where there is one; the name and aliases
-   where there isn't. A card that is small talk goes on no list.
+   where there isn't. A card that is small talk goes on no list. **A thread whose
+   charter says it is an umbrella holds no cards:** never list a card for it. Send
+   the card to the thread under it that the card is about.
 2. **Wrong person tags.** For each person tag on a card, ask whether the card
    is really about that person. Report a tag as wrong only when you are sure: the word
    is being used as an ordinary word, or the card is plainly about somebody else.
