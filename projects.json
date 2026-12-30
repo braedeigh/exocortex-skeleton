@@ -518,6 +518,7 @@
         "helper_chat.py",
         "room_helper.py",
         "spark_session.py",
+        "projectlink.py",
         "project_rooms.py",
         "watches.py",
         "linear_feed.py",
@@ -581,6 +582,7 @@
         "helper_watch.py",
         "helper_rule.py",
         "spark_open.py",
+        "project_history.py",
         "linear_feed.py",
         "spinoff_brief.py",
         "import_spinoff_briefs.py"

@@ -53,6 +53,8 @@ CREATE INDEX tags_by_subject ON tags (subject);
 | `note`    | `note:hair_care.md`              | *.md in EXOCORTEX_RESEARCH_DIR     |
 | `file`    | `file:skeleton/routes/health.py` | files.repo + '/' + files.path      |
 | `doc`     | `doc:buy_list#<item id>`         | item inside a docs-blob collection |
+| `session` | `session:2026-12-30.130314`      | sessions.id                        |
+| `build`   | `build:42`                       | build_items.id                     |
 
 Validation at the write door: subject must match `^[a-z]+:.+`; `ns` and `tag`
 must be non-empty slugs (`[a-z0-9][a-z0-9-_.]*`, lowercased on the way in).
@@ -86,6 +88,14 @@ time; `--dry-run` prints per-source counts without writing. Sources:
    `{"rules": [{"repo", "prefix", "tags": [{"ns","tag"}]}]}` — every rule whose
    `prefix` prefixes the path applies (union, not longest-match). The rules
    file is install-specific and lives in the data dir, never in this repo.
+
+6. `projects.json` × `files` and `session_files` → `file:skeleton/<path>` and
+   `session:<id>`, ns=`project` (`projectlink.py`; see
+   [`projects.md`](projects.md)). The one source that is kept exact: each run
+   adds the rows that hold and removes the derived ones that stopped holding.
+   A `build:<id>` row in this namespace is only ever set by hand
+   (`scripts/build_log.py project`): `manual` when the owner chose, `cricket`
+   when an agent did.
 
 ## Wiki-pond — GET /api/wiki/pond (routes/wiki.py)
 

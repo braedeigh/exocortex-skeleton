@@ -144,17 +144,40 @@ def _projects_section():
     Spark sorts a piece of work under when it hands it on."""
     out = ["# The projects", "",
            "The app is cut into these projects. `./venv/bin/python3 scripts/project_map.py <id>`"
-           " prints one in full: its code, pages and tables.", ""]
+           " prints one in full: its code, pages and tables."
+           " `./venv/bin/python3 scripts/project_history.py` answers questions about them from"
+           " the record: `timeline` (what was built when), `sessions --project <id>`,"
+           " `together <path>` (the files that change with a file), `project <id>`.", ""]
     try:
         projects = json.loads((Path(store.BUILD_DIR) / "projects.json")
                               .read_text(encoding="utf-8")).get("projects", {})
     except (OSError, ValueError):
         projects = {}
+    # Beside each project, how much is filed under it: live build items and
+    # the sessions that worked in it (projectlink.py). A failure costs only
+    # the counts.
+    try:
+        import buildlog
+        import projectlink
+        live = {str(item["id"]) for item in buildlog.items()}
+        items = {}
+        for item_id, filed in projectlink.tagged("build").items():
+            if item_id in live:
+                for project_id in filed:
+                    items[project_id] = items.get(project_id, 0) + 1
+        sessions = {}
+        for filed in projectlink.tagged("session").values():
+            for project_id in filed:
+                sessions[project_id] = sessions.get(project_id, 0) + 1
+    except Exception:
+        items, sessions = {}, {}
     for project_id, project in projects.items():
         if isinstance(project, dict):
-            out.append(f"- **{project_id}** ({project.get('name') or project_id}):"
+            size = (f" [{items.get(project_id, 0)} live build items,"
+                    f" {sessions.get(project_id, 0)} sessions so far]" if items or sessions else "")
+            out.append(f"- **{project_id}** ({project.get('name') or project_id}){size}:"
                        f" {project.get('what') or ''}".rstrip())
-    if len(out) == 4:
+    if not projects:
         out.append("(the projects file could not be read)")
     return "\n".join(out) + "\n"
 
@@ -165,13 +188,21 @@ def _build_log_section():
     already there."""
     out = ["# The build log — what is planned and not yet built", "",
            "`./venv/bin/python3 scripts/build_log.py show <id>` prints one in full, with its"
-           " notes; `list --all --search <word>` finds shipped and dropped ones too.", ""]
+           " notes; `list --all --search <word>` finds shipped and dropped ones too;"
+           " `list --project <id>` prints one project's. The project each item is filed"
+           " under is in round brackets. When you file an item, add `--project <id>`"
+           " (and `--by-owner` when she named the project herself).", ""]
     try:
         import buildlog
+        import projectlink
         found = buildlog.items()
+        filed = projectlink.tagged("build")
     except Exception as error:
         return "\n".join(out + [f"(the build log could not be read: {error})"]) + "\n"
+    # Each item with the projects it is filed under, in round brackets;
+    # `build_log.py list --project <id>` prints one project's items.
     out += [f"- #{item['id']} [{item['status']}] {item.get('raised_on') or 'undated'}"
+            f" ({', '.join(filed.get(str(item['id']), [])) or 'no project yet'})"
             f" — {item['title']}" for item in found] or ["(nothing live)"]
     return "\n".join(out) + "\n"
 

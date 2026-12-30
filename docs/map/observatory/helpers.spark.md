@@ -13,7 +13,7 @@ links:
   - reads data.mail: It reads the messages Spark sent, to list what it handed on.
   - calls swarms.mail: It passes the owner's words to a session as a message.
   - calls spinoffs.door: It starts a new session when no session is on the work.
-fingerprint: 56b1e4b3e83e
+fingerprint: 7b28b03e7474
 written: 2026-12-30
 ---
 

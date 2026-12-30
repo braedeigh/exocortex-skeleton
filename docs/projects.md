@@ -44,6 +44,38 @@ packaged. The projects are separate from the life *fronts* (`fronts.json`) and t
 Observatory's session *domains* (`exo_domains.json`); whether domains should become
 projects is an open question.
 
+## Which project a piece of work belongs to
+
+`projectlink.py` turns the list into answers about work, kept as rows in the
+`tags` table under the namespace `project` (see
+[`tags-architecture.md`](tags-architecture.md)):
+
+- **A file** is looked up in `projects.json`. A test file is filed with the
+  code it tests. Shared files (docs, the frontend shell, config) belong to no
+  project.
+- **A session** is filed by the files it edited: each project holding at least
+  30% of them, at most two. A session that edited nothing is filed by what it
+  read. No model reads its words. Measured on the record before building: of
+  the 380 past sessions that edited app code, files gave one clear project
+  for 291, a mix for 42, and nothing for 47 that touched only shared files.
+- **A build-log item** is filed by hand: `build_log.py add --project <id>`, or
+  `build_log.py project <id> <project>`. Looking it up from the sessions and
+  commits its notes name was tried and filed about one live item in five
+  wrongly, so it is not done.
+
+`scripts/backfill_tags.py` refreshes the file and session rows every hour,
+adding what holds and removing what stopped holding. A project given by hand
+is never changed by it.
+
+`scripts/project_history.py` reads the result: `timeline` (work per project,
+month by month), `sessions --project <id>`, `together <path>` (the files
+that change in the same commits as a file), `project <id>`.
+
+The 12 projects are broad: "workshop" alone holds about a third of all
+sessions. The finer units are the Map's boxes (`docs/map/`, see
+[`codemap.md`](codemap.md)), which name their source files too; filing work
+under a box as well as a project is not built.
+
 ## Apps
 
 Projects are grouped into **apps** — Journal, Observatory, Finances, Inventory, and

@@ -109,10 +109,11 @@ _GIT_BRANCH = re.compile(
 # (routes/spinoff.py go_by_word).
 # build_log.py writes, but only a build-log row: an item, a note under one, a
 # change of status (buildlog.py). Nothing there is ever deleted.
+# project_history.py and project_map.py only read: what belongs to which project.
 _SCRIPTS = re.compile(
     r"^\S*python3? (?:\S*/)?scripts/"
     r"(peers|exo_query|request_input|spinoff_brief|spinoff_open|room_moves|helper_watch"
-    r"|helper_rule|linear_feed|plan_go|build_log)\.py\b")
+    r"|helper_rule|linear_feed|plan_go|build_log|project_history|project_map)\.py\b")
 _BRIEF_SCRIPT = re.compile(r"^\S*python3? (?:\S*/)?scripts/spinoff_brief\.py\b")
 
 # Pointing a script at a data dir is fine: `EXOCORTEX_DATA_DIR=/x ./venv/...`.

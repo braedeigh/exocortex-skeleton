@@ -43,6 +43,13 @@ source 1, journal cards, is retired — see above):
                          is install-specific data (EXOCORTEX_DATA_DIR), never
                          checked into this repo.
 
+  6. projects.json x files, session_files -> file:skeleton/<path>,
+                         session:<id>  ns = project. Worked out
+                         in projectlink.py, and the one source here that is
+                         kept exact: each run adds the rows that hold and
+                         removes the derived ones that stopped holding. Not
+                         counted in --dry-run.
+
 Every ns/tag is slug-validated with the exact rule routes/tags.py's write door
 enforces (`_clean_slug`: lowercase, then `^[a-z0-9][a-z0-9\\-_.]*$`) — a value
 that fails is skipped and counted, never allowed to crash the run, and every
@@ -249,6 +256,16 @@ def run(dry_run):
                     if cur.rowcount and cur.rowcount > 0:
                         n += 1
                 inserted_by_source[c.name] = n
+            # Bring the project rows up to now (projectlink.py): which project
+            # each file and session belongs to. Unlike the sources
+            # above these are REPLACED, not only added to — a session's project
+            # changes as it works, so the derived rows that stopped being true
+            # are taken away in the same transaction.
+            import projectlink
+            added, removed = projectlink.refresh(conn)
+            inserted_by_source["projects"] = added
+            if removed:
+                print(f"\nremoved {removed} project row(s) that no longer hold")
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
