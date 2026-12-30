@@ -11,7 +11,7 @@ owner's own close, and it wins wherever it differs from the steps below.**
    folder). Capture is automatic — the app, the hook and the reconciler already minted the
    owner's messages as `B` cards and rendered them into the view, so don't re-transcribe.
    Just confirm it looks complete, mint any missing `K` cards for questions the owner
-   answered (`record --who K`, then set the answering card's `reply_to`), and transcribe
+   answered (`record --who K`, then `link <answering card> <K card> --kind answers`), and transcribe
    any shared screenshots into their card's body (not the day file). Then re-render the
    day with the engine's `render --day <today>`. Never hand-edit the rendered day view
    directly — edit the card, then render. (`S` cards are system reminders the app sent;
