@@ -452,28 +452,36 @@ def test_a_fairy_can_send_the_ear_back_to_journaling_by_understanding_her(client
     assert ear_route.LEAVE_MARKER in ear_route.HOUSE_FRAME
 
 
-def test_while_spark_works_the_reply_door_says_what_it_is_doing_in_plain_words(client, tmp_path, monkeypatch):
-    import sqlstore
-    conv, _log, _drained = _spark_chat(tmp_path, monkeypatch)
+def test_while_spark_works_the_reply_door_shows_its_steps_outputs_and_edits(client, tmp_path, monkeypatch):
+    conv, log, _drained = _spark_chat(tmp_path, monkeypatch)
+    with log.open("a") as fh:     # a step from before she spoke: not part of this wait
+        fh.write(json.dumps({"type": "assistant", "message": {"id": "m0", "content": [
+            {"type": "tool_use", "id": "old", "name": "Read", "input": {"file_path": "/old/thing.py"}}]}}) + "\n")
     pending = client.post("/api/ear/heard", json={"secret": ear_route._secret(), "text": "check the ear page",
                                                   "kind": "spark", "closed_by": "command"}).get_json()["pending"]
-    conn = sqlstore.open_db()
-    def step(tool_id, at, name, target, done=True, parent=None):
-        conn.execute("INSERT INTO tool_calls (tool_use_id, source, conv, at, day, hour, name, target, result_at,"
-                     " parent_tool_use_id) VALUES (?, 'test', ?, ?, '2026-12-30', 16, ?, ?, ?, ?)",
-                     (tool_id, conv, at, name, target, at if done else None, parent))
-    step("before", "2000-01-01T00:00:00.000", "Read", "/old/thing.py")       # before she spoke: not hers
-    step("a", "2999-01-01T00:00:01.000", "Read", "/opt/exocortex/skeleton/tools/ear/window.html")
-    step("b", "2999-01-01T00:00:02.000", "Grep", "drawKeeper in /opt/x/window.html")
-    step("sub", "2999-01-01T00:00:02.500", "Read", "/deep/inside/a/helper.py", parent="b")
-    step("c", "2999-01-01T00:00:03.000", "Bash", "./venv/bin/python3 scripts/peers.py send 2026 \"…\"", done=False)
-    conn.commit(); conn.close()
+    def call(tool_id, name, given):
+        return {"type": "assistant", "message": {"id": "m-" + tool_id, "content": [
+            {"type": "tool_use", "id": tool_id, "name": name, "input": given}]}}
+    def result(tool_id, text, error=False):
+        return {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": tool_id, "content": text, "is_error": error}]}}
+    with log.open("a") as fh:
+        for line in (call("a", "Read", {"file_path": "/opt/x/tools/ear/window.html"}),
+                     result("a", "<!doctype html>\n<html>\n<head>\n<title>The ear</title>"),
+                     call("b", "Edit", {"file_path": "/opt/x/window.html", "old_string": "font-size: 14px;",
+                                        "new_string": "font-size: 16px;\ncolor: green;"}),
+                     result("b", "The file was updated."),
+                     call("c", "Bash", {"command": "./venv/bin/python3 scripts/peers.py send 2026 \"hi\""})):
+            fh.write(json.dumps(line) + "\n")
     body = client.post("/api/ear/reply", json={"secret": ear_route._secret(), **pending}).get_json()
-    assert body == {"done": False, "steps": [
-        {"words": "Reading window.html", "done": True},
-        {"words": "Searching for drawKeeper", "done": True},
-        {"words": "Messaging a session", "done": False},
-    ]}
+    assert body["done"] is False
+    read, edit, message = body["steps"]
+    assert (read["words"], read["done"], read["output"]) == (
+        "Reading window.html", True, ["<!doctype html>", "<html>", "<head>"]), "a peek at the output, three lines"
+    assert edit["words"] == "Editing window.html" and edit["diff"] == [
+        {"sign": "-", "text": "font-size: 14px;"}, {"sign": "+", "text": "font-size: 16px;"},
+        {"sign": "+", "text": "color: green;"}]
+    assert (message["words"], message["done"]) == ("Messaging a session", False), "still running"
 
 
 def test_empty_text_is_refused_unless_it_is_a_bare_wake_word(client):

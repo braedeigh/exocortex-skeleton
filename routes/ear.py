@@ -524,15 +524,20 @@ def receive(data: dict, device) -> tuple:
 # ---------------------------------------------------------------------------
 # What a fairy is doing while she waits: its newest steps, in plain words.
 # ---------------------------------------------------------------------------
-# The ear's window shows them as a rolling line under "Spark is on it…", the
-# way Claude Code shows each tool call as it happens. They come from the
-# tool_calls table (every tool call every session makes, written while the
-# turn runs, the same calls the Observatory's activity pane shows), read on
-# each reply poll since the entry was sent. Prompt: "some kind of rolling
-# movement of what Spark is doing, kind of like how Claude Code does, where
-# you get to see that it's accessing files or loading something".
+# The ear's window shows them as a small rolling window, the way Claude Code
+# shows each tool call as it happens: what it is, a peek at its output, and
+# for an edit the lines taken out and put in. They come from the session's
+# own chat log, read from where the entry went in (`offset`), through
+# activityfeed.py — the same parser the Observatory's activity pane uses —
+# on each reply poll. Prompts: "some kind of rolling movement of what Spark
+# is doing, kind of like how Claude Code does"; "cutesy and pretty, with the
+# added and subtracted code things that Claude Code does, and with all the
+# tool calls and outputs".
 
-STEPS_SHOWN = 3
+STEPS_SHOWN = 8               # the newest this many steps travel with each poll
+OUTPUT_LINES = 3              # how much of a step's output is shown
+DIFF_LINES = 6                # how many removed / added lines an edit shows, each
+_ACTIVITY_WINDOW = 256 * 1024 # at most this much of the log is read per poll
 
 
 def _now_ms() -> str:
@@ -577,23 +582,64 @@ def step_words(name: str, target: str) -> str:
     return _short(name, 32)
 
 
-def working_steps(conv_id: str, since: str) -> list:
-    """The newest STEPS_SHOWN steps the session has taken since `since`,
-    oldest first, each {"words", "done"}. Empty if the table can't be read:
-    this is a nicety, never a reason the reply poll fails."""
+def _lines(text, limit: int) -> list:
+    lines = [line.rstrip() for line in str(text or "").splitlines() if line.strip()]
+    return [_short(line, 90) for line in lines[:limit]]
+
+
+def _diff(name: str, raw_input) -> list:
+    """An edit's change as [{"sign": "-"|"+", "text"}]: the lines it takes
+    out, then the lines it puts in (a new file: its first lines, all "+").
+    Empty for anything else, or when the input was cut and can't be read."""
     try:
-        import sqlstore
-        conn = sqlstore.open_db()
-        try:
-            rows = conn.execute(
-                "SELECT name, target, result_at FROM tool_calls WHERE conv = ? AND at >= ?"
-                " AND parent_tool_use_id IS NULL ORDER BY at DESC LIMIT ?",
-                (conv_id, since, STEPS_SHOWN)).fetchall()
-        finally:
-            conn.close()
+        given = json.loads(raw_input) if raw_input else {}
+    except ValueError:
+        return []
+    if not isinstance(given, dict):
+        return []
+    if name in ("Edit", "MultiEdit"):
+        edits = given.get("edits") if name == "MultiEdit" else [given]
+        old = "\n".join(str(e.get("old_string") or "") for e in edits or [] if isinstance(e, dict))
+        new = "\n".join(str(e.get("new_string") or "") for e in edits or [] if isinstance(e, dict))
+        return ([{"sign": "-", "text": line} for line in _lines(old, DIFF_LINES)]
+                + [{"sign": "+", "text": line} for line in _lines(new, DIFF_LINES)])
+    if name == "Write":
+        return [{"sign": "+", "text": line} for line in _lines(given.get("content"), DIFF_LINES)]
+    return []
+
+
+def working_steps(conv_id: str, offset) -> list:
+    """The newest STEPS_SHOWN steps the session has taken since byte
+    `offset` of its chat log, oldest first, each {"words", "done", "error",
+    "output": [first lines], "diff": [...]}. Only its own steps, not a
+    helper's inside them. Empty if the log can't be read: this is a nicety,
+    never a reason the reply poll fails."""
+    try:
+        import activityfeed
+        from routes import observatory
+        events, _start, _next, _clipped = activityfeed.read_since(
+            observatory._chats_dir() / f"{conv_id}.jsonl", max(0, int(offset or 0)), _ACTIVITY_WINDOW)
     except Exception:
         return []
-    return [{"words": step_words(name, target), "done": bool(result_at)} for name, target, result_at in reversed(rows)]
+    calls, results = [], {}
+    for event in events:
+        if event.get("parent"):
+            continue
+        if event.get("kind") == "call":
+            calls.append(event)
+        elif event.get("kind") == "result":
+            results[event.get("id")] = event
+    steps = []
+    for call in calls[-STEPS_SHOWN:]:
+        result = results.get(call.get("id"))
+        steps.append({
+            "words": step_words(call.get("name"), call.get("target")),
+            "done": result is not None,
+            "error": bool(result and result.get("is_error")),
+            "output": _lines(result.get("output"), OUTPUT_LINES) if result else [],
+            "diff": _diff(call.get("name"), call.get("input")),
+        })
+    return steps
 
 
 def reply(data: dict, device) -> tuple:
@@ -613,7 +659,7 @@ def reply(data: dict, device) -> tuple:
     if words is None:
         waiting = {"done": False}
         if data.get("since"):
-            waiting["steps"] = working_steps(conv_id, str(data["since"]))
+            waiting["steps"] = working_steps(conv_id, data.get("offset") or 0)
         return waiting, 200
     words, leave = _take_leave(words)
     # Keep the Keeper's answer under the entry — never House's or Spark's:
