@@ -464,6 +464,11 @@ MENTION_MEANING_THRESHOLD = float(os.environ.get("EXOCORTEX_MENTION_MEANING_THRE
 MENTION_MEANING_RANK = int(os.environ.get("EXOCORTEX_MENTION_MEANING_RANK", "3"))
 MENTION_MEANING_MARGIN = float(os.environ.get("EXOCORTEX_MENTION_MEANING_MARGIN", "0.05"))
 MENTION_MEANING_MAX = int(os.environ.get("EXOCORTEX_MENTION_MEANING_MAX", "2"))
+# Threads in the vault's older Threads-Retired/ folder are heard by the hook
+# (by word and by meaning) until this many days after the day they were
+# retired; threads in Threads/ are heard whatever their status.
+# Prompt: "Read Threads-Retired/ too … unless they've been retired for over 6 months"
+MENTION_RETIRED_DAYS = int(os.environ.get("EXOCORTEX_MENTION_RETIRED_DAYS", "183"))
 # The longest the hook waits for her message's vector before going on by word.
 MENTION_MEANING_SECONDS = float(os.environ.get("EXOCORTEX_MENTION_MEANING_SECONDS", "3"))
 # Which local model, and the folder its files are kept in (about 90 MB; outside

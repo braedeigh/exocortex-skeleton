@@ -353,6 +353,34 @@ def threads_index():
     return index
 
 
+# The folder older retired threads were moved into, before retiring became a
+# status line in the thread's own file. Nothing in the app lists them; the
+# context-on-mention hook and its meaning index read them (recently_retired).
+RETIRED_DIR = "Threads-Retired"
+# Their files carry the day they were retired as a "**Retired:** 2026-07-12" line.
+_RETIRED_LINE = re.compile(r"^\*\*Retired:\*\*\s*(\d{4}-\d{2}-\d{2})", re.MULTILINE | re.IGNORECASE)
+
+
+def recently_retired(since):
+    """The threads in Threads-Retired/ retired on or after `since` (a
+    YYYY-MM-DD day), keyed by slug like threads_index, each with `retired`
+    set. A file with no retirement day is left out: its age can't be told."""
+    folder = _vault() / RETIRED_DIR
+    index = {}
+    if not folder.exists():
+        return index
+    for path in sorted(folder.glob("*.md")):
+        thread = parse_thread(path)
+        if not thread["retired"]:
+            found = _RETIRED_LINE.search(path.read_text())
+            thread["retired"] = found.group(1) if found else None
+        retired = str(thread["retired"] or "")[:10]
+        if retired and retired >= since:
+            thread["status"] = thread["status"] or "retired"
+            index.setdefault(thread["id"], thread)
+    return index
+
+
 def resolve_thread(query):
     """Find a thread by slug, name, or alias (case-insensitive)."""
     q = (query or "").strip().lower()

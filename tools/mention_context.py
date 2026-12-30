@@ -108,7 +108,9 @@ session's record.
 **Where the names come from.** The database has no table of people or aliases,
 so the names to listen for are read from the vault files, through the same
 parsers the app uses (`routes/entities.py`, `routes/threads.py`), and kept in a
-cache file that is rebuilt whenever a people or thread file changes. The
+cache file that is rebuilt whenever a people or thread file changes. Threads
+are every file in `Threads/`, plus those in the older `Threads-Retired/` folder
+retired within `MENTION_RETIRED_DAYS` (about six months). The
 history itself always comes from the database.
 
 **The size limit.** The harness swaps a hook's output for a "saved to a file"
@@ -192,7 +194,7 @@ def _state_dir():
 # --- The names to listen for -------------------------------------------------
 
 # Changed whenever the cached names gain a field, so an old cache is rebuilt.
-NAMES_SHAPE = "names-3"
+NAMES_SHAPE = "names-4"
 
 
 def _names_signature():
@@ -202,7 +204,7 @@ def _names_signature():
     it too: which names are risky is judged from the cards, so it is re-judged
     once a day."""
     parts = [NAMES_SHAPE, date.today().isoformat()]
-    for folder in ("people", "Threads"):
+    for folder in ("people", "Threads", "Threads-Retired"):
         newest, count = 0, 0
         try:
             for path in (store.CONTENT_DIR / folder).glob("*.md"):
@@ -228,7 +230,7 @@ def _read_names():
     from routes import threads
 
     people = namerisk.all_people()
-    threads_by_slug = threads.threads_index()
+    threads_by_slug = heard_threads()
     try:
         with closing(_read_only_connection()) as conn:
             risky = namerisk.classify(conn, people)
@@ -259,6 +261,17 @@ def _read_names():
             "busy": busy.get(thread["id"], []),
         })
     return names
+
+
+def heard_threads():
+    """The threads the hook listens for, by slug: every file in Threads/, and
+    those in the older Threads-Retired/ folder retired within
+    MENTION_RETIRED_DAYS. (Today's date is in the names cache's fingerprint,
+    so one ages out the day after it passes.)"""
+    from datetime import timedelta
+    from routes import threads
+    since = (date.today() - timedelta(days=app_config.MENTION_RETIRED_DAYS)).isoformat()
+    return {**threads.recently_retired(since), **threads.threads_index()}
 
 
 def _clean_terms(terms):

@@ -13,7 +13,8 @@ heavy part once a night, after thread tending has tagged the day's cards:
 2. **Threads and people.** Each thread's vector is the average of the vectors
    of the cards that wear its label now (a live `card_labels` row — a tag taken
    off no longer counts). A thread with no tagged cards yet is read from its
-   file instead. Retired threads are built like any other. Each person's
+   file instead. Retired threads are built like any other, including those in
+   the older Threads-Retired/ folder retired within about six months. Each person's
    vector is the average of their tagged cards, plus their newest fact sheet
    (`person_sheets`) when they have one. Which labels are threads and which
    are people is read from the vault: a thread file in `Threads/`, a person
@@ -91,10 +92,17 @@ def update_card_vectors(conn, model=None):
 
 
 def _thread_files():
-    """Each thread file's text by slug, for threads that have no tagged cards."""
+    """Each thread file's text by slug, for threads that have no tagged cards.
+    The threads are the ones the hook listens for (`heard_threads` in
+    tools/mention_context.py): all of Threads/, and the Threads-Retired/ ones
+    retired within config.MENTION_RETIRED_DAYS."""
+    from datetime import date, timedelta
+
+    import config
     from routes import threads
+    since = (date.today() - timedelta(days=config.MENTION_RETIRED_DAYS)).isoformat()
     out = {}
-    for slug, thread in threads.threads_index().items():
+    for slug, thread in {**threads.recently_retired(since), **threads.threads_index()}.items():
         words = [thread["name"], ", ".join(thread.get("aliases") or []),
                  thread.get("charter") or ""]
         words += [card["text"] for card in thread.get("cards") or []]

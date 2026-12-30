@@ -689,3 +689,24 @@ def test_a_broken_meaning_model_still_loads_by_word(meaning, monkeypatch):
     monkeypatch.setattr(semantic, "_encode", broken)
     assert "Thread: Job" in pack_of(send("he wants to get a job"))
     assert "Robin Vale" in pack_of(send("Robin called"))
+
+
+def test_an_old_retired_folder_thread_is_heard_for_six_months_after_retiring(vault, monkeypatch):
+    """Threads-Retired/ holds threads retired before retiring was a status line.
+    The hook hears one until MENTION_RETIRED_DAYS after its "**Retired:**" day."""
+    from datetime import date, timedelta
+    (vault / "Threads-Retired").mkdir()
+    recent = (date.today() - timedelta(days=30)).isoformat()
+    old = (date.today() - timedelta(days=200)).isoformat()
+    (vault / "Threads-Retired" / "strep.md").write_text(
+        f"# Strep Throat\n\n**Retired:** {recent} (weekly close)\n\n## Final state\nBetter.\n")
+    (vault / "Threads-Retired" / "old-walk.md").write_text(
+        f"# Walk Verdict\n\n**Retired:** {old} (weekly close)\n\n## Final state\nDone.\n")
+    conn = sqlstore.open_db()
+    add_card(conn, "2026-03-26.0900b", "Strep Throat is back, ugh")
+    add_card(conn, "2026-03-27.0900b", "the Walk Verdict stands")
+    conn.commit()
+    conn.close()
+    pack = pack_of(send("worried the Strep Throat is coming back"))
+    assert "Thread: Strep Throat — file `Threads-Retired/strep.md`" in pack
+    assert send("thinking about the Walk Verdict") is None
