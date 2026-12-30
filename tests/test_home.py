@@ -225,7 +225,7 @@ def test_a_timer_turns_the_light_on_at_its_hour_and_off_after_and_leaves_her_cha
     assert at(17, 0) == ["#1 lamp: on at 10:00 for 7 hours: switched off"]
     assert driver.state(lamp)["power"] is False and at(17, 1) == []
 
-    # The next day it happens again; a day this machine woke too late to
-    # matter is skipped rather than lighting up in the evening.
-    assert at(10, 5, day=31) == ["#1 lamp: on at 10:00 for 7 hours: switched on"]
+    # The next day it happens again, even if this machine was off at ten and
+    # only woke in the afternoon: still inside the on-hours, so it switches on.
+    assert at(15, 40, day=31) == ["#1 lamp: on at 10:00 for 7 hours: switched on"]
     assert house.main(["schedule", "remove", "1"]) == 0 and home.schedules() == {}

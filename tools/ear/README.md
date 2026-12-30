@@ -382,8 +382,9 @@ low rising notes), and the window says **Talking to the house**.
 - Say what you want, with any pauses: "hi house, dim the lamp… and make it
   warm". Then **"send it"**, the same as for an entry. The whole thing goes
   to the house.
-- House answers in a voice of its own. After it finishes, the ear **listens
-  for the house for 20 seconds**: just talk, no need to say "hi house" again,
+- House answers in a voice of its own. Anything you say after "send it" and
+  before House has finished answering goes to the journal, as usual. After it
+  finishes, the ear **listens for the house for 20 seconds**: just talk, no need to say "hi house" again,
   and finish with "send it".
 - Twenty seconds of quiet and it's back to journaling (the listening chime
   plays). **"Thanks house"** or "bye house" goes back at once.

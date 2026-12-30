@@ -760,10 +760,14 @@ def test_hi_house_gathers_words_until_send_it_then_listens_for_more_and_never_to
     assert ear.say.voice == "Moira", "House's Mac voice is its own, not the Keeper's"
     assert ear.look()["speaking"]["speaker"] == "house"
 
-    # While House talks the follow-up hasn't started; once it ends, she can
-    # just talk: no wake phrase, and it is still the house's.
+    # While House talks the follow-up hasn't started, and what she says is
+    # for the journal; once it ends, she can just talk: no wake phrase, and
+    # it is the house's again.
     ear.tick(14.0)
     assert ear.follow_up_until is None
+    ear.handle_utterance("The fish look happy.", now=14.5)
+    assert ear.draft.text == "A thought for the journal first. The fish look happy."
+    assert len(ear.sender.sent) == 1
     ear.say.alive = False
     ear.tick(15.0)
     assert ear.follow_up_until == 35.0 and ear.look()["mode"]["listening_until"]
@@ -781,7 +785,7 @@ def test_hi_house_gathers_words_until_send_it_then_listens_for_more_and_never_to
     ear.tick(50.0)
     assert ear.mode is None and ear.look()["mode"] is None and ear.idle_state() == "drafting"
     ear.handle_utterance("Back to my day.", now=52.0)
-    assert ear.draft.text == "A thought for the journal first. Back to my day."
+    assert ear.draft.text == "A thought for the journal first. The fish look happy. Back to my day."
     assert len(ear.sender.sent) == 2, "the journal entry waits for its own send it"
     entries = [e for e in ear.look()["entries"] if e["kind"] == "house"]
     assert [e["reply"] for e in entries] == ["Dimmed it, and warm.", "The living room's off."]

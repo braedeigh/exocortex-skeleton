@@ -23,7 +23,8 @@ Two more things are kept beside the devices, each its own store:
                    many hours, then off. run_schedules() is asked once a
                    minute (cron runs `scripts/house.py tick`) and acts only
                    at the edges — the switch-on and the switch-off — so a
-                   light she changes by hand in between is left as she put it.
+                   light she changes by hand in between is left as she put it. A switch-on missed while this machine was off
+                   happens late, as long as the on-hours aren't over.
 
 Who uses this:
   routes/home.py     the light page's doors (/api/home/lights)
@@ -49,10 +50,9 @@ from tools.ear import lifx_light
 STORE_NAME = "home_devices"
 SCENES = "home_scenes"
 SCHEDULES = "home_schedules"
-# A switch-on missed while this machine was off still happens late, inside
-# the window; one missed by more than this is skipped (it isn't wanted at
-# midnight). A switch-off is always caught up: a light left on is the worse miss.
-LATE_START_HOURS = 3
+# A switch-on missed while this machine was off still happens, however late,
+# as long as it is still inside the on-hours (the aquarium's day matters more
+# than the hour); a switch-off is always caught up too.
 FADE_MS = 400            # a change eases in over this long unless asked otherwise
 
 # Colour names the fairy (and anyone typing) can use, as hue degrees and
@@ -376,8 +376,7 @@ def run_schedules(now: datetime | None = None) -> list:
             key = start.date().isoformat()
             if start <= now < end and not marks.get(f"on:{key}"):
                 marks[f"on:{key}"] = now.isoformat(timespec="seconds")
-                if now - start <= timedelta(hours=LATE_START_HOURS):
-                    done.append(_switch_on(schedule))
+                done.append(_switch_on(schedule))
             elif now >= end and marks.get(f"on:{key}") and not marks.get(f"off:{key}"):
                 marks[f"off:{key}"] = now.isoformat(timespec="seconds")
                 done.append(_switch_off(schedule))

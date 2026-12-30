@@ -1023,9 +1023,17 @@ class Ear:
         return drafting.Draft(timeout_seconds=self.args.draft_timeout,
                               close_phrases=tuple(self.args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
 
+    def listening_for_mode(self) -> bool:
+        """Whether what she says now is for the mode: while an entry for it
+        is open (woken, not yet sent), and in the follow-up listening after
+        its reply has played. Between "send it" and the end of the reply it
+        isn't: what she says then is a journal thought."""
+        return self.mode is not None and (self._mode_open or self.follow_up_until is not None)
+
     def active_draft(self):
-        """The draft the page shows and edits: the mode's while one is on."""
-        return self.mode_draft if self.mode is not None else self.draft
+        """The draft the page shows and edits: the mode's while she is
+        talking to it."""
+        return self.mode_draft if self.listening_for_mode() else self.draft
 
     def enter_mode(self, mode, now: float):
         """She said a mode's wake phrase. Switching into it plays the house
@@ -1212,7 +1220,9 @@ class Ear:
                 print(f"[{_clock()}] {self.mode.label.lower()}: {text}", flush=True)
                 self._show_live("")
                 return self.leave_mode("she said goodbye")
-            return self.feed_mode(text, now)
+            if self.listening_for_mode():
+                return self.feed_mode(text, now)
+            # Sent, and the reply not yet played out: this one is for the journal.
         if heard.kind == "command":
             print(f"[{_clock()}] command: {heard.text}", flush=True)
             self._show_live("")
@@ -1593,18 +1603,18 @@ class Ear:
             draft = self.active_draft()
             if action in ("edit", "send") and isinstance(payload.get("text"), str):
                 draft.edit(payload["text"], self._seen(payload), now)
-                if self.mode is not None:
+                if draft is self.mode_draft:
                     self._mode_open, self._mode_last = True, now
                 self._show_draft(edit_id=payload.get("id"))
             if action == "send":
                 closed = draft.close_now(now)
-                if closed and self.mode is not None:
+                if closed and draft is self.mode_draft:
                     self.send_mode_entry(closed)
                 elif closed:
                     self.send_entry(closed)
             elif action == "hold":
                 draft.touch(now)
-                if self.mode is not None:
+                if draft is self.mode_draft:
                     self._mode_last = now
                 self._show_draft()
             elif action == "aloud-on":

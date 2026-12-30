@@ -21,7 +21,8 @@ words gather in it, exactly as a journal entry gathers, until a close phrase
 ("send it"); the whole entry is sent; when the reply has finished playing,
 the ear listens `follow_up` seconds for more. Talking then opens a new entry
 for the same mode; quiet that long, or an exit phrase, and the ear is back
-to journaling. An entry left silent past the draft timeout is NOT sent.
+to journaling. Between "send it" and the end of the reply, what she says is
+a journal thought, not the mode's. An entry left silent past the draft timeout is NOT sent.
 
 Another mode (a coding session, say) is one more entry in MODES. Pure text,
 no audio: tests/test_ear.py covers it.
