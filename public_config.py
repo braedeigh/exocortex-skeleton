@@ -266,6 +266,9 @@ _SHELL_PATHS = (
     # What waits on her (notices.py), polled by the ear: no contents of any
     # session beyond titles and one line each, and only behind the secret.
     "/api/ear/notices",
+    # Which page to open on her screen when she asks the ear to show her
+    # something (ear_show.py): page addresses and session titles only.
+    "/api/ear/show",
     # Its hearing door: a room ear that can't run Parakeet itself (on Linux)
     # sends sound here, secret in the X-Ear-Secret header.
     "/api/ear/hearing/health",

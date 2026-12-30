@@ -52,6 +52,10 @@ takes longer than a request should wait:
   POST /api/ear/notices {secret}
                         -> {ok, notices: [...]} — every session waiting on
                         her (notices.py), for the ear's popup, chime and read-out
+  POST /api/ear/show    {secret, text}
+                        -> {ok, what, url, say} — "pull up my coding
+                        sessions": which page of the app to open on her
+                        screen, and a sentence to say (ear_show.py)
 
 and two for a room ear that can't hear for itself (on Linux), with the
 secret in an X-Ear-Secret header because the body is sound, not JSON:
@@ -563,6 +567,18 @@ def delete(data: dict) -> tuple:
     return {"ok": True, "deleted": [card] + answers}, 200
 
 
+def show(data: dict) -> tuple:
+    """What to put on her screen for a spoken request to see something —
+    {text} — as ({ok, what, url, say}, 200). The url is always a page of
+    this app (ear_show.py makes it), never anything from her words but a
+    session id taken from the session index."""
+    text = str(data.get("text") or "").strip()
+    if not text:
+        return {"error": "text required"}, 400
+    import ear_show
+    return {"ok": True, **ear_show.resolve(text)}, 200
+
+
 def register(app):
 
     @app.route("/api/ear/heard", methods=["POST"])
@@ -634,6 +650,17 @@ def register(app):
             return jsonify({"error": "forbidden"}), 403
         import notices
         return jsonify({"ok": True, "notices": notices.waiting()})
+
+    @app.route("/api/ear/show", methods=["POST"])
+    def ear_show_door():
+        # "Pull up my coding sessions": which page to open on her screen, and
+        # what to say. The ear opens it in her browser. Same secret as the
+        # heard door.
+        data = request.get_json(silent=True) or {}
+        if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
+            return jsonify({"error": "forbidden"}), 403
+        answer, status = show(data)
+        return jsonify(answer), status
 
     @app.route("/api/ear/setup")
     def ear_setup():
