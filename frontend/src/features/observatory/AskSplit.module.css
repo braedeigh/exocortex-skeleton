@@ -1,0 +1,31 @@
+/* The split window (/observatory/ask): a session's terrain on the left, its
+   chat on the right, about half each. On a narrow screen only the chat. */
+
+.row {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+
+.terrain,
+.chat {
+  position: relative;
+  flex: 1 1 50%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.terrain {
+  border-right: 1px solid var(--border, rgba(127, 127, 160, 0.3));
+  overflow: hidden;
+}
+
+@media (max-width: 820px) {
+  .terrain {
+    display: none;
+  }
+}

@@ -360,7 +360,10 @@ function useDebounced<T>(value: T, ms: number): T {
   return settled;
 }
 
-export function TerrainPage({ build = null }: { build?: string | null } = {}) {
+// `agent` opens the map on one session, picked out and drawn even when it is
+// idle: the left half of /observatory/ask, where a session waiting on her is
+// shown beside its chat (routes/observatory_.ask.tsx).
+export function TerrainPage({ build = null, agent = null }: { build?: string | null; agent?: string | null } = {}) {
   const navigate = useNavigate();
   const router = useRouter();
   const pageVisible = usePageVisible();
@@ -651,11 +654,13 @@ export function TerrainPage({ build = null }: { build?: string | null } = {}) {
   };
 
   // A build's map opens on every session that touched it, however long ago.
-  const [pool, setPool] = useState<AgentPool>(embed ? 'open' : build ? 'all' : 'active');
+  // A map opened on one agent (`agent`) also opens on every session, so that one
+  // is in the pool however long it has been quiet.
+  const [pool, setPool] = useState<AgentPool>(embed ? 'open' : build || agent ? 'all' : 'active');
   const [section, setSection] = useState<AgentSection>('');
   const [agentWindow, setAgentWindow] = useState<{ from: number; to: number }>({ from: 0, to: 8 });
   const [selected, setSelected] = useState<TerrainNode | null>(null);
-  const [footprintSession, setFootprintSession] = useState<string | null>(null);
+  const [footprintSession, setFootprintSession] = useState<string | null>(agent);
   // The table she has CLICKED, by node id — picked out but not opened. One
   // click picks a table out and lights everything it's joined to (its foreign
   // keys, and the code files that touch it); clicking the picked-out one again
@@ -1192,8 +1197,11 @@ export function TerrainPage({ build = null }: { build?: string | null } = {}) {
     const n = rankedAgents.length;
     const to = Math.min(Math.max(agentWindow.to, 1), Math.max(1, n));
     const from = Math.min(Math.max(agentWindow.from, 0), Math.max(0, to - 1));
-    return new Set(rankedAgents.slice(from, to).map((a) => a.id));
-  }, [agentWindow, rankedAgents, agentsHidden]);
+    const shown = new Set(rankedAgents.slice(from, to).map((a) => a.id));
+    // The agent the map was opened on stays drawn wherever it ranks.
+    if (agent) shown.add(agent);
+    return shown;
+  }, [agentWindow, rankedAgents, agentsHidden, agent]);
 
   /**
    * Which orbs get their title drawn: the shown agents that did something
