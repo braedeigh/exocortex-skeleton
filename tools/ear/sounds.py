@@ -146,10 +146,12 @@ def envelope(path, per_second: int = 20) -> list:
     if width != 2:
         raise ValueError(f"only 16-bit wavs are read here (this one is {8 * width}-bit)")
     values = struct.unpack(f"<{len(data) // 2}h", data)[::channels]
-    step = max(1, int(round(rate / per_second)))
+    # Slice at exact boundaries (a slice can be a fraction of a sample
+    # long), so a sound of N seconds gives N * per_second values.
+    slices = int(math.ceil(len(values) * per_second / float(rate) - 1e-9))
     levels = []
-    for start in range(0, len(values), step):
-        piece = values[start:start + step]
+    for index in range(slices):
+        piece = values[int(index * rate / per_second):int((index + 1) * rate / per_second)] or (0,)
         levels.append(math.sqrt(sum(v * v for v in piece) / len(piece)) / 32768.0)
     loudest = max(levels, default=0.0)
     return [round(level / loudest, 3) if loudest else 0.0 for level in levels]

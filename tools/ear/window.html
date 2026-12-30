@@ -10,11 +10,15 @@
   and edit while speech keeps arriving; the Keeper's latest reply in full;
   and every finished entry with whether it is in the journal yet.
 
-  The whole background is softly tinted with the ear's state colour, which
-  fades over a second and a half; the cards stay neutral. These colours match
-  the bulb in lifx_light.py, so the screen and the light in the room say the
-  same thing. Gentle on purpose: no flashing, and with "reduce motion" set
-  the words appear in place instead of sliding.
+  The whole background is tinted with the ear's state colour, strongly
+  enough to see from across the room (from bed): a clear steady glow from
+  the top edge while it listens, a stronger one while it hears her. It
+  fades over a second and a half; the cards stay neutral. These colours
+  match the bulb in lifx_light.py, so the screen and the light in the room
+  say the same thing. The ear has no voice of its own: its few words
+  ("Nothing to send.") show under the state line, with a sound. Gentle on
+  purpose: no flashing, and with "reduce motion" set the words appear in
+  place instead of sliding.
 
   No build step and no libraries: window.py reads this file and serves it
   as-is. The page keeps one request open to /events and redraws from the
@@ -59,29 +63,43 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; overflow-x: hidden; }
 
-  /* The tint: the state colour, a little of it, mixed into the background.
-     --tint is set on the body from the state; it fades, it never flashes. */
+  /* The tint: the state colour mixed into the whole background, strong
+     enough to read from across the room. --tint and --mix (how much of it)
+     are set on the body from the state (MIX below): listening is a clear
+     steady glow, hearing a stronger one. It fades over 1.5 s; it never
+     flashes. */
   body {
-    --tint: var(--listening);
-    background-color: color-mix(in srgb, var(--tint) 14%, var(--bg));
+    --tint: var(--listening); --mix: 24%; --glow: 0.3;
+    background-color: color-mix(in srgb, var(--tint) var(--mix), var(--bg));
     transition: background-color 1.5s ease;
     color: var(--text); min-height: 100vh;
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 760px; margin: 0 auto; padding: 32px 24px 64px; }
+  main { position: relative; z-index: 1; max-width: 760px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  /* The glow: the state colour again, brightest along the top edge and
+     fading down the screen, so the room sees the state even when the page
+     is too far away to read. A plain fade between states. */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background-color: var(--tint); opacity: var(--glow);
+    -webkit-mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, #000 0%, transparent 100%);
+    mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, #000 0%, transparent 100%);
+    transition: background-color 1.5s ease, opacity 1.5s ease;
+  }
 
   /* The top line: the dot and one word say what the ear is doing. */
   header { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-bottom: 16px; flex-wrap: wrap; }
   .dot {
-    width: 14px; height: 14px; border-radius: 50%; flex: none;
+    width: 22px; height: 22px; border-radius: 50%; flex: none;
     background: var(--now); box-shadow: 0 0 0 6px color-mix(in srgb, var(--now) 22%, transparent);
     transition: background 300ms ease, box-shadow 300ms ease;
   }
   .dot.breathing { animation: breathe 1400ms ease-in-out infinite; }
   @keyframes breathe { 50% { transform: scale(1.35); opacity: 0.75; } }
   .now { flex: 1; min-width: 200px; margin-left: 4px; }
-  .now strong { display: block; font-size: 18px; font-weight: 600; line-height: 1.3; }
+  .now strong { display: block; font-size: 26px; font-weight: 600; line-height: 1.25; }
   .now span { font-size: 14px; color: var(--secondary); }
 
   button {
@@ -95,6 +113,10 @@
   .primary { background: var(--accent); color: var(--on-accent); border: 1px solid transparent; }
   .quiet[aria-pressed="true"] { border-color: var(--accent); }
   [hidden] { display: none !important; }
+
+  /* The ear's own words ("Nothing to send.", "Saved. The Keeper is busy…"):
+     the ear has no voice, so they are shown here, with a sound, for a while. */
+  .notice { margin: -4px 0 16px; font-size: 18px; color: var(--secondary); }
 
   /* The word stage: the newest word lands in the centre; the ones before it
      slide left and fade. The track moves, not the words, so a slide is one
@@ -165,6 +187,7 @@
     <button class="quiet" id="pause">Pause</button>
     <button class="quiet" id="hide" hidden>Hide</button>
   </header>
+  <p class="notice" id="notice" hidden></p>
 
   <section class="stage" aria-hidden="true"><div class="track" id="track"></div></section>
 
@@ -212,6 +235,15 @@ const STATES = {
 // The background tint for each state. "heard" (transcribing, at every pause)
 // keeps the "hearing" tint, so a pause changes the colour once, not twice.
 const TINT = { heard: "hearing", stopped: "paused" };
+// How strongly each state lights the screen: [share of the tint in the
+// background, strength of the glow from the top]. Listening is a clear steady
+// glow and hearing a stronger one, both readable from across the room;
+// paused and stopped are dim, because nothing is being recorded.
+const MIX = {
+  listening: [24, 0.32], hearing: [36, 0.5], heard: [36, 0.5], drafting: [26, 0.34],
+  thinking: [26, 0.36], sent: [26, 0.36], saved: [26, 0.36], offline: [28, 0.38],
+  paused: [10, 0.08], stopped: [8, 0.04],
+};
 
 // Where a finished entry is, in plain words, and which colour marks it.
 function whereIsIt(entry, dryRun) {
@@ -413,6 +445,9 @@ function draw() {
   el("dot").style.setProperty("--now", `var(--${state === "stopped" ? "paused" : state})`);
   el("dot").classList.toggle("breathing", state === "hearing" || state === "thinking");
   document.body.style.setProperty("--tint", `var(--${TINT[state] || state})`);
+  const [mix, glow] = MIX[state] || MIX.listening;
+  document.body.style.setProperty("--mix", `${mix}%`);
+  document.body.style.setProperty("--glow", String(glow));
 
   el("pause").textContent = state === "paused" ? "Resume" : "Pause";
   el("pause").disabled = !connected;
@@ -425,8 +460,22 @@ function draw() {
   el("live").textContent = draft.live ? `… ${draft.live}` : "";
   el("send").disabled = !(el("draft").value.trim() || draft.text) || !connected;
   drawCountdown();
+  drawNotice();
   drawKeeper();
   drawEntries();
+}
+
+// The ear's own words, under the state line: shown while they play on the
+// stage and for eight seconds after, then gone.
+function drawNotice() {
+  const speaking = picture && picture.speaking;
+  let text = "";
+  if (speaking && speaking.speaker === "ear" && speaking.text) {
+    const seconds = wordsOf(speaking.text).length * 60 / (speaking.words_per_minute || 185);
+    if (Date.now() / 1000 < speaking.started_at + seconds + 8) text = speaking.text;
+  }
+  el("notice").textContent = text;
+  el("notice").hidden = !text;
 }
 
 // The Keeper's latest reply, in full: the newest entry that has one, or
@@ -503,7 +552,7 @@ function drawCountdown() {
     ? "Not in the journal yet."
     : `Not in the journal yet. Saves on its own in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`;
 }
-setInterval(drawCountdown, 1000);
+setInterval(() => { drawCountdown(); drawNotice(); }, 1000);
 
 // One open request the ear writes the picture down. The browser reconnects
 // by itself if the ear restarts; while it is gone the page says so.

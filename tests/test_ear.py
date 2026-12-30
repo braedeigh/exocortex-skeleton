@@ -445,8 +445,18 @@ class FakePlayer:
 
     def __call__(self, path):
         self.played.append(pathlib.Path(path))
-        self.alive = True
+        if pathlib.Path(path).parent.name != "sounds":
+            self.alive = True             # a cue is never waited on; only a voice is
         return self
+
+    @property
+    def cues(self):
+        """The names of the ear's sounds played so far, in order."""
+        return [p.stem.split("-v")[0] for p in self.played if p.parent.name == "sounds"]
+
+    @property
+    def voices(self):
+        return [p for p in self.played if p.parent.name != "sounds"]
 
     def poll(self):
         return None if self.alive else 0
@@ -470,18 +480,19 @@ def ear(tmp_path, monkeypatch):
     return ear
 
 
-def test_an_entry_sent_on_purpose_is_spoken_back_and_the_ear_goes_deaf_meanwhile(ear):
+def test_an_entry_sent_on_purpose_that_the_server_answers_itself_is_shown_not_spoken(ear):
+    # The server answers at once only when the Keeper can't take it ("Saved.
+    # The Keeper is busy…"): that is the ear's own news, so a sound and words
+    # on the page, never a voice — and the ear never goes deaf for it.
     ear.handle_utterance("Today the bread finally rose.", now=10.0)
     assert ear.sender.sent == [] and ear.light.state == None and ear.idle_state() == "drafting"
     ear.handle_utterance("send it", now=20.0)
     payload, timeout = ear.sender.sent[0]
     assert payload["closed_by"] == "command" and payload["text"] == "Today the bread finally rose."
     assert timeout == ear.REPLY_TIMEOUT, "a reply means a model call: wait for it"
-    assert ear.say.said == ["I heard the bread rose."]
+    assert ear.say.said == [] and not ear.is_speaking()
     assert ear.light.state == "sent"
-    assert ear.is_speaking(), "frames are dropped while the reply plays"
-    ear.say.alive = False
-    assert not ear.is_speaking()
+    assert ear.player.cues == ["thinking", "sent", "notice"]
     assert json.loads((ear.heard_log).read_text())["closed_by"] == "command"
 
 
@@ -510,7 +521,7 @@ def test_if_the_keeper_takes_too_long_the_ear_says_so_and_moves_on(ear):
     ear.sender.poll_reply = lambda pending, device: {"done": False}
     clock = iter(range(0, 100000, 50))
     ear.await_reply({"conv": "c", "offset": 5, "card": "k"}, sleep=lambda s: None, clock=lambda: next(clock))
-    assert ear.say.said == ["The Keeper is still thinking. The answer will be in the journal."]
+    assert ear.say.said == [] and ear.player.cues[-1] == "notice", "the ear's own news is a sound, not a voice"
 
 
 def test_an_entry_closed_by_silence_is_saved_quietly_with_its_own_colour(ear):
@@ -529,7 +540,7 @@ def test_a_hey_exo_command_is_answered_at_once_without_touching_the_draft(ear):
     ear.handle_utterance("Hey exo, what time is it", now=12.0)
     payload, _ = ear.sender.sent[0]
     assert payload["kind"] == "command" and payload["text"] == "what time is it"
-    assert ear.say.said == ["I heard the bread rose."]
+    assert ear.say.said == [] and ear.player.cues == ["sent"], "the ear bot's answer is the sent sound and words"
     assert ear.draft.pending and ear.draft.text == "First thought of the morning."
 
 
@@ -635,6 +646,7 @@ def test_with_reading_aloud_off_the_reply_plays_on_screen_only_and_the_ear_keeps
     ear.handle_utterance("A quiet thought.", now=2.0)
     ear.handle_utterance("send it", now=3.0)
     assert ear.say.said == [] and not ear.is_speaking(), "nothing said, so nothing to be deaf to"
+    assert ear.player.played == [], "the switch silences the sounds too"
     speaking = ear.look()["speaking"]
     (entry,) = ear.look()["entries"]
     assert (speaking["text"], speaking["n"], speaking["aloud"]) == ("I heard the bread rose.", entry["n"], False)
@@ -644,7 +656,7 @@ def test_with_reading_aloud_off_the_reply_plays_on_screen_only_and_the_ear_keeps
     assert not again.aloud()
     ear.look("/do/aloud-on", method="POST")
     ear.do_actions(4.0, tmp_path / "paused")
-    ear.handle_utterance("Hey exo, are you there", now=5.0)
+    keeper_answers(ear, "I heard the bread rose.")
     assert ear.say.said == ["I heard the bread rose."] and ear.say.rate == ear_tool.DEFAULT_SPEECH_RATE
     assert ear.look()["speaking"]["aloud"] is True and ear.is_speaking()
 
@@ -894,12 +906,12 @@ def test_the_installed_ear_is_an_app_that_asks_for_the_microphone_and_hides_the_
 def test_a_bare_reinstall_keeps_the_url_secret_and_options_the_installed_ear_has(tmp_path):
     installed = tmp_path / "launch.sh"
     installed.write_text(ear_tool.launcher_script(
-        "/venv/python3", "/ear folder/ear.py", ["--voice", "Ava Premium", "--light", "lifx {state}"],
+        "/venv/python3", "/ear folder/ear.py", ["--voice", "Ava Premium", "--light", "lifx {state}", "--no-sounds", "--keeper-voice", "Daniel", "--voice-port", "9000"],
         {"EXO_EAR_URL": "https://exo", "EXO_EAR_SECRET": "s3 cret'x"}, "/logs/ear.log"))
     args = __import__("argparse").Namespace(url="", secret="")
     previous = ear_tool.reuse_installed(args, installed)
     assert (args.url, args.secret) == ("https://exo", "s3 cret'x")
-    assert previous == ["--voice", "Ava Premium", "--light", "lifx {state}"]
+    assert previous == ["--voice", "Ava Premium", "--light", "lifx {state}", "--no-sounds", "--keeper-voice", "Daniel", "--voice-port", "9000"]
     given = __import__("argparse").Namespace(url="https://new", secret="")
     ear_tool.reuse_installed(given, installed)
     assert (given.url, given.secret) == ("https://new", "s3 cret'x"), "what she types wins"
@@ -988,7 +1000,7 @@ def test_a_keeper_reply_plays_in_its_own_voice_in_step_with_the_page(windowed, v
     shown = ear.window.add_entry(kind="note", text="A long day.", closed_by="command")
     keeper_answers(ear, "Rest now, the day is done.", shown)
     assert voice_server.made == ["Rest now, the day is done."]
-    (played,) = ear.player.played
+    (played,) = ear.player.voices
     assert ear_sounds.duration(played) == pytest.approx(2.0)
     assert ear.say.said == [], "the Mac voice isn't used when the Keeper's own answers"
     assert ear.is_speaking(), "deaf while its own voice plays"
@@ -1056,3 +1068,92 @@ def test_with_no_designed_voice_the_ear_says_which_step_is_missing_and_uses_the_
     assert started == [] and ear.voice.server_url is None
     keeper_answers(ear, "Hello.")
     assert ear.say.said == ["Hello."], "no file could be made here, so the Mac voice speaks it straight out"
+
+
+# ---- the ear's own sounds ----------------------------------------------------
+
+def test_the_ears_own_lines_are_a_sound_and_words_on_the_page_and_only_the_mic_warning_is_spoken(windowed):
+    ear = windowed
+    ear.handle_utterance("send it", now=1.0)                       # nothing drafted
+    speaking = ear.look()["speaking"]
+    assert (speaking["text"], speaking["speaker"], speaking["aloud"]) == ("Nothing to send.", "ear", False)
+    assert ear.say.said == [] and ear.player.cues == ["notice"] and not ear.is_speaking()
+    ear.speak("The ear can't hear. The microphone isn't allowed yet.", warning=True)
+    assert ear.say.said == ["The ear can't hear. The microphone isn't allowed yet."], \
+        "nothing else would reach her when the microphone is refused"
+
+
+def test_sounds_never_make_the_ear_deaf_and_the_blip_comes_once_an_utterance(ear):
+    ear.light.set("listening")
+    for state in ("hearing", "heard", "drafting", "hearing", "heard", "drafting"):
+        ear.light.set(state)
+        assert not ear.is_speaking(), "a blip while she talks must not drop her words"
+    assert ear.player.cues == ["blip", "blip"]
+    ear.light.set("thinking")
+    ear.light.set("hearing")                     # she keeps talking while the Keeper thinks
+    ear.light.set("thinking")
+    assert ear.player.cues == ["blip", "blip", "thinking"], "the thinking chime is once a wait, never a loop"
+
+
+def test_the_listening_chime_says_ready_at_start_after_a_pause_and_after_a_reply_but_not_otherwise(ear):
+    def chimes():
+        return ear.player.cues.count("listening")
+    ear.light.set("listening")
+    ear.maybe_chime(0.0)
+    assert chimes() == 1, "at startup"
+    ear.maybe_chime(1.0)
+    assert chimes() == 1
+    # a silent save and the pauses between utterances owe nothing
+    ear.handle_utterance("A thought.", now=30.0)
+    ear.light.set("hearing"); ear.light.set("drafting")
+    ear.tick(100.0)
+    ear.light._held_until = 0; ear.light.set("listening")
+    ear.maybe_chime(100.0)
+    assert chimes() == 1
+    # after a pause is lifted
+    ear.note_paused(True); ear.light.set("paused")
+    ear.note_paused(False); ear.light.set("listening")
+    ear.maybe_chime(200.0)
+    assert chimes() == 2
+    # after a reply finishes playing, and only once it has
+    keeper_answers(ear, "Goodnight.")
+    ear.light._held_until = 0; ear.light.set("listening")
+    ear.maybe_chime(300.0)
+    assert chimes() == 2, "never over the Keeper's voice"
+    ear.say.alive = False
+    ear.maybe_chime(301.0)
+    assert chimes() == 3
+    # and never twice within ten seconds
+    ear.note_paused(True); ear.note_paused(False)
+    ear.maybe_chime(305.0)
+    assert chimes() == 3
+    # --no-sounds: none at all, though the voice still speaks
+    ear.args.sounds = False
+    ear.note_paused(True); ear.note_paused(False)
+    ear.maybe_chime(400.0)
+    assert chimes() == 3
+
+
+def test_the_cues_are_valid_short_and_quiet_and_a_sounds_shape_has_one_value_per_slice(tmp_path):
+    import wave
+    for name in ear_sounds.CUES:
+        path = ear_sounds.make_cue(name, tmp_path)
+        with wave.open(str(path)) as sound:
+            assert (sound.getnchannels(), sound.getsampwidth()) == (1, 2)
+            frames = sound.readframes(sound.getnframes())
+        loudest = max(abs(v) for v in __import__("struct").unpack(f"<{len(frames) // 2}h", frames)) / 32767
+        assert ear_sounds.duration(path) <= 0.75, f"{name} is a cue, not a tune"
+        assert 0.05 < loudest < 0.3, f"{name} should be heard but never startle"
+    assert ear_sounds.duration(ear_sounds.make_cue("blip", tmp_path)) < 0.15
+    clip = ear_sounds.write_wav(tmp_path / "two.wav", tone(2.0, 22050), 22050)
+    shape = ear_sounds.envelope(clip, per_second=20)
+    assert len(shape) == 40 and max(shape) == 1.0
+
+
+def test_the_light_command_still_runs_once_per_state_change(monkeypatch):
+    ran = []
+    monkeypatch.setattr(ear_tool.subprocess, "Popen", lambda command, **kw: ran.append(command))
+    light = ear_tool.Light("bulb {state}", on_change=lambda state: None)
+    for state in ("listening", "listening", "hearing", "hearing", "heard", "drafting", "thinking", "sent"):
+        light.set(state)
+    assert ran == ["bulb listening", "bulb hearing", "bulb heard", "bulb drafting", "bulb thinking", "bulb sent"]
