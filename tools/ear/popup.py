@@ -25,6 +25,8 @@ Every Mac-only step prints what it did (the installed ear's log is
 When it shows and hides is decided by Popper below, which has no window and
 no clock of its own, so it is tested on its own in tests/test_ear.py:
 
+  open   something pressed the ear's open-window door — the opener app in the
+         Dock or the Finder sidebar (open_the_ear_app in ear.py)
   show   an entry is open or words are arriving, an entry is being sent,
          the Keeper is thinking, a reply is still playing on the page, a
          new entry just joined the list, or the ear has just gone paused —
@@ -91,6 +93,7 @@ class Popper:
         self._active_until = 0.0
         self._entries_seen = None     # None until the first picture: old entries don't pop it
         self._was_paused = None       # None until the first picture: a pause already on then still counts
+        self._opens_seen = None        # None until the first picture: an older ask doesn't open it
 
     @staticmethod
     def busy(picture: dict, wall: float | None = None) -> bool:
@@ -130,6 +133,18 @@ class Popper:
         paused = picture.get("state") == "paused"
         just_paused = paused and paused != self._was_paused
         self._was_paused = paused
+        # Asked for by name: the opener app in the Dock or the Finder sidebar
+        # pressed the ear's open-window door, which counts the asks up. Opening
+        # from there is her opening it, so it is held open like any other.
+        opens = int(picture.get("open_window") or 0)
+        asked_to_open = self._opens_seen is not None and opens > self._opens_seen
+        self._opens_seen = opens
+        if asked_to_open:
+            # Always "open", whatever it was doing. Closed it has to appear;
+            # minimized it has to grow from the bar back to the whole screen,
+            # which is still a change even though it was already on screen.
+            self.open_full()
+            return "open"
         # Put there by hand, so it stays put: the bar at the bottom, or the
         # window she opened herself. Neither is a pause — nothing the ear does
         # changes them — so none of the showing and hiding below applies and
@@ -513,7 +528,8 @@ class PageApi:
             show_quietly(self._window)
 
 
-def watch(window, state_url: str, popper: Popper, sized: bool = True, menu_bar=None):
+def watch(window, state_url: str, popper: Popper, sized: bool = True, menu_bar=None,
+          width_hint: int = 1280, height_hint: int = 800):
     """Ask the ear for its picture a few times a second and show or hide
     the window as Popper says. Ends the whole program when the ear has been
     unreachable for a while, so a stopped ear never leaves a window behind."""
@@ -552,11 +568,15 @@ def watch(window, state_url: str, popper: Popper, sized: bool = True, menu_bar=N
             log(f"reached the ear; it is {picture.get('state')!r}")
         move = popper.feed(picture, now)
         if move:
-            log(f"{move}: {'something is in flight' if move == 'show' else 'quiet for a while'}")
-        if move == "show":
+            log(f"{move}: " + {"show": "something is in flight",
+                               "hide": "quiet for a while",
+                               "open": "asked for by name"}[move])
+        if move in ("show", "open"):
             if not sized:
                 fill_screen(window)
                 sized = True
+            if move == "open":
+                grow_to_screen(window, (width_hint, height_hint))
             show_quietly(window)
         elif move == "hide":
             hide_quietly(window)
@@ -609,7 +629,7 @@ def main(argv=None):
     # started only once the window exists.
     log("window made, hidden until you speak; handing over to pywebview")
     menu_bar.put_up()
-    webview.start(watch, (window, state_url, popper, sized, menu_bar))
+    webview.start(watch, (window, state_url, popper, sized, menu_bar, width, height))
     return 0
 
 

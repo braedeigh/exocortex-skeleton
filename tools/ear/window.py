@@ -58,7 +58,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window.html"
-ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off", "delete")
+ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off", "delete",
+           "open-window")
 BODY_LIMIT = 64 * 1024      # an entry is words, not a file
 ENTRIES_SHOWN = 40          # the page is today's talk, not the archive
 KEEPALIVE_SECONDS = 15.0    # a comment line this often keeps an idle stream open
@@ -121,6 +122,12 @@ class Window:
             "state": "listening", "device": device, "dry_run": dry_run,
             "draft": {"text": "", "saves_at": None, "parts": 0, "live": "", "edit_id": None}, "entries": [],
             "speaking": None, "aloud": True,
+            # Counts how many times something has asked for the window to be
+            # opened. The pop-up watches it rather than being told directly:
+            # it is another process, and this is the picture it already reads
+            # a few times a second. A count, not a flag, so two asks in a row
+            # are two asks (see Popper.feed).
+            "open_window": 0,
         }
         self._server = self._bind(port)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
@@ -212,6 +219,14 @@ class Window:
             picture["entries"] = (picture["entries"] + [entry])[-ENTRIES_SHOWN:]
         self._change(add)
         return number
+
+    def ask_to_open(self):
+        """Ask the pop-up to put the window up, full screen. What the opener
+        app presses (see open_the_ear_app in ear.py), for when the window has
+        been closed and she wants it back without talking."""
+        def ask(picture):
+            picture["open_window"] = int(picture.get("open_window") or 0) + 1
+        self._change(ask)
 
     def entry(self, number: int) -> dict | None:
         """One entry from the list, copied. The ear reads it to find the

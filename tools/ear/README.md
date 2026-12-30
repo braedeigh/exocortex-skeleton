@@ -130,9 +130,22 @@ once things go quiet, and what you opened stays until you put it away.**
   happening — one click opens the window, the next closes it, and its colour
   is what the ear is doing. It's the only thing always there to click: the
   app has no Dock icon, being a listener rather than a place to click.
-- **Opened by hand** — from the bar or the menu bar — it stays full screen
-  until you close or minimize it. You asked for it open, so the ear doesn't
-  take it away while you're reading.
+- **Opened by hand** — from the bar, the menu bar, or the opener app — it
+  stays full screen until you close or minimize it. You asked for it open, so
+  the ear doesn't take it away while you're reading.
+
+**"Open The Ear"**, installed in `~/Applications` beside the ear itself, is a
+little app whose only job is to bring the window up. **Drag it into the Dock,
+or into the sidebar of a Finder window**, and press it whenever you want the
+page.
+
+It exists because pressing the ear's *own* app does nothing: the ear is
+already running (launchd keeps it so), it has no Dock icon, and it has no
+window for macOS to bring forward. Opening it a second time would only give
+you two ears fighting over the microphone and over port 8765. So the opener
+doesn't launch anything — it asks the ear that's already there to put its
+window up, through the page's `open-window` door. If no ear answers, *then*
+it starts one.
 
 Without `pywebview` the page opens in your browser when you start an entry
 instead. The address is printed at start (`window: http://127.0.0.1:8765/?k=…`)

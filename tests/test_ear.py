@@ -1049,6 +1049,41 @@ def test_closing_the_popup_puts_it_away_until_the_next_entry_and_opening_holds_i
     assert popper.feed(quiet, 700.0) is None
 
 
+def test_the_opener_app_opens_the_window_from_wherever_it_was():
+    """The little app in the Dock or the Finder sidebar. It can't talk to the
+    pop-up — that's another process — so it presses the ear's open-window door
+    and the ear counts the asks up; the pop-up sees the count change in the
+    picture it already reads. A count rather than a flag, so asking twice is
+    two asks, and the count it starts on is never acted on: a pop-up that
+    restarts must not fly open because of an ask from before it existed."""
+    popper = ear_popup.Popper(linger_seconds=20)
+
+    def picture(opens, talking=False):
+        return {"draft": {"text": "Hello" if talking else ""}, "entries": [], "open_window": opens}
+
+    # a count already standing when the pop-up starts is history, not an ask
+    assert popper.feed(picture(7), 0.0) is None
+    assert popper.feed(picture(7), 1.0) is None
+
+    # pressed: open, and held open afterwards because she asked for it
+    assert popper.feed(picture(8), 2.0) == "open"
+    assert popper.held_open and popper.showing
+    assert popper.feed(picture(8), 600.0) is None, "stays until she puts it away"
+
+    # pressed again while minimized: it has to grow back from the bar, so it
+    # is still an "open" even though the window was already on screen
+    popper.minimize()
+    assert popper.feed(picture(8), 601.0) is None
+    assert popper.feed(picture(9), 602.0) == "open"
+    assert popper.held_open and not popper.minimized
+
+    # and pressed after she closed it
+    popper.close()
+    assert popper.feed(picture(9), 603.0) is None
+    assert popper.feed(picture(10), 604.0) == "open"
+    assert popper.showing
+
+
 # ---- always running: the launch agent ---------------------------------------
 
 def test_the_installed_ear_is_an_app_that_asks_for_the_microphone_and_hides_the_secret():

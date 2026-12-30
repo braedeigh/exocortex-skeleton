@@ -1040,6 +1040,8 @@ class Ear:
                 paused_flag.touch()
             elif action == "resume":
                 paused_flag.unlink(missing_ok=True)
+            elif action == "open-window":
+                self.window.ask_to_open()
             elif action == "delete":
                 # Off the loop: it is a request to the server, and the loop
                 # must not stop listening while it waits for an answer.
@@ -1261,6 +1263,7 @@ def start_voice(ear: "Ear", args, home: pathlib.Path):
 
 AGENT_LABEL = "org.exocortex.ear"
 APP_NAME = "The Ear"
+OPENER_NAME = "Open The Ear"      # the little app she presses to bring the window up
 
 
 def app_info(executable: str) -> dict:
@@ -1282,6 +1285,48 @@ def app_info(executable: str) -> dict:
             "The Ear listens so that what you say out loud becomes a journal entry. "
             "The sound is turned into text on this Mac and never leaves it.",
     }
+
+
+def opener_info(executable: str) -> dict:
+    """The opener app's description of itself. No microphone line: it never
+    listens. It keeps its Dock icon (no LSUIElement) — it is meant to be
+    clicked, and a thing with no icon can't be put in the Dock or dragged
+    into the Finder sidebar, which is the whole point of it."""
+    return {
+        "CFBundleIdentifier": AGENT_LABEL + ".opener",
+        "CFBundleName": OPENER_NAME,
+        "CFBundleDisplayName": OPENER_NAME,
+        "CFBundleExecutable": executable,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "1",
+        "LSArchitecturePriority": ["arm64", "x86_64"],
+    }
+
+
+def opener_script(key_file: str, port: int, app_path: str) -> str:
+    """What the opener runs: ask the ear that is already running to put its
+    window up, and start the ear only if there is none to ask.
+
+    It asks rather than launching because the ear is always running already
+    (launchd keeps it so) and a second one would fight the first for the
+    microphone and for the page's port. Clicking the ear's own app does
+    nothing at all — it has no Dock icon and no window for macOS to bring
+    forward — which is why this is a thing of its own."""
+    lines = [
+        "#!/bin/sh",
+        "# Ask the running ear to open its window. --fail makes a refusal count",
+        "# as a failure here; nothing is printed when it works.",
+        "key=$(cat %s 2>/dev/null)" % shlex.quote(key_file),
+        'if [ -n "$key" ] && curl -fs -o /dev/null --max-time 3 \\',
+        "     -X POST -H 'Content-Type: application/json' -d '{}' \\",
+        '     "http://127.0.0.1:%d/do/open-window?k=$key"; then' % port,
+        "    exit 0",
+        "fi",
+        "# Nothing answered, so there is no ear: start it, and it opens its own way.",
+        "open %s" % shlex.quote(app_path),
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def launcher_script(python: str, script: str, arguments: list, environment: dict, log: str) -> str:
@@ -1418,6 +1463,41 @@ def _agent_paths():
     return plist_path, app_path
 
 
+def _opener_path():
+    return pathlib.Path("~/Applications").expanduser() / f"{OPENER_NAME}.app"
+
+
+def build_app(app_path: pathlib.Path, info: dict, script: str, executable: str,
+              home: pathlib.Path) -> str:
+    """Build one of the two little apps: a folder macOS treats as one thing,
+    holding its description, the shell script that does the work, and a
+    compiled stand-in as its main program (see stub_source — a script in that
+    seat is refused on an Apple-chip Mac). Built fresh each time so old
+    settings never linger. Returns "" when it worked, else what went wrong."""
+    shutil.rmtree(app_path, ignore_errors=True)
+    (app_path / "Contents" / "MacOS").mkdir(parents=True)
+    (app_path / "Contents" / "Resources").mkdir(parents=True)
+    (app_path / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
+    launcher = app_path / "Contents" / "Resources" / "launch.sh"
+    launcher.touch(mode=0o700)
+    launcher.write_text(script)
+    launcher.chmod(0o700)
+    program = app_path / "Contents" / "MacOS" / executable
+    source = home / f"{executable}_stub.c"
+    source.write_text(stub_source(str(launcher)))
+    built = subprocess.run(["cc", "-O1", "-o", str(program), str(source)], capture_output=True, text=True) \
+        if shutil.which("cc") else None
+    source.unlink(missing_ok=True)
+    if built is None or built.returncode != 0:
+        return built.stderr.strip() if built else "no C compiler found"
+    # Sign it "ad hoc" (no certificate, just a seal) where the tool exists:
+    # macOS remembers a permission against the seal, so it is asked once
+    # and not again after every reinstall of identical contents.
+    if shutil.which("codesign"):
+        subprocess.run(["codesign", "--force", "--sign", "-", str(app_path)], capture_output=True)
+    return ""
+
+
 def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
     """Make the ear a process that is always running: build the little app,
     write the launch agent that keeps it open, and start it now. Running
@@ -1433,36 +1513,23 @@ def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
     unload_agent(domain)
     stop_running(home)
 
-    # The app: a folder macOS treats as one thing, holding its description
-    # and the launcher. Built fresh each time so old settings never linger.
-    shutil.rmtree(app_path, ignore_errors=True)
-    (app_path / "Contents" / "MacOS").mkdir(parents=True)
-    (app_path / "Contents" / "Resources").mkdir(parents=True)
-    (app_path / "Contents" / "Info.plist").write_bytes(plistlib.dumps(app_info("ear")))
-    launcher = app_path / "Contents" / "Resources" / "launch.sh"
-    launcher.touch(mode=0o700)
-    launcher.write_text(launcher_script(
+    # The app, and the opener app beside it. The ear's own app has no Dock
+    # icon on purpose (it is a listener); the opener has one, so it can be
+    # kept in the Dock or dragged into the Finder sidebar and pressed.
+    trouble = build_app(app_path, app_info("ear"), launcher_script(
         sys.executable, str(pathlib.Path(__file__).resolve()), carried_arguments(argv) or list(previous_arguments),
-        {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log)))
-    launcher.chmod(0o700)
-    # The app's main program: the compiled stand-in (see stub_source), built
-    # here with the Mac's own compiler. The C file is not kept.
-    program = app_path / "Contents" / "MacOS" / "ear"
-    source = home / "ear_stub.c"
-    source.write_text(stub_source(str(launcher)))
-    built = subprocess.run(["cc", "-O1", "-o", str(program), str(source)], capture_output=True, text=True) \
-        if shutil.which("cc") else None
-    source.unlink(missing_ok=True)
-    if built is None or built.returncode != 0:
+        {"EXO_EAR_URL": args.url, "EXO_EAR_SECRET": args.secret}, str(log)), "ear", home)
+    if trouble:
         print("could not build the app's program: this needs Apple's command line tools "
-              "(`xcode-select --install`).\n" + (built.stderr.strip() if built else "no C compiler found"),
-              file=sys.stderr)
+              "(`xcode-select --install`).\n" + trouble, file=sys.stderr)
         return 1
-    # Sign it "ad hoc" (no certificate, just a seal) where the tool exists:
-    # macOS remembers a permission against the seal, so it is asked once
-    # and not again after every reinstall of identical contents.
-    if shutil.which("codesign"):
-        subprocess.run(["codesign", "--force", "--sign", "-", str(app_path)], capture_output=True)
+    opener_path = _opener_path()
+    opener_trouble = build_app(opener_path, opener_info("open-the-ear"),
+                               opener_script(str(home / "window_key"), args.window_port, str(app_path)),
+                               "open-the-ear", home)
+    if opener_trouble:
+        # Not fatal: the ear itself is fine, she just has nothing to press.
+        print(f"  (couldn't build \"{OPENER_NAME}\": {opener_trouble})", file=sys.stderr)
 
     plist_path.parent.mkdir(parents=True, exist_ok=True)
     plist_path.write_bytes(plistlib.dumps(agent_plist(str(app_path), str(log))))
@@ -1480,6 +1547,8 @@ def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
     print(f"The ear is installed and running. It starts at login and restarts itself.\n"
           f"  macOS should now ask whether \"{APP_NAME}\" may use the microphone: allow it.\n"
           f"  (later: System Settings > Privacy & Security > Microphone > {APP_NAME})\n"
+          f"  to open its window:  \"{OPENER_NAME}\" in ~/Applications — drag it into the Dock,\n"
+          f"                      or into a Finder window's sidebar, and press it any time\n"
           f"  what it is doing:  tail -f {log}\n"
           f"  stop for good:     ./venv/bin/python3 ear.py --uninstall")
     return 0
@@ -1491,6 +1560,7 @@ def uninstall_agent() -> int:
     stop_running(state_dir())
     plist_path.unlink(missing_ok=True)
     shutil.rmtree(app_path, ignore_errors=True)
+    shutil.rmtree(_opener_path(), ignore_errors=True)
     print("The ear is stopped and will not start at login.")
     return 0
 
