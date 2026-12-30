@@ -84,6 +84,7 @@ import os
 import pathlib
 import plistlib
 import queue
+import re
 import shlex
 import shutil
 import signal
@@ -111,13 +112,90 @@ SAMPLE_RATE = 16000
 FRAME_SECONDS = 0.03
 FRAME_SAMPLES = int(SAMPLE_RATE * FRAME_SECONDS)
 
-# Lines Whisper produces from silence or breath — it was trained on subtitles,
-# so an empty room comes back as a sign-off. Dropped before they reach the
-# journal; a real sentence that merely contains these words is unaffected.
-HALLUCINATIONS = {
-    "thank you.", "thank you", "thanks for watching.", "thanks for watching",
-    "you", "you.", "bye.", "bye", ".", "the end.", "so", "um", "uh",
+# What Whisper says when nobody is talking. It was trained largely on
+# subtitles, so an empty room decodes to the most likely way a video ends —
+# "Thanks for watching. I will see you next time." — and a cough comes back
+# honestly transcribed as "Cough, cough, cough." Neither is a journal entry.
+#
+# Nothing here is a guess about confidence: Whisper is not unsure when it does
+# this, it is confidently wrong, which is why the no_speech_prob gate in
+# Transcriber lets it through. These are the two things such a transcript has
+# that a real one doesn't — it is made of nothing but sign-off words, or it
+# loops on one short phrase.
+
+# Words that carry no entry by themselves. Deliberately tight: a word that
+# turns up inside real sentences ("like", "please", "time") is left out, even
+# though it appears in sign-offs, because the cost of the two mistakes is not
+# equal. A cough left in the journal is noise she can see and delete; a real
+# thought dropped is gone, and she would never know it had been.
+FILLER_WORDS = {
+    "thank", "thanks", "you", "your", "bye", "goodbye", "night", "cough",
+    "coughs", "coughing", "ok", "okay", "oh", "so", "um", "uh", "mm", "hmm",
+    "er", "ah", "eh", "yeah", "yep", "the", "end", "i", "its",
 }
+
+# Whole sentences Whisper produces from silence, with punctuation and capitals
+# taken off. Matched as a whole sentence, never as a part of one, so a real
+# sentence that happens to contain one of these is untouched.
+SIGNOFF_SENTENCES = {
+    "thanks for watching", "thank you for watching",
+    "thanks for listening", "thank you for listening",
+    "thanks for having me", "thank you so much", "thanks so much",
+    "thank you very much", "thanks very much", "thanks a lot",
+    "see you next time", "see you later", "see you soon",
+    "i will see you next time", "ill see you next time",
+    "we will see you next time", "well see you next time",
+    "and i will see you next time", "and ill see you next time",
+    "thats it", "thats it for today", "well thats it for today",
+    "thats all for today", "thats all",
+    "have a great night", "have a great day",
+    "have a good night", "have a good day",
+    "good night", "good day", "the end",
+    "please subscribe", "dont forget to subscribe", "like and subscribe",
+}
+
+# A short sentence saying itself this many times is a loop, not speech.
+LOOP_REPEATS = 3
+LOOP_SENTENCE_WORDS = 3     # only short sentences count: real speech repeats long ones
+
+_SENTENCE_SPLIT = re.compile(r"[.!?]+")
+_SENTENCE_WORDS = re.compile(r"[^\w\s']+")
+
+
+def _sentences(text: str) -> "list[list[str]]":
+    """The text as sentences, each a list of plain lowercase words. Used by
+    both rules below, so they always agree on where a sentence ends."""
+    out = []
+    for piece in _SENTENCE_SPLIT.split(text):
+        # Apostrophes come off here, so "that's" and "thats" are one word and
+        # the sets below need only the plain spelling. Whisper punctuates the
+        # same sign-off both ways, and matching missed half of them.
+        words = [word.replace("'", "")
+                 for word in _SENTENCE_WORDS.sub(" ", piece.lower()).split()]
+        words = [word for word in words if word]
+        if words:
+            out.append(words)
+    return out
+
+
+def _says_nothing(words: "list[str]") -> bool:
+    """A sentence carrying no entry: every word is filler, or the whole
+    sentence is one of Whisper's sign-offs."""
+    return all(word in FILLER_WORDS for word in words) or " ".join(words) in SIGNOFF_SENTENCES
+
+
+def _loops(sentences: "list[list[str]]") -> bool:
+    """One short sentence said LOOP_REPEATS times or more — "Bye. Bye. Bye.
+    Bye. Bye." Real speech does not repeat a three-word sentence five times;
+    a model that has run out of audio does, every time."""
+    counts = {}
+    for words in sentences:
+        if len(words) <= LOOP_SENTENCE_WORDS:
+            key = " ".join(words)
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] >= LOOP_REPEATS:
+                return True
+    return False
 
 
 def state_dir() -> pathlib.Path:
@@ -404,10 +482,24 @@ def level_of(rms: float, threshold: float) -> float:
 
 
 def worth_keeping(text: str) -> bool:
-    """A transcript worth recording: not empty, not one of Whisper's
-    silence sign-offs."""
-    cleaned = text.strip().lower()
-    return bool(cleaned) and cleaned not in HALLUCINATIONS
+    """A transcript worth recording: not empty, and not Whisper talking to
+    itself in a quiet room.
+
+    It drops an utterance only when the WHOLE of it says nothing — every
+    sentence filler or a sign-off, or one short sentence on a loop. A single
+    real sentence anywhere keeps the lot, because half an entry is worse than
+    a messy one: she can see and delete a cough, but she cannot know about a
+    thought that was never written down.
+
+    Prompt that produced this: entries reading "Cough, cough, cough, cough."
+    and "Thanks for watching. I will see you next time." were reaching the
+    journal, about a third of everything saved."""
+    sentences = _sentences(text)
+    if not sentences:
+        return False
+    if _loops(sentences):
+        return False
+    return not all(_says_nothing(words) for words in sentences)
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +524,64 @@ def _say(text: str, voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
         return None
     command = ["say", "-r", str(int(rate))] + (["-v", voice] if voice else []) + [text]
     return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# Keeping the sound of what she said.
+AUDIO_BITRATE = 24000      # aac bits a second: speech stays clear, a minute is about 180KB
+_said_no_afconvert = False
+
+
+def save_entry_audio(home: pathlib.Path, chunks: list, rate: int, when=None):
+    """Keep what she actually said for one finished entry: the utterances that
+    went into it, joined, under audio/<date>/<time>.
+
+    The point is that the transcript is a guess and the recording isn't — it
+    is what settles a word the ear heard wrong, and it is the only way to tell
+    a real cough from Whisper inventing one. Only the utterances that became
+    the entry are kept: the ones worth_keeping threw away are not recorded.
+
+    Returns the file written, or None when there was nothing to write.
+
+    Prompt that produced this: "i am also wanting it to save audio as well
+    from when i'm speaking"."""
+    samples = []
+    for chunk in chunks:
+        samples.extend(chunk)
+    if not samples:
+        return None
+    when = when or datetime.now()
+    folder = home / "audio" / when.strftime("%Y-%m-%d")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        wav = folder / (when.strftime("%H-%M-%S") + ".wav")
+        sounds.write_wav(wav, samples, rate)
+    except OSError as exc:
+        print(f"  (couldn't keep the sound of that entry: {exc})", flush=True)
+        return None
+    return _squeeze(wav)
+
+
+def _squeeze(wav: pathlib.Path):
+    """The wav as a much smaller m4a, with the wav deleted — the Mac's own
+    `afconvert`, about a twelfth the size with speech still clear. Where there
+    is no afconvert, or it refuses, the wav stays and says so: a silent
+    fallback here would fill the disk twelve times faster without a word."""
+    global _said_no_afconvert
+    if not shutil.which("afconvert"):
+        if not _said_no_afconvert:
+            _said_no_afconvert = True
+            print("  (no `afconvert` here: entry sound stays as wav, about twelve "
+                  "times the size)", flush=True)
+        return wav
+    small = wav.with_suffix(".m4a")
+    done = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", str(AUDIO_BITRATE),
+                           str(wav), str(small)], capture_output=True, text=True)
+    if done.returncode != 0 or not small.exists():
+        print(f"  (afconvert wouldn't squeeze {wav.name}: "
+              f"{(done.stderr or '').strip()[:120]}; keeping the wav)", flush=True)
+        return wav
+    wav.unlink()
+    return small
 
 
 _said_no_afplay = False
@@ -620,7 +770,9 @@ class Ear:
         self._last_chime = None
         self._was_paused = False
         self._cue_until = 0.0           # a chime is playing until then (see cue_playing)
+        self.home = home
         self.heard_log = home / "heard.jsonl"
+        self._entry_audio: list = []    # the sound of each utterance in the open entry
         self.transcriber = Transcriber(args.model, args.language)
         # The live words: a second, small model on two threads, so the words
         # on screen keep up without the laptop's fan and battery paying for it.
@@ -749,7 +901,7 @@ class Ear:
             print(f"[{_clock()}] ({seconds:.1f}s, nothing worth keeping{': ' + text if text else ''})", flush=True)
             self._show_live("")
             return
-        self.handle_utterance(text, now)
+        self.handle_utterance(text, now, samples=segment.samples)
 
     def hear_live(self, cutter, now: float):
         """Every frame while she talks: let the live words take a look."""
@@ -784,13 +936,18 @@ class Ear:
             self.live.finish()
         self._show_live("")
 
-    def handle_utterance(self, text: str, now: float):
+    def handle_utterance(self, text: str, now: float, samples=None):
         heard = wake.parse(text)
         if heard.kind == "command":
             print(f"[{_clock()}] command: {heard.text}", flush=True)
             self._show_live("")
             self.send_command(heard)
             return
+        # Keep this utterance's sound with the entry it is joining. Below the
+        # command check on purpose: "hey exo…" is not part of an entry, so its
+        # sound must not be left behind to be filed with whatever she says next.
+        if samples is not None:
+            self._entry_audio.append(samples)
         closed = self.draft.feed(text, now)
         self._show_draft(live="")       # the final words replace the live ones, in one picture
         if closed is None:
@@ -828,6 +985,7 @@ class Ear:
         heard = wake.Heard(kind="note", text=closed.text)
         print(f"[{_clock()}] entry ({closed.closed_by}): {closed.text}", flush=True)
         entry = self._log_entry(heard, closed_by=closed.closed_by)
+        self._keep_entry_sound(entry)
         if closed.spoken is not None and closed.spoken != closed.text:
             entry["spoken"] = closed.spoken      # she edited it: keep what was heard too
         self._show_draft()
@@ -1211,6 +1369,19 @@ class Ear:
             return 0
 
     # --- the local record ----------------------------------------------------
+
+    def _keep_entry_sound(self, entry: dict):
+        """Save the sound of the entry just closed, and note the file on it.
+        The held sound is let go either way, so one entry's sound can never
+        follow the next one."""
+        chunks, self._entry_audio = self._entry_audio, []
+        if not getattr(self.args, "keep_audio", True) or not chunks:
+            return
+        path = save_entry_audio(self.home, chunks, SAMPLE_RATE)
+        if path is None:
+            return
+        entry["audio"] = str(path.relative_to(self.home))
+        print(f"  sound kept: {entry['audio']} ({path.stat().st_size // 1024} KB)", flush=True)
 
     def _log_entry(self, heard: wake.Heard, closed_by: str | None) -> dict:
         entry = {"heard_at": datetime.now().isoformat(timespec="seconds"), "kind": heard.kind,
@@ -1824,6 +1995,9 @@ def main(argv=None):
                         help="seconds to wait for the Keeper's voice before using the Mac voice (default 12)")
     parser.add_argument("--speech-rate", type=int, default=int(os.environ.get("EXO_EAR_SPEECH_RATE", DEFAULT_SPEECH_RATE)),
                         help=f"how fast replies are spoken and played on screen, words a minute (default {DEFAULT_SPEECH_RATE})")
+    parser.add_argument("--no-audio", dest="keep_audio", action="store_false",
+                        help="don't keep the sound of what you say (it is kept by default, "
+                             "under ~/.local/share/exo-ear/audio/<date>/)")
     parser.add_argument("--no-sounds", dest="sounds", action="store_false",
                         help="no chimes or blips (the page's 'Read replies aloud' switch silences them too)")
     parser.add_argument("--no-window", dest="window", action="store_false",

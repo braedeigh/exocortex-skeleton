@@ -61,6 +61,55 @@ is asleep or unreachable the thought is kept in `~/.local/share/exo-ear/spool.js
 and sent the next time one gets through. Everything heard is also appended
 to `~/.local/share/exo-ear/heard.jsonl` on the listening machine.
 
+## What it refuses to write down
+
+Whisper was trained largely on subtitles, so a quiet room doesn't decode to
+nothing — it decodes to the way a video ends. Left alone the ear writes
+"Thanks for watching. I will see you next time." into your journal, and a
+cough comes back honestly transcribed as "Cough, cough, cough." About a third
+of everything saved was this before it was dealt with.
+
+It isn't a confidence problem, which is why the model's own "was there speech
+here?" score doesn't catch it: Whisper is not unsure when it does this, it is
+confidently wrong. So the ear looks for the two things such a transcript has
+that a real one doesn't:
+
+- **every sentence is filler or a known sign-off** — "Oh", "Yeah ah",
+  "Cough, cough, cough.", "Well, that's it for today. Thanks for watching."
+- **one short sentence on a loop** — "Bye. Bye. Bye. Bye. Bye." Real speech
+  doesn't say a three-word sentence five times; a model that has run out of
+  audio does, every time.
+
+**The rule is deliberately one-sided.** Nothing is dropped unless the *whole*
+of it says nothing — one real sentence anywhere keeps the lot. A cough left in
+your journal is noise you can see and delete; a real thought dropped is gone
+and you'd never know it had been there. So "Thank you for sorting the lease
+out" and "Bye for now, I'll write more tomorrow" are kept, sign-off words and
+all.
+
+## Keeping the sound
+
+The transcript is a guess. The recording isn't — so by default the ear keeps
+the sound of what you actually said, one file per finished entry:
+
+```
+~/.local/share/exo-ear/audio/2026-12-30/14-05-09.m4a
+```
+
+The entry's line in `heard.jsonl` names its file, so a word the ear got wrong
+can always be checked against what you said, and a cough it claimed to hear
+can be settled either way. Only the utterances that became the entry are
+kept — anything the rules above threw away is not recorded, and neither is a
+"hey exo" command, which belongs to no entry.
+
+It's written as a wav and then squeezed with the Mac's own `afconvert`, which
+is about a twelfth the size with speech still clear: roughly **180KB a
+minute** of actual talking, so a quarter-hour a day is about 2.5MB a day. If
+`afconvert` isn't there or refuses, the wav stays and the log says so — it
+never silently fills the disk twelve times faster.
+
+`--no-audio` turns it off.
+
 ## The window
 
 While the ear runs it serves one page, on this machine only, that shows what

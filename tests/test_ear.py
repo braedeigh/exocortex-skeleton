@@ -516,6 +516,71 @@ def ear(tmp_path, monkeypatch):
     return ear
 
 
+def test_the_ear_drops_whisper_talking_to_itself_but_never_a_real_sentence():
+    """Whisper was trained largely on subtitles, so a quiet room decodes to the
+    way a video ends, and a cough comes back honestly transcribed as one. About
+    a third of everything saved on the listening Mac was this.
+
+    The rule has to be one-sided, and that is what this pins down. A cough left
+    in the journal is noise she can see and delete; a real thought dropped is
+    gone and she would never know it had been there. So nothing is dropped
+    unless the WHOLE of it says nothing — every sentence filler or a known
+    sign-off, or one short sentence on a loop. The second list is the one that
+    matters: every entry there contains sign-off words and must survive."""
+    for nothing in [
+        "Thank you.", "thanks for watching",
+        "Thanks for watching. I will see you next time.",
+        "Well, that's it for today. Thanks for watching. I will see you next time.",
+        "Cough, cough, cough.", "Cough, cough, cough, cough!", "I Cough, cough, cough.",
+        "Oh", "I", "Yeah ah",
+        "Bye. Bye. Bye. Bye. Bye.",
+        "So, thank you and we'll see you next time. Bye. Bye. Bye. Bye.",
+        "Thank you. OK. Thanks so much. Thanks for listening. Thank you. OK. Bye. Bye. Bye.",
+        "", "   ", "...",
+    ]:
+        assert not ear_tool.worth_keeping(nothing), f"should have been dropped: {nothing!r}"
+
+    for real in [
+        "Today the bread finally rose.",
+        "Can you hear me?",
+        "Thank you for sorting the lease out, that was a weight off.",
+        "I coughed all night and I think I should see someone about it.",
+        "Remind me to call the plumber. Bye.",
+        "That's it for today - I finished the deck and sent it on.",
+        "Bye for now, I'll write more tomorrow.",
+        "Yeah, I think that's the right call.",
+    ]:
+        assert ear_tool.worth_keeping(real), f"should have been kept: {real!r}"
+
+
+def test_an_entry_keeps_the_sound_of_itself_and_no_more(ear):
+    """The transcript is a guess and the recording isn't, so each finished
+    entry keeps the sound of the utterances that went into it. The trap this
+    closes: a command spoken in between ("hey exo, what time is it") is not
+    part of any entry, so its sound must not be left behind and filed with
+    whatever she says next."""
+    ear.args.keep_audio = True
+    quiet, loud = [0.2] * 1600, [0.9] * 1600      # a tenth of a second each
+
+    ear.handle_utterance("Today the bread finally rose.", now=10.0, samples=quiet)
+    assert len(ear._entry_audio) == 1
+    ear.handle_utterance("Hey exo, what time is it", now=12.0, samples=loud)
+    assert len(ear._entry_audio) == 1, "a command is not part of the entry, nor is its sound"
+    ear.handle_utterance("It was the warmer kitchen. send it", now=14.0, samples=quiet)
+
+    entry = [json.loads(line) for line in ear.heard_log.read_text().splitlines()][-1]
+    assert entry["text"] == "Today the bread finally rose. It was the warmer kitchen."
+    kept = ear.home / entry["audio"]
+    assert kept.exists() and kept.stat().st_size > 0, "the sound is written where the entry says"
+    assert ear._entry_audio == [], "let go with the entry, so it never follows the next one"
+
+    # switched off, nothing is written and the entry says nothing about sound
+    ear.args.keep_audio = False
+    ear.handle_utterance("A second thought. send it", now=30.0, samples=quiet)
+    later = [json.loads(line) for line in ear.heard_log.read_text().splitlines()][-1]
+    assert later["text"] == "A second thought." and "audio" not in later
+
+
 def test_an_entry_sent_on_purpose_that_the_server_answers_itself_is_shown_not_spoken(ear):
     # The server answers at once only when the Keeper can't take it ("Saved.
     # The Keeper is busy…"): that is the ear's own news, so a sound and words

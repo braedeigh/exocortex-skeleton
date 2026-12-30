@@ -35,6 +35,8 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 - State folder: `~/.local/share/exo-ear/` — `ear.log` (everything all three
   processes print), `heard.jsonl`, `spool.jsonl`, `paused`, `quiet`,
   `window_key`, `ear.pid`, `lifx.json`, `sounds/` (the cue wavs),
+  `audio/<date>/<time>.m4a` (the sound of each saved entry; `--no-audio`
+  turns it off, and the entry's line in `heard.jsonl` names its file),
   `voice/keeper.wav` + `keeper.json` (the designed voice) and
   `voice/replies/` (the last ten minutes of spoken replies).
 - Reinstall / update: `git pull` then `./venv/bin/python3 ear.py --install`
@@ -47,6 +49,24 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 - The venv python here was 3.9 (Apple's command line tools). Code must keep
   working on 3.9: every file has `from __future__ import annotations`; don't
   use `match`, `X | Y` outside annotations, or other 3.10+ syntax at runtime.
+
+## What never reaches the journal
+
+Whisper was trained on subtitles, so a quiet room decodes to a video outro and
+a cough is transcribed as one. This was about **a third of everything saved**.
+It is not a confidence problem — the `no_speech_prob < 0.6` gate in
+`Transcriber.transcribe` doesn't catch it, because Whisper is confidently
+wrong, not unsure. `worth_keeping` instead looks for the two marks of such a
+transcript: every sentence is filler (`FILLER_WORDS`) or a known sign-off
+(`SIGNOFF_SENTENCES`), or one short sentence repeats `LOOP_REPEATS` times.
+
+**Keep the rule one-sided when you touch it.** It drops an utterance only when
+the WHOLE of it says nothing; one real sentence keeps everything. A cough in
+the journal is visible and deletable, a dropped thought is gone and unknowable,
+so `FILLER_WORDS` deliberately leaves out words that turn up in real sentences
+("like", "please", "time") even though sign-offs use them. `_sentences` strips
+apostrophes, so the sets hold only the plain spelling — Whisper punctuates the
+same sign-off both ways, and matching missed half of them until it did.
 
 ## Voices and sounds
 
