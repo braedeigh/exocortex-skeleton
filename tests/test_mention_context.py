@@ -565,3 +565,21 @@ def test_old_page_cards_show_only_the_time_they_have_and_chat_summaries_never_lo
     assert "- ~2026-02-02 10:16 [2026-02-02.1016b]" in pack
     assert "- 2026-03-20 09:00 [2026-03-20.0900b]" in pack
     assert "being continued" not in pack
+
+
+def test_a_name_that_starts_or_ends_with_punctuation_still_loads(vault):
+    """A thread named "Biology or Software?" or aliased "Amen (the book)": the
+    old `\\b` edge needed a letter at each end of the name, so these never fired."""
+    (vault / "Threads" / "career-fork.md").write_text(
+        "---\nname: Biology or Software?\naliases: [Amen (the book)]\n---\n\n## What it is\nMade up.\n")
+    conn = sqlstore.open_db()
+    add_card(conn, "2026-03-26.0900b", "still torn on Biology or Software? again")
+    add_card(conn, "2026-03-27.0900b", "reread Amen (the book) tonight")
+    conn.commit()
+    conn.close()
+    pack = pack_of(send("thinking about Biology or Software? today"))
+    assert "Thread: Biology or Software?" in pack
+    assert "still torn" in pack and "reread Amen" in pack
+    # Still whole words: a letter glued to the name is not the name.
+    assert mention_context.find_mentions(
+        "xAmen (the book)", mention_context.load_names()) == []

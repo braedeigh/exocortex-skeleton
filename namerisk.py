@@ -82,8 +82,13 @@ def clean_terms(terms):
 
 
 def whole_word(terms, ignore_case=True):
-    """Whole-word match for a list of names."""
-    return re.compile(r"\b(?:" + "|".join(re.escape(t) for t in terms) + r")\b",
+    """Whole-word match for a list of names.
+
+    A name counts when no letter, digit or underscore touches it on either
+    side. These are lookarounds, not `\\b`: `\\b` needs a word character at
+    the name's edge, so a name that starts or ends with punctuation
+    ("Amen (the book)", "Biology or Software?") could never match."""
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in terms) + r")(?!\w)",
                       re.IGNORECASE if ignore_case else 0)
 
 

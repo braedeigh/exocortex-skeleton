@@ -244,9 +244,9 @@ def load_names():
 
 def _term_pattern(terms):
     """Whole-word, any-case match for a list of names — the same rule the
-    journal's highlighter and the person page use."""
-    return re.compile(r"\b(?:" + "|".join(re.escape(t) for t in terms) + r")\b",
-                      re.IGNORECASE)
+    journal's highlighter and the person page use (namerisk.whole_word)."""
+    import namerisk
+    return namerisk.whole_word(terms)
 
 
 # --- What the owner said -----------------------------------------------------
