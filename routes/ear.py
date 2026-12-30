@@ -12,7 +12,7 @@ microphone; it transcribes locally and sends only text. This module touches
                            routes/push.py's hook door)
 
 Four doors:
-  POST /api/ear/heard   {secret, text, kind (note|command|house), closed_by, heard_at, device}
+  POST /api/ear/heard   {secret, text, kind (note|command|house|spark), closed_by, heard_at, device}
                         -> {ok, id, reply} or {ok, id, pending: {conv, offset}}
   GET  /api/ear/setup   (logged in) the url and secret to paste into the
                         listener — so setup is "open this page, copy two lines".
@@ -58,7 +58,17 @@ scripts/house.py, and is answered through the same polled reply door. It
 is **never journaled**: no B card when it is heard, no K card when House
 answers (the session is not a journaling one, and the vault's capture hook
 only records sessions armed by /journalstart). It lives only in the house
-session's own chat and the listening machine's local log. A "hey exo" command goes to the ear bot instead, which
+session's own chat and the listening machine's local log.
+
+A fourth kind, `spark`, is coding mode ("hey Spark …", about an hour): her
+words go to Spark (spark_session.py, her build partner, which passes them on
+to the sessions that build) through its mailbox, so they're taken whether
+Spark is free or busy, and the reply door waits for the reply to that very
+message (`mail`). Never journaled either; an entry closed by silence still
+goes, and Spark is told so. Either fairy can send the ear back to journaling
+by ending its reply with LEAVE_MARKER; the reply door answers `leave: true`.
+
+A "hey exo" command goes to the ear bot instead, which
 today only acknowledges; the trigger-word and model router it should become
 is in the build log. Owner's words: "I want keeper to be responsible for
 journaling. So keeper is who responds in a session when I'm journaling. I
@@ -135,15 +145,38 @@ def _answer_command(text: str) -> str:
     return "Got it."
 
 
-KINDS = ("note", "command", "house")
+KINDS = ("note", "command", "house", "spark")
 
 
 def _route(kind: str, closed_by) -> str:
     """Where an utterance goes. A journal entry (a note) belongs to the
     Keeper; a "hey exo" command belongs to the ear bot; a "hi house" entry
-    belongs to the house fairy. Trigger words and a model-based classifier
-    for commands are the ear bot's next step; today this is the whole table."""
-    return {"command": "earbot", "house": "house"}.get(kind, "keeper")
+    belongs to the house fairy; a "hey Spark" entry to Spark. Trigger words
+    and a model-based classifier for commands are the ear bot's next step;
+    today this is the whole table."""
+    return {"command": "earbot", "house": "house", "spark": "spark"}.get(kind, "keeper")
+
+
+# How a fairy the ear talks to sends the ear back to journaling: she says
+# she wants to stop, in any words, and its reply ends with this marker. The
+# reply door takes it off and answers `leave: true`, and the ear goes back.
+# The ear itself catches "back to journal" said plainly (tools/ear/modes.py
+# BACK_TO_JOURNAL); this is for everything else. Prompt that produced it:
+# "every persona can interact with the ear to change it back if I don't say
+# like the keyword. It can just understand what I'm saying."
+LEAVE_MARKER = "[[journal]]"
+LEAVE_RULE = (
+    "If she wants to go back to journaling, or to stop talking to you for now, however she "
+    "puts it, say a short goodbye and end your reply with " + LEAVE_MARKER + " so the ear "
+    "switches back to her journal."
+)
+
+
+def _take_leave(words: str):
+    """(the reply without the marker, whether it asked to go back)."""
+    if LEAVE_MARKER not in words:
+        return words, False
+    return " ".join(words.replace(LEAVE_MARKER, " ").split()), True
 
 
 def _keeper_conversation():
@@ -193,7 +226,7 @@ def _ask_keeper(text: str):
 # How a spoken house request is handed to the house fairy.
 HOUSE_FRAME = (
     "[Spoken aloud through the ear. Your reply will be read out loud: one or two "
-    "short plain sentences, no lists, no markdown.]\n\n{entry}"
+    "short plain sentences, no lists, no markdown. " + LEAVE_RULE + "]\n\n{entry}"
 )
 HOUSE_MODEL = "haiku"         # fast: every request waits on this turn
 
@@ -292,6 +325,82 @@ def _ask_house(text: str):
     return "pending", {"conv": conv_id, "offset": int(result.get("start_offset") or 0)}
 
 
+# ---------------------------------------------------------------------------
+# Spark: her build partner (spark_session.py), for an hour at a time.
+# ---------------------------------------------------------------------------
+
+# How a spoken entry is handed to Spark. Her words go after the frame
+# exactly as heard, because Spark passes them on to other sessions as hers.
+# An entry closed by a minute of quiet, not by "send it", says so: it may be
+# unfinished, and its reply is shown, not read out.
+SPARK_FRAME = (
+    "[Spoken aloud through the ear, in coding mode. {how} Her words follow exactly as "
+    "transcribed; quote them, not this note, when you pass them on. " + LEAVE_RULE + "]\n\n{entry}"
+)
+SPARK_SENT = ("She said \"send it\". Your reply will be read out loud: one to three short "
+              "plain sentences, no lists, no markdown.")
+SPARK_QUIET = ("She didn't say \"send it\": the entry closed after a minute of quiet, so it may "
+               "be unfinished or not meant for you yet. Your reply is shown on her screen, not "
+               "read out: keep it short, and ask rather than act if it isn't clear.")
+
+
+def _ask_spark(text: str, closed_by):
+    """Give Spark an entry through its mailbox, as hers and off the record.
+    The mailbox is what takes her words whether Spark is free (a turn starts
+    now) or busy (they are handed in at its next step), so nothing she says
+    to it in the hour is refused. Returns ("pending", {conv, offset, mail})
+    — the reply door then waits for the reply that follows this very
+    message — or ("reply", sentence) when it can't be asked."""
+    if not text:
+        return "reply", "I'm here. What's on your mind?"
+    import peermail
+    import spark_session
+    from routes import observatory
+    try:
+        conv_id = spark_session.spark_conversation()
+        log_path = observatory._chats_dir() / f"{conv_id}.jsonl"
+        offset = log_path.stat().st_size if log_path.exists() else 0
+        how = SPARK_QUIET if closed_by == "silence" else SPARK_SENT
+        row = peermail.send(conv_id, SPARK_FRAME.format(how=how, entry=text), kind="B", record=False)
+        observatory.drain_inbox(conv_id, fallback=True, now=True)
+    except Exception as exc:
+        print(f"ear: couldn't hand Spark the entry ({exc!r})", flush=True)
+        return "reply", "Spark couldn't be reached."
+    return "pending", {"conv": conv_id, "offset": offset, "mail": row["id"]}
+
+
+def _reply_to_mail(conv_id: str, offset: int, mail_id: int):
+    """None while Spark hasn't answered the mailbox message `mail_id`; its
+    reply once it has: the first turn result written after that message
+    appears in the chat (routes/observatory.py marks it with `mail_id`).
+    Empty if the turn that read it ended without one."""
+    from routes import observatory
+    entry = store.read("bot_chats/index", {}).get(conv_id)
+    if not isinstance(entry, dict):
+        return ""
+    try:
+        with open(observatory._chats_dir() / f"{conv_id}.jsonl", "r", encoding="utf-8") as fh:
+            fh.seek(max(0, int(offset)))
+            tail = fh.read()
+    except OSError:
+        return None
+    arrived = False
+    for line in tail.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not arrived:
+            arrived = event.get("type") == "user" and event.get("mail_id") == mail_id
+        elif event.get("type") == "result":
+            return str(event.get("result") or "").strip()
+    if not arrived or observatory._effective_running(conv_id, entry):
+        return None
+    return ""
+
+
 def _result_after(log_path, offset: int):
     """The turn's final text, read from the conversation log past the byte
     where the turn began; None if no result line has been written yet."""
@@ -354,13 +463,14 @@ def receive(data: dict, device) -> tuple:
     kind = data.get("kind") if data.get("kind") in KINDS else "note"
     if not text and kind == "note":
         return {"error": "text required"}, 400
-    # A house request is never journaled: straight to the house fairy,
+    closed_by = data.get("closed_by") if data.get("closed_by") in ("command", "silence") else None
+    # A house or Spark entry is never journaled: straight to its fairy,
     # off the record, with no card.
-    if kind == "house":
-        answer = {"ok": True, "id": None, "kind": "house", "closed_by": "command", "reply": ""}
-        how, what = _ask_house(text)
+    if kind in ("house", "spark"):
+        answer = {"ok": True, "id": None, "kind": kind, "closed_by": closed_by or "command", "reply": ""}
+        how, what = _ask_house(text) if kind == "house" else _ask_spark(text, closed_by)
         if how == "pending":
-            answer["pending"] = {**what, "card": None, "kind": "house"}
+            answer["pending"] = {**what, "card": None, "kind": kind}
         else:
             answer["reply"] = what
         return answer, 200
@@ -370,7 +480,6 @@ def receive(data: dict, device) -> tuple:
         cid = stream.record(who="B", body=body, tags=tags, ts=_parse_heard_at(data.get("heard_at")))
     except stream.StreamError as exc:
         return {"error": str(exc)}, 400
-    closed_by = data.get("closed_by") if data.get("closed_by") in ("command", "silence") else None
     answer = {"ok": True, "id": cid, "kind": kind, "closed_by": closed_by, "reply": ""}
     if _route(kind, closed_by) == "earbot":
         answer["reply"] = _answer_command(text)
@@ -384,20 +493,29 @@ def receive(data: dict, device) -> tuple:
 
 
 def reply(data: dict, device) -> tuple:
-    """Whether the reply to an entry sent earlier — {conv, offset, card} — has
-    been made yet: ({done: false}, 200) or ({done: true, reply}, 200)."""
+    """Whether the reply to an entry sent earlier — {conv, offset, card}, or
+    {conv, offset, mail} for one sent through the mailbox (Spark) — has
+    been made yet: ({done: false}, 200) or ({done: true, reply}, 200), with
+    `leave: true` when the fairy asked the ear to go back to journaling."""
     conv_id = str(data.get("conv") or "")
     card = str(data.get("card") or "")
     if not conv_id:
         return {"error": "conv required"}, 400
-    words = _keeper_reply(conv_id, data.get("offset") or 0)
+    if data.get("mail") is not None:
+        words = _reply_to_mail(conv_id, data.get("offset") or 0, int(data["mail"]))
+    else:
+        words = _keeper_reply(conv_id, data.get("offset") or 0)
     if words is None:
         return {"done": False}, 200
-    # Keep the Keeper's answer under the entry — never House's: the
-    # house conversation stays out of the journal.
+    words, leave = _take_leave(words)
+    # Keep the Keeper's answer under the entry — never House's or Spark's:
+    # those conversations stay out of the journal (a Spark entry has no card).
     if words and card and not _is_house_conversation(conv_id):
         _record_reply(words, answering=card, tags=["voice", _device_tag(device)])
-    return {"done": True, "reply": words}, 200
+    answer = {"done": True, "reply": words}
+    if leave:
+        answer["leave"] = True
+    return answer, 200
 
 
 def delete(data: dict) -> tuple:

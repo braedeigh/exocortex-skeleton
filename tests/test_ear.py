@@ -370,6 +370,87 @@ def test_when_the_house_cannot_take_it_she_hears_so_at_once(client, tmp_path, mo
     assert stream.load_all_cards() == []
 
 
+def _spark_chat(tmp_path, monkeypatch, running=True):
+    """Spark's session in a test: made the real way (spark_session), its
+    chat log in a temp folder, the mailbox real, and the turn starter
+    recorded instead of run. Returns (conv, log path, drained convs)."""
+    import spark_session
+    from routes import observatory
+    monkeypatch.delenv("EXOCORTEX_CONV_ID", raising=False)   # the web server never has it
+    (store.DATA_DIR / "bot_chats").mkdir(parents=True, exist_ok=True)
+    chats = tmp_path / "chats"; chats.mkdir()
+    monkeypatch.setattr(observatory, "_chats_dir", lambda: chats)
+    drained = []
+    monkeypatch.setattr(observatory, "drain_inbox", lambda conv, **kw: drained.append(conv) or True)
+    monkeypatch.setattr(observatory, "_effective_running", lambda conv, entry: running)
+    conv = spark_session.ensure_helper()
+    log = chats / f"{conv}.jsonl"
+    log.write_text('{"type": "user", "text": "an earlier typed message"}\n')
+    return conv, log, drained
+
+
+def test_words_for_spark_reach_it_verbatim_through_its_mailbox_and_the_reply_is_the_one_to_them(client, tmp_path, monkeypatch):
+    import peermail
+    conv, log, drained = _spark_chat(tmp_path, monkeypatch)
+    ask = {"secret": ear_route._secret(), "text": "Tell the phone session the chip is too small.",
+           "kind": "spark", "closed_by": "command", "device": "kitchen-mac"}
+    body = client.post("/api/ear/heard", json=ask).get_json()
+
+    # Off the record and out of the journal: no card, her words in Spark's
+    # mailbox as hers, exactly as heard, after a note on how they came.
+    assert body["id"] is None and body["kind"] == "spark" and stream.load_all_cards() == []
+    pending = body["pending"]
+    assert pending["conv"] == conv and drained == [conv]
+    (row,) = peermail.waiting(conv)
+    assert (row["kind"], row["record"], row["id"]) == ("B", 0, pending["mail"])
+    assert row["text"].endswith("\n\nTell the phone session the chip is too small.")
+    assert "read out loud" in row["text"] and ear_route.LEAVE_MARKER in row["text"]
+
+    def poll():
+        return client.post("/api/ear/reply", json={"secret": ear_route._secret(), "device": "kitchen-mac",
+                                                   **pending}).get_json()
+
+    # Spark was busy: the turn already running ends first, and its words are
+    # not the answer to hers. Until her message is in the chat, keep waiting.
+    with log.open("a") as fh:
+        fh.write('{"type": "result", "result": "The answer to something else."}\n')
+    assert poll() == {"done": False}
+    with log.open("a") as fh:
+        fh.write(json.dumps({"type": "user", "text": row["text"], "mail_id": row["id"], "off_record": True}) + "\n")
+        fh.write('{"type": "assistant", "message": {"content": []}}\n')
+    assert poll() == {"done": False}
+    with log.open("a") as fh:
+        fh.write('{"type": "result", "result": " Passed it on to the phone session, in your words. "}\n')
+    assert poll() == {"done": True, "reply": "Passed it on to the phone session, in your words."}
+    assert stream.load_all_cards() == [], "no K card for Spark's answer"
+
+
+def test_a_spark_entry_closed_by_silence_still_goes_and_spark_is_told_how_it_closed(client, tmp_path, monkeypatch):
+    import peermail
+    conv, _log, _drained = _spark_chat(tmp_path, monkeypatch)
+    body = client.post("/api/ear/heard", json={"secret": ear_route._secret(), "text": "maybe the ear should",
+                                               "kind": "spark", "closed_by": "silence"}).get_json()
+    assert body["closed_by"] == "silence" and body["pending"]["mail"]
+    (row,) = peermail.waiting(conv)
+    assert "didn't say \"send it\"" in row["text"] and "not read out" in row["text"]
+    assert row["text"].endswith("maybe the ear should")
+
+
+def test_a_fairy_can_send_the_ear_back_to_journaling_by_understanding_her(client, tmp_path, monkeypatch):
+    conv, log, _drained = _spark_chat(tmp_path, monkeypatch, running=False)
+    pending = client.post("/api/ear/heard", json={"secret": ear_route._secret(), "text": "ok I'm done with code stuff",
+                                                  "kind": "spark", "closed_by": "command"}).get_json()["pending"]
+    import peermail
+    (row,) = peermail.waiting(conv)
+    with log.open("a") as fh:
+        fh.write(json.dumps({"type": "user", "text": row["text"], "mail_id": row["id"]}) + "\n")
+        fh.write(json.dumps({"type": "result", "result": "Sounds good, back to your journal. " + ear_route.LEAVE_MARKER}) + "\n")
+    body = client.post("/api/ear/reply", json={"secret": ear_route._secret(), **pending}).get_json()
+    assert body == {"done": True, "reply": "Sounds good, back to your journal.", "leave": True}
+    # House is told the same rule.
+    assert ear_route.LEAVE_MARKER in ear_route.HOUSE_FRAME
+
+
 def test_empty_text_is_refused_unless_it_is_a_bare_wake_word(client):
     secret = ear_route._secret()
     assert client.post("/api/ear/heard", json={"secret": secret, "text": "  "}).status_code == 400
