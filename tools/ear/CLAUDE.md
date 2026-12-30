@@ -65,9 +65,11 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
   light's state changes): listening chime (startup, after resume, after a
   reply ends; ≥10 s apart), blip (hearing), thinking (once per wait), sent,
   saved, notice. A cue never sets `self.speaking`. Its own lines go to the
-  page as `speaking` with `speaker: "ear"`, `aloud: false`. Only the
-  microphone warning is still spoken with `say`. The Read-aloud switch,
-  `--no-speak` and `--no-sounds` silence the cues.
+  page as `speaking` with `speaker: "ear"`, `aloud: false`. Nothing of the
+  ear's is spoken: a warning (`speak(..., warning=True)`, e.g. the mic
+  giving pure silence) plays the `error` cue even with the switch off and
+  stays on the page in red (`speaking.warning`). The Read-aloud switch,
+  `--no-speak` and `--no-sounds` silence the other cues.
 - **Her voice level** goes to the page as a named `event: level` about ten
   times a second while she talks, through a newest-only slot per page
   (`window.Watcher`), never the picture queue, and never in `/state`.

@@ -402,7 +402,7 @@ LEVELS_PER_SECOND = 20         # how finely a reply's loudness shape is sent to 
 
 def _say(text: str, voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
     """Speak in the plain Mac voice, straight out (no file), at `rate` words
-    a minute. The microphone warning uses this, and it is the Keeper's last
+    a minute. It is the Keeper's last
     fallback when no sound file could be made. Returns the running process
     so the loop can stay deaf until it ends, or None."""
     if not shutil.which("say"):
@@ -852,10 +852,9 @@ class Ear:
         ("Got it.", "Nothing to send.", "Saved. The Keeper is busy…") are
         shown on the page as words, with `cue` (a sound, see Cues) instead
         of being read out, so the ear never makes her deaf for them. `shown`
-        is the entry it answers in the window's list. The one exception is
-        a warning (the microphone isn't allowed), spoken in the plain Mac
-        voice unless --no-speak, switch or not: nothing else would reach
-        her then.
+        is the entry it answers in the window's list. A warning (the
+        microphone isn't allowed) is the error sound, played even with the
+        Read-aloud switch off, and words that stay on the page.
 
         `speaker="keeper"` is the Keeper's reply: rendered to a file in its
         own voice (Voice.render: the designed voice, else the Mac voice),
@@ -863,10 +862,14 @@ class Ear:
         shape of that very sound, timed from when it starts playing."""
         rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
         if warning:
-            aloud = bool(self.args.speak)
-            if aloud:
-                self.speaking = _say(text, self.args.voice, rate)
-            self._show_speaking(shown, text, rate, aloud, speaker="ear")
+            # An error the ear can't fix itself: the error sound (even with
+            # the Read-aloud switch off; only --no-speak or --no-sounds stop
+            # it) and the words on the page, kept there until something
+            # else is said. No voice: the ear has none.
+            print(f"[{_clock()}] ear error: {text}", flush=True)
+            if self.args.speak and getattr(self.args, "sounds", True):
+                _play_file(sounds.make_cue("error", self.cues.folder))
+            self._show_speaking(shown, text, rate, False, speaker="ear", warning=True)
             return
         if speaker == "keeper":
             return self._speak_keeper(text, shown, rate)
@@ -900,7 +903,8 @@ class Ear:
         self._show_speaking(shown, text, words_per_minute(text, rendering["seconds"]), True,
                             speaker="keeper", levels=levels, voice=rendering["how"])
 
-    def _show_speaking(self, shown, text: str, pace: float, aloud: bool, speaker: str, levels=None, voice=None):
+    def _show_speaking(self, shown, text: str, pace: float, aloud: bool, speaker: str, levels=None, voice=None,
+                       warning: bool = False):
         """Tell the page what is being said, from now, at `pace` words a
         minute. `levels` is the sound's loudness shape (LEVELS_PER_SECOND
         values a second) for the background wave; `voice` says whose voice
@@ -913,6 +917,8 @@ class Ear:
             speaking.update(levels=levels, levels_per_second=LEVELS_PER_SECOND)
         if voice:
             speaking["voice"] = voice
+        if warning:
+            speaking["warning"] = True      # the page keeps these words up until something else is said
         self.window.set_speaking(speaking)
 
     # --- the window ----------------------------------------------------------

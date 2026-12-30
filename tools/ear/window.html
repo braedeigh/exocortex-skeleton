@@ -122,6 +122,7 @@
   /* The ear's own words ("Nothing to send.", "Saved. The Keeper is busy…"):
      the ear has no voice, so they are shown here, with a sound, for a while. */
   .notice { margin: -4px 0 16px; font-size: 18px; color: var(--secondary); }
+  .notice.warning { color: var(--offline); font-weight: 600; font-size: 22px; }
 
   /* The word stage: the newest word lands in the centre; the ones before it
      slide left and fade. The track moves, not the words, so a slide is one
@@ -477,15 +478,18 @@ function draw() {
 }
 
 // The ear's own words, under the state line: shown while they play on the
-// stage and for eight seconds after, then gone.
+// stage and for eight seconds after, then gone. An error (speaking.warning,
+// e.g. the microphone isn't allowed) stays, in the offline red, until
+// something else is said.
 function drawNotice() {
   const speaking = picture && picture.speaking;
   let text = "";
   if (speaking && speaking.speaker === "ear" && speaking.text) {
     const seconds = wordsOf(speaking.text).length * 60 / (speaking.words_per_minute || 185);
-    if (Date.now() / 1000 < speaking.started_at + seconds + 8) text = speaking.text;
+    if (speaking.warning || Date.now() / 1000 < speaking.started_at + seconds + 8) text = speaking.text;
   }
   el("notice").textContent = text;
+  el("notice").classList.toggle("warning", Boolean(text && speaking.warning));
   el("notice").hidden = !text;
 }
 

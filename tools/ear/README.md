@@ -151,8 +151,10 @@ Mac the first time (nothing downloaded):
   server can't be reached.
 
 The "Read replies aloud" switch silences them too; `--no-sounds` turns
-them off for good. Only one thing is still said in the Mac voice: "the
-microphone isn't allowed", because nothing else would reach you then.
+them off for good. One more, the **error sound** (three low falling notes),
+plays when something is wrong that you have to fix, like the Mac not
+allowing the microphone; it plays even with the switch off, and the
+problem stays written on the screen in red until something else happens.
 
 ## Always running
 
@@ -228,9 +230,8 @@ two ways:
 
 The light is soft teal while an entry is open and waiting.
 
-`--voice Ava` picks the Mac voice for the microphone warning, and for the
-Keeper when its own voice can't answer, unless `--keeper-voice` names
-another (`say -v '?'` lists them; better ones download in System Settings
+`--voice Ava` picks the Mac voice the Keeper falls back to when its own
+voice can't answer, unless `--keeper-voice` names another (`say -v '?'` lists them; better ones download in System Settings
 under Accessibility, Spoken Content).
 
 ## Pausing

@@ -1073,15 +1073,19 @@ def test_with_no_designed_voice_the_ear_says_which_step_is_missing_and_uses_the_
 
 # ---- the ear's own sounds ----------------------------------------------------
 
-def test_the_ears_own_lines_are_a_sound_and_words_on_the_page_and_only_the_mic_warning_is_spoken(windowed):
+def test_the_ears_own_lines_are_sounds_and_words_on_the_page_and_an_error_says_so_without_a_voice(windowed):
     ear = windowed
     ear.handle_utterance("send it", now=1.0)                       # nothing drafted
     speaking = ear.look()["speaking"]
     assert (speaking["text"], speaking["speaker"], speaking["aloud"]) == ("Nothing to send.", "ear", False)
     assert ear.say.said == [] and ear.player.cues == ["notice"] and not ear.is_speaking()
+    # an error she must fix: the error sound even with the switch off, words kept on the page, no voice
+    ear.look("/do/aloud-off", method="POST")
+    ear.do_actions(2.0, ear.heard_log.parent / "paused")
     ear.speak("The ear can't hear. The microphone isn't allowed yet.", warning=True)
-    assert ear.say.said == ["The ear can't hear. The microphone isn't allowed yet."], \
-        "nothing else would reach her when the microphone is refused"
+    speaking = ear.look()["speaking"]
+    assert ear.say.said == [] and ear.player.cues[-1] == "error" and not ear.is_speaking()
+    assert (speaking["text"], speaking["warning"]) == ("The ear can't hear. The microphone isn't allowed yet.", True)
 
 
 def test_sounds_never_make_the_ear_deaf_and_the_blip_comes_once_an_utterance(ear):

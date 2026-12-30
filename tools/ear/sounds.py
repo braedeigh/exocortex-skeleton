@@ -5,7 +5,7 @@ Two jobs:
   the ear's cues    the little sounds the ear makes instead of talking: a
                     listening chime, a blip when it starts hearing you, a
                     thinking chime, a done sound for sent and for saved, and
-                    a notice tap. They are built here from plain sine tones
+                    a notice tap, and an error sound. They are built here from plain sine tones
                     with a soft start and a slow fade (CUES, make_cue), and
                     written once to ~/.local/share/exo-ear/sounds/. No sound
                     files are downloaded or kept in the repo.
@@ -59,6 +59,9 @@ CUES = {
     "saved":     [(293.7, 0.00, 0.50, 0.18)],
     # notice: a neutral double tap — "read the screen".
     "notice":    [(523.3, 0.00, 0.07, 0.15), (523.3, 0.16, 0.07, 0.15)],
+    # error: three low falling notes — "something is wrong, look at the
+    # screen". The one cue meant to be unmistakable, still never loud.
+    "error":     [(392.0, 0.00, 0.20, 0.22), (329.6, 0.20, 0.20, 0.22), (261.6, 0.40, 0.32, 0.22)],
 }
 
 
