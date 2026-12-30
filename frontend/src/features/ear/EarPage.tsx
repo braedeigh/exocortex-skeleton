@@ -56,7 +56,7 @@ const ALOUD_KEY = 'ear.aloud';
 const HOLD_TAIL_MS = 250;        // keep listening a moment after she lets go, so the last word isn't cut
 const SHORTEST_HOLD_SECONDS = 0.35;
 const REPLY_POLL_MS = 1500;
-const REPLY_GIVE_UP_MS = 5 * 60 * 1000;
+const REPLY_GIVE_UP_SECONDS = 5 * 60;   // the Keeper's; a mode brings its own `wait`
 
 const clock = () => performance.now() / 1000;
 
@@ -134,46 +134,63 @@ export function EarPage() {
     setView(logic.current);
   }, []);
 
-  // Wait for a reply the server is still making, then show and read it.
-  const awaitReply = useCallback(async (key: number, pending: Pending): Promise<string> => {
-    const gaveUpAt = Date.now() + REPLY_GIVE_UP_MS;
+  // Wait for a reply the server is still making. Gives up after the mode's
+  // own wait (Spark's is ten minutes), or five minutes for the Keeper; null
+  // then, so the entry can say where the answer will turn up.
+  const awaitReply = useCallback(async (pending: Pending, waitSeconds: number) => {
+    const gaveUpAt = Date.now() + waitSeconds * 1000;
     while (Date.now() < gaveUpAt) {
       await new Promise((resolve) => setTimeout(resolve, REPLY_POLL_MS));
       try {
         const answer = await pollReply(pending);
-        if (answer.done) return answer.reply ?? '';
+        if (answer.done) return { reply: answer.reply ?? '', leave: Boolean(answer.leave) };
       } catch {
         // A dropped poll on a phone connection: try again next round.
       }
     }
-    changeEntry(key, { status: 'failed', reply: 'No reply came.' });
-    return '';
+    return null;
   }, []);
 
   // Send one finished entry and see it through to its reply.
   const send = useCallback(async (entry: Send) => {
     const key = ++entryKey.current;
-    const isMode = (setupRef.current?.modes ?? []).some((m) => m.kind === entry.kind);
-    if (isMode) awaitingMode.current += 1;
+    const mode = (setupRef.current?.modes ?? []).find((m) => m.kind === entry.kind);
+    if (mode) awaitingMode.current += 1;
     setEntries((all) => [{ key, text: entry.text, kind: entry.kind, status: 'sending', card: null, reply: '' } as Entry, ...all].slice(0, 30));
     try {
       const answer = await sendEntry(entry);
       changeEntry(key, { card: answer.id });
       let reply = answer.reply || '';
+      let leave = false;
       if (answer.pending) {
         changeEntry(key, { status: 'thinking' });
-        reply = await awaitReply(key, answer.pending);
+        const waited = await awaitReply(answer.pending, mode?.wait ?? REPLY_GIVE_UP_SECONDS);
+        if (waited === null) {
+          const where = mode?.stays ? `${mode.label} is still on it. The answer will be in its chat.`
+            : mode ? `${mode.label} didn't answer in time.`
+            : 'The Keeper is still thinking. The answer will be in the journal.';
+          changeEntry(key, { status: 'failed', reply: where });
+          return;
+        }
+        ({ reply, leave } = waited);
       }
       if (entry.closedBy === 'silence' && !reply) {
         changeEntry(key, { status: 'saved' });
       } else {
         changeEntry(key, { status: 'answered', reply });
-        await speak(reply);
+        // An entry closed by quiet gets its reply shown, not read out.
+        if (entry.closedBy !== 'silence') await speak(reply);
+      }
+      // The fairy heard she wants the journal back: go, once it has spoken.
+      if (leave && mode && logic.current.mode === mode.kind) {
+        logic.current = choose(logic.current, null, clock()).state;
+        setView(logic.current);
+        setNotice('Back to the journal.');
       }
     } catch (error) {
       changeEntry(key, { status: 'failed', reply: (error as Error).message });
     } finally {
-      if (isMode) modeReplyFinished();
+      if (mode) modeReplyFinished();
     }
   }, [awaitReply, modeReplyFinished, speak]);
 
@@ -242,7 +259,7 @@ export function EarPage() {
   useEffect(() => {
     const timer = window.setInterval(() => {
       const timeout = setupRef.current?.draft_timeout ?? 60;
-      const step = tick(logic.current, clock(), timeout, awaitingMode.current > 0);
+      const step = tick(logic.current, clock(), timeout, awaitingMode.current > 0, setupRef.current?.modes ?? []);
       if (step.events.length || step.state !== logic.current) apply(step);
     }, 1000);
     return () => window.clearInterval(timer);
@@ -347,7 +364,7 @@ export function EarPage() {
     }
   };
 
-  const target = listeningForMode(view) ? view.mode : null;
+  const target = listeningForMode(view, modes) ? view.mode : null;
   const gathering = (target ? view.modeDraft : view.draft).join(' ');
   const statusWords: Record<Status, string> = {
     sending: 'Sending…', thinking: 'Thinking…', answered: '', saved: 'Saved', failed: 'Not sent', dropped: 'Not sent (left in silence)',
@@ -396,7 +413,7 @@ export function EarPage() {
         <div className={styles.gathering}>
           <div className={styles.gatheringHead}>To {labelOf(target)}, so far</div>
           <p className={styles.gatheringText}>{gathering}</p>
-          <button type="button" className={styles.sendNow} onClick={() => apply(sendNow(logic.current))}>Send it</button>
+          <button type="button" className={styles.sendNow} onClick={() => apply(sendNow(logic.current, modes))}>Send it</button>
         </div>
       )}
 

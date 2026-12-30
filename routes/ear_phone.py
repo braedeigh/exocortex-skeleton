@@ -23,7 +23,7 @@ needs no secret: she is signed in.
   GET  /api/ear/phone/setup   the modes and timings the page needs; starts
                               the hearing warming up
   POST /api/ear/phone/hear    16-bit sound at 16,000 a second ->
-                              {text, worth, kind, words, closes, before, exit}
+                              {text, worth, kind, words, closes, before, exits}
   POST /api/ear/phone/send    {text, kind, closed_by} -> as /api/ear/heard
   POST /api/ear/phone/reply   {conv, offset, card} -> as /api/ear/reply
   POST /api/ear/phone/delete  {card} -> take a spoken entry back out
@@ -62,11 +62,11 @@ def read_words(text: str) -> dict:
     with the room ear's rules. `kind` and `words` are wake.parse's (a mode's
     kind when it opened with "hi house", "command" for "hey exo", else
     "note"); `closes`/`before` say whether it ended with "send it" and what
-    came before; `exit` names the mode whose goodbye ("thanks house") the
-    whole utterance is."""
+    came before; `exits` lists the modes the whole utterance ends — its
+    own goodbye ("thanks house"), or every mode for "back to journal"."""
     heard = wake.parse(text)
     closes, before = drafting.split_close_phrase(heard.text)
-    leaving = next((mode.kind for mode in modes.MODES if modes.is_exit(mode, text)), None)
+    leaving = [mode.kind for mode in modes.MODES if modes.is_exit(mode, text)]
     return {
         "text": text,
         "worth": room_ear.worth_keeping(text),
@@ -74,7 +74,7 @@ def read_words(text: str) -> dict:
         "words": heard.text,
         "closes": closes,
         "before": before,
-        "exit": leaving,
+        "exits": leaving,
     }
 
 
@@ -88,7 +88,11 @@ def register(app):
         except OSError:
             pass
         return jsonify({
-            "modes": [{"kind": mode.kind, "label": mode.label, "follow_up": mode.follow_up}
+            # What each mode is like (tools/ear/modes.py says it in full):
+            # how long it listens after a reply, whether its whole window is
+            # its own, whether a silent entry is still sent, how long to wait.
+            "modes": [{"kind": mode.kind, "label": mode.label, "follow_up": mode.follow_up,
+                       "stays": mode.stays, "send_on_silence": mode.send_on_silence, "wait": mode.wait}
                       for mode in modes.MODES],
             "draft_timeout": DRAFT_TIMEOUT_SECONDS,
             "hearing_ready": ear_hearing.ready(),

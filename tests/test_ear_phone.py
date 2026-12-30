@@ -53,12 +53,13 @@ SOUND = bytes(2 * 16000)     # a second of silence; the fake model ignores it
 
 
 @pytest.mark.parametrize("spoken, expect", [
-    ("I finally fixed the gate.", {"kind": "note", "closes": False, "exit": None}),
-    ("The gate is fixed, send it.", {"kind": "note", "closes": True, "before": "The gate is fixed", "exit": None}),
+    ("I finally fixed the gate.", {"kind": "note", "closes": False, "exits": []}),
+    ("The gate is fixed, send it.", {"kind": "note", "closes": True, "before": "The gate is fixed", "exits": []}),
     ("Hi house, dim the lamp. Send it.", {"kind": "house", "words": "dim the lamp. Send it.", "closes": True,
-                                          "before": "dim the lamp.", "exit": None}),
+                                          "before": "dim the lamp.", "exits": []}),
     ("Hey exo what time is it", {"kind": "command", "words": "what time is it"}),
-    ("Thanks house.", {"exit": "house"}),
+    ("Thanks house.", {"exits": ["house"]}),
+    ("Back to journaling.", {"exits": ["house", "spark"]}),
     ("Thanks for watching.", {"worth": False}),
 ])
 def test_sound_from_the_phone_is_heard_and_read_with_the_room_ears_rules(client, hearing, spoken, expect):

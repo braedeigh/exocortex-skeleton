@@ -13,8 +13,11 @@
  *   a mode         "hi house" (or tapping House) and her words go to that
  *                  conversation instead; after its reply she has the mode's
  *                  follow-up time to say more without the wake phrase, then
- *                  it is journaling again. "thanks house" ends it early. A
- *                  mode's entry left in silence is NOT sent.
+ *                  it is journaling again. "thanks house" or "back to
+ *                  journal" ends it early. A brief mode (House) hands the
+ *                  time its reply is coming back to the journal and never
+ *                  sends an entry left in silence; one that `stays` (Spark)
+ *                  keeps that time too, and sends a silent entry marked so.
  *   "hey exo …"    a command, sent at once
  *
  * Two ways to talk:
@@ -43,8 +46,8 @@ export interface Heard {
   closes: boolean;
   /** `words` before the close phrase (all of them when it didn't close) */
   before: string;
-  /** the mode whose goodbye the whole utterance is ("thanks house"), if any */
-  exit: string | null;
+  /** the modes the whole utterance ends: its goodbye ("thanks house"), or all of them for "back to journal" */
+  exits: string[];
 }
 
 export interface ModeInfo {
@@ -52,6 +55,12 @@ export interface ModeInfo {
   label: string;
   /** seconds she can keep talking to the mode after its reply, no wake phrase needed */
   follow_up: number;
+  /** the whole window is the mode's: talk while its reply is coming is for it too */
+  stays?: boolean;
+  /** an entry left in silence is still sent, marked as closed by silence */
+  send_on_silence?: boolean;
+  /** seconds to wait for its reply before saying it is late */
+  wait?: number;
 }
 
 export type ClosedBy = 'command' | 'silence' | null;
@@ -107,15 +116,21 @@ export interface Step {
 
 const NOTHING_TO_SEND = 'Nothing to send.';
 
-/** Whether what she says now is for the mode: while its entry is open, and
- * in the follow-up after its reply. Between sending and the reply being
- * done it isn't — then it's a journal thought, as on the room ear. */
-export function listeningForMode(state: EarState): boolean {
-  return state.mode !== null && (state.modeOpen || state.followUpUntil !== null);
+function modeOf(kind: string | null, modes: ModeInfo[]): ModeInfo | undefined {
+  return modes.find((mode) => mode.kind === kind);
 }
 
 function isMode(kind: string, modes: ModeInfo[]): boolean {
-  return modes.some((mode) => mode.kind === kind);
+  return modeOf(kind, modes) !== undefined;
+}
+
+/** Whether what she says now is for the mode: while its entry is open, and
+ * in the follow-up after its reply. Between sending and the reply being
+ * done it isn't for a brief mode (House) — then it's a journal thought, as
+ * on the room ear — but it is for a mode that stays (Spark). */
+export function listeningForMode(state: EarState, modes: ModeInfo[]): boolean {
+  if (state.mode === null) return false;
+  return Boolean(modeOf(state.mode, modes)?.stays) || state.modeOpen || state.followUpUntil !== null;
 }
 
 /** Switch into a mode (or open a new entry for the one she's already in). */
@@ -160,8 +175,8 @@ export function heardOpen(state: EarState, heard: Heard, now: number, modes: Mod
     return { state: feedMode(opened, heard, now, events), events };
   }
   if (state.mode !== null && heard.kind !== 'command') {
-    if (heard.exit === state.mode) return { state: leaveMode(state, 'she said goodbye', events), events };
-    if (listeningForMode(state)) return { state: feedMode(state, heard, now, events), events };
+    if (heard.exits.includes(state.mode)) return { state: leaveMode(state, 'she said goodbye', events), events };
+    if (listeningForMode(state, modes)) return { state: feedMode(state, heard, now, events), events };
   }
   if (heard.kind === 'command') {
     events.push({ type: 'send', send: { text: heard.words, kind: 'command', closedBy: null } });
@@ -191,8 +206,8 @@ export function heardHold(state: EarState, heard: Heard, now: number, modes: Mod
     return { state: sendToMode(opened, heard.before, events), events };
   }
   if (state.mode !== null && heard.kind !== 'command') {
-    if (heard.exit === state.mode) return { state: leaveMode(state, 'she said goodbye', events), events };
-    if (listeningForMode(state)) {
+    if (heard.exits.includes(state.mode)) return { state: leaveMode(state, 'she said goodbye', events), events };
+    if (listeningForMode(state, modes)) {
       if (!heard.before) return { state, events };
       return { state: sendToMode({ ...state, modeOpen: true }, heard.before, events), events };
     }
@@ -225,8 +240,7 @@ export function choose(state: EarState, kind: string | null, now: number): Step 
 /** A mode's reply has been read out (or shown): the follow-up starts now. */
 export function replyDone(state: EarState, now: number, modes: ModeInfo[]): EarState {
   if (!state.followUpOwed || state.mode === null) return state;
-  const mode = modes.find((m) => m.kind === state.mode);
-  return { ...state, followUpOwed: false, followUpUntil: now + (mode?.follow_up ?? 20) };
+  return { ...state, followUpOwed: false, followUpUntil: now + (modeOf(state.mode, modes)?.follow_up ?? 20) };
 }
 
 /**
@@ -234,7 +248,7 @@ export function replyDone(state: EarState, now: number, modes: ModeInfo[]): EarS
  * conversation over? Mirrors Ear.tick / tick_mode. `awaiting` is whether a
  * mode's reply is still on its way (the follow-up can't end while it is).
  */
-export function tick(state: EarState, now: number, timeoutSeconds: number, awaiting: boolean): Step {
+export function tick(state: EarState, now: number, timeoutSeconds: number, awaiting: boolean, modes: ModeInfo[]): Step {
   const events: EarEvent[] = [];
   let next = state;
   if (next.draft.length && now - next.draftLast >= timeoutSeconds) {
@@ -242,12 +256,22 @@ export function tick(state: EarState, now: number, timeoutSeconds: number, await
     next = { ...next, draft: [] };
   }
   if (next.mode !== null) {
-    // A mode's entry left in silence is not sent: lights shouldn't change unasked.
+    const mode = modeOf(next.mode, modes);
     if (next.modeDraft.length && now - next.modeDraftLast >= timeoutSeconds) {
-      events.push({ type: 'dropped', text: next.modeDraft.join(' '), mode: next.mode });
-      next = leaveMode(next, 'an entry left in silence is not sent', events);
+      // A mode's entry left in silence: Spark's is still sent, marked so;
+      // House's is not (lights shouldn't change unasked).
+      if (mode?.send_on_silence) {
+        events.push({ type: 'send', send: { text: next.modeDraft.join(' ').trim(), kind: next.mode, closedBy: 'silence' } });
+        next = { ...next, modeOpen: false, modeDraft: [], followUpOwed: true };
+      } else {
+        events.push({ type: 'dropped', text: next.modeDraft.join(' '), mode: next.mode });
+        next = leaveMode(next, 'an entry left in silence is not sent', events);
+      }
     } else if (next.modeOpen && !next.modeDraft.length && now - next.modeLast >= timeoutSeconds) {
-      next = leaveMode(next, 'woken, then nothing said', events);
+      // Woken and nothing said: a brief mode ends; one that stays listens
+      // out its window, counted from when she woke it.
+      if (mode?.stays) next = { ...next, modeOpen: false, followUpUntil: next.modeLast + mode.follow_up };
+      else next = leaveMode(next, 'woken, then nothing said', events);
     } else if (next.followUpUntil !== null && now >= next.followUpUntil && !next.modeOpen && !awaiting) {
       next = leaveMode(next, 'quiet after the reply', events);
     }
@@ -256,9 +280,9 @@ export function tick(state: EarState, now: number, timeoutSeconds: number, await
 }
 
 /** The Send button under the entry being spoken: close it as "send it" would. */
-export function sendNow(state: EarState): Step {
+export function sendNow(state: EarState, modes: ModeInfo[]): Step {
   const events: EarEvent[] = [];
-  if (listeningForMode(state) && state.modeDraft.length) {
+  if (listeningForMode(state, modes) && state.modeDraft.length) {
     return { state: sendToMode(state, state.modeDraft.join(' ').trim(), events), events };
   }
   if (!state.draft.length) return { state, events };

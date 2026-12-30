@@ -17,6 +17,8 @@ export interface Pending {
   offset: number;
   card: string | null;
   kind?: string;
+  /** Spark's mailbox message, so the reply door finds the answer to this one */
+  mail?: number;
 }
 
 export interface SendAnswer {
@@ -57,7 +59,8 @@ export function sendEntry(send: Send): Promise<SendAnswer> {
   });
 }
 
-export function pollReply(pending: Pending): Promise<{ done: boolean; reply?: string }> {
+/** `leave` is the fairy saying she wants the journal back (routes/ear.py). */
+export function pollReply(pending: Pending): Promise<{ done: boolean; reply?: string; leave?: boolean }> {
   return api.post('/api/ear/phone/reply', pending);
 }
 
