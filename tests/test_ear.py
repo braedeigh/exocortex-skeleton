@@ -975,27 +975,86 @@ def test_the_popup_stays_up_while_the_reply_plays_and_goes_after_the_linger():
     assert popper.feed(reply, 30.0, wall=1030.0) == "hide"
 
 
-def test_a_minimized_popup_stays_the_bar_until_it_is_pulled_back_up():
-    """Minimizing is a standing choice, not a pause: the bar at the bottom
-    stays whatever the ear is doing, and does not put itself away — otherwise
-    there would be nothing left to pull up. Pulled back up it is an ordinary
-    pop-up again, gone once things have been quiet for a while."""
-    popper = ear_popup.Popper(linger_seconds=20)
+def test_the_popup_opens_little_at_the_keyboard_and_big_when_she_is_away():
+    """The two sizes, and the whole point of them: a panel beside her work
+    while she is working, the across-the-room view when she is not at the
+    machine. Speech is not an input event, so narrating from bed keeps the
+    idle clock climbing, which is what makes the rule readable at all.
+
+    The rest of this is the two rules that keep it from being twitchy. The
+    size is settled once per show and never judged again while the window is
+    up — one that resized itself mid-reply would be horrible. The single
+    exception runs in one direction only: big drops to little when she comes
+    back to the keyboard, and little never grows on its own, so the two sizes
+    cannot flap between each other."""
+    since = {"touch": 0.0}
+    popper = ear_popup.Popper(linger_seconds=20, big_after=180,
+                              idle=lambda: since["touch"])
     talking = {"draft": {"text": "Hello"}, "entries": []}
     quiet = {"draft": {"text": ""}, "entries": []}
     popper.feed(quiet, 0.0)
+
+    # at the keyboard: the little panel, beside what she is working in
+    since["touch"] = 4.0
     assert popper.feed(talking, 1.0) == "show"
-    popper.minimize()
-    assert popper.feed(talking, 2.0) is None, "it is the bar now; the window is left alone"
-    assert popper.feed(quiet, 30.0) is None, "and the bar does not put itself away"
-    for moment in (60.0, 600.0, 90000.0):
-        assert popper.feed(quiet, moment) is None, "however long it is quiet"
-    assert popper.feed(talking, 90001.0) is None, "and talking again doesn't take the screen back"
-    # she opens it herself: it stays open, because she asked for it open
-    popper.open_full()
-    assert popper.feed(quiet, 90003.0) is None
-    for moment in (90030.0, 90600.0, 180000.0):
-        assert popper.feed(quiet, moment) is None, "hers to close, not the ear's to take away"
+    assert popper.size == "little"
+    since["touch"] = 600.0        # she stops typing mid-entry and only talks
+    assert popper.feed(talking, 2.0) is None, "settled once; not re-judged under her eyes"
+    assert popper.size == "little"
+    assert popper.feed(quiet, 40.0) == "hide"
+
+    # away from the machine: the whole screen, which is what big is for
+    since["touch"] = 600.0
+    assert popper.feed(talking, 50.0) == "show"
+    assert popper.size == "big"
+
+    # she comes back and touches the keyboard: full screen is in her way now
+    since["touch"] = 0.1
+    assert popper.feed(talking, 51.0) == "shrink"
+    assert popper.size == "little"
+    for moment in (52.0, 70.0, 300.0):
+        assert popper.feed(talking, moment) is None, "little never grows back on its own"
+    assert popper.size == "little"
+
+    # a size she picked herself is not taken back off her while it is up
+    assert popper.feed(quiet, 400.0) == "hide"
+    since["touch"] = 600.0
+    assert popper.feed(talking, 420.0) == "show"
+    assert popper.size == "big"
+    popper.resize_by_hand("big")
+    since["touch"] = 0.1
+    assert popper.feed(talking, 421.0) is None, "hers to keep: no shrink out from under her"
+    assert popper.size == "big"
+    # and once it has gone away, the next show settles the size afresh
+    assert popper.feed(quiet, 460.0) == "hide"
+    since["touch"] = 2.0
+    assert popper.feed(talking, 480.0) == "show"
+    assert popper.size == "little" and not popper.size_by_hand
+
+
+def test_a_mac_that_wont_say_how_long_she_has_been_away_opens_little():
+    """Where the Mac won't answer (no Quartz, as on the machine these tests
+    run on), the window must still appear, and it opens little: the safer of
+    the two to be wrong about, since a surprise big one takes the display."""
+    popper = ear_popup.Popper(linger_seconds=20, idle=lambda: None)
+    popper.feed({"draft": {"text": ""}, "entries": []}, 0.0)
+    assert popper.feed({"draft": {"text": "Hello"}, "entries": []}, 1.0) == "show"
+    assert popper.size == "little"
+
+
+def test_a_popup_she_opened_herself_stays_until_she_puts_it_away():
+    """One rule decides it: what the ear opened it closes again once things go
+    quiet, and what she opened stays until she puts it away. So an opened
+    window is not taken off her however long the ear has nothing to say."""
+    popper = ear_popup.Popper(linger_seconds=20, idle=lambda: 4.0)
+    quiet = {"draft": {"text": ""}, "entries": []}
+    talking = {"draft": {"text": "Hello"}, "entries": []}
+    popper.feed(quiet, 0.0)
+    popper.open_by_hand()
+    assert popper.showing and popper.size == "little", "asking for it means she is right there"
+    for moment in (1.0, 30.0, 600.0, 90000.0):
+        assert popper.feed(quiet, moment) is None, "hers to put away, not the ear's to take"
+    assert popper.feed(talking, 90001.0) is None, "and talking doesn't change a window she opened"
 
 
 def test_a_paused_ear_pops_the_window_up_once_so_resume_can_be_reached():
@@ -1040,12 +1099,12 @@ def test_closing_the_popup_puts_it_away_until_the_next_entry_and_opening_holds_i
     # opened from the menu bar with nothing happening at all: it stays
     popper.close()
     assert popper.feed(quiet, 61.0) is None
-    popper.open_full()
+    popper.open_by_hand()
     assert popper.feed(quiet, 62.0) is None
     assert popper.feed(quiet, 600.0) is None, "opened by hand, so it waits for her"
-    # and minimizing from there hands it back to the bar
-    popper.minimize()
-    assert popper.minimized and not popper.held_open
+    # and putting it away from there hands it back to the ear again
+    popper.close()
+    assert popper.closed and not popper.held_open
     assert popper.feed(quiet, 700.0) is None
 
 
@@ -1070,12 +1129,12 @@ def test_the_opener_app_opens_the_window_from_wherever_it_was():
     assert popper.held_open and popper.showing
     assert popper.feed(picture(8), 600.0) is None, "stays until she puts it away"
 
-    # pressed again while minimized: it has to grow back from the bar, so it
-    # is still an "open" even though the window was already on screen
-    popper.minimize()
+    # pressed again while it is up in the big view: it has to come back to the
+    # little panel, so it is still an "open" even though it was already on screen
+    popper.resize_by_hand("big")
     assert popper.feed(picture(8), 601.0) is None
     assert popper.feed(picture(9), 602.0) == "open"
-    assert popper.held_open and not popper.minimized
+    assert popper.held_open and popper.size == "little"
 
     # and pressed after she closed it
     popper.close()

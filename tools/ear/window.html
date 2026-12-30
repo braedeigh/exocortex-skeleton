@@ -1,21 +1,24 @@
 <!doctype html>
 <!--
   The ear's window — the page window.py serves on the listening machine,
-  shown full screen by popup.py or in any browser tab.
+  shown by popup.py in a window of its own, or in any browser tab.
 
   Top to bottom: what the ear is doing (the dot, one word, the Pause and
-  "Read replies aloud" buttons, and the minimizer and × in the corner); the word stage, where each word
-  lands in the centre and slides left as she speaks, and the same for what
-  the ear says back; the entry being spoken, in a box she can click into
-  and edit while speech keeps arriving; the Keeper's latest reply in full;
-  and every finished entry with whether it is in the journal yet.
+  "Read replies aloud" buttons, and the size button and × in the corner); the
+  word stage, where each word lands in the centre and slides left as she
+  speaks, and the same for what the ear says back; the entry being spoken, in
+  a box she can click into and edit while speech keeps arriving; the Keeper's
+  latest reply in full; and every finished entry with whether it is in the
+  journal yet.
 
-  Minimized, the page is none of that: the pop-up's window is resized to a
-  strip at the bottom of the screen, and the page draws itself as one line —
-  the bar — which pulls the window back up when pressed. It follows the
-  window's own height, so it is the bar whenever the window is a strip. The ×,
-  in the corner and again on the bar, closes the window altogether; the ear's
-  dot in the Mac's menu bar is what opens it again (see popup.py).
+  Two sizes, and the page follows the window rather than being told: it adds
+  `small` to the body whenever the window is narrower than PANEL_AT_MOST, and
+  everything steps down for the little panel on the right of the screen (see
+  "the little panel" in the stylesheet). The whole screen is the other, the
+  across-the-room view. popup.py decides which, from how long it has been
+  since she touched the keyboard; the size button in the corner swaps them by
+  hand. The × puts the window away into the ear's dot in the Mac's menu bar,
+  which is what opens it again (see popup.py).
 
   Behind the cards, a soft wide wave shows the shape of whoever is talking:
   her voice while she speaks (the `level` events), the Keeper's while it
@@ -111,38 +114,17 @@
   .dot.breathing { animation: breathe 1400ms ease-in-out infinite; }
   @keyframes breathe { 50% { transform: scale(1.35); opacity: 0.75; } }
 
-  /* The minimizer, up in the right-hand corner: a bar, the way a window's
-     minimize button is a bar. It drops the window to the bar at the bottom of
-     the screen. Only in the pop-up — in a browser tab there is no window of
-     ours to shrink, so the page never adds `in-popup` and it stays hidden. */
-  .minimize { margin-left: auto; width: 40px; height: 40px; padding: 0; display: none;
-              align-items: center; justify-content: center; }
-  body.in-popup .minimize { display: flex; }
-  .minimize::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: currentColor; }
-  /* Close: away completely. Next to the minimizer, and again on the bar, so
-     it can be put away from whichever shape it is in. */
-  .close-btn { width: 40px; height: 40px; padding: 0; display: none; font-size: 20px; line-height: 1;
-               align-items: center; justify-content: center; }
-  body.in-popup .close-btn { display: flex; }
-  .minimize + .close-btn { margin-left: 0; }
-
-  /* Minimized: the window itself is a strip at the bottom of the screen, and
-     the page is only this bar — the dot, what the ear is doing, the latest
-     words, and an arrow. The whole bar is the button that pulls it back up. */
-  .bar {
-    display: none; position: fixed; inset: 0; width: 100%; height: 100%;
-    align-items: center; gap: 12px; padding: 0 18px;
-    background: transparent; border: 0; color: inherit; font: inherit;
-    text-align: left; cursor: pointer;
-  }
-  body.minimized main { display: none; }
-  body.minimized .bar { display: flex; }
-  .bar strong { font-size: 15px; flex: none; }
-  .bar .words { flex: 1; min-width: 0; font-size: 14px; opacity: 0.72;
-                overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .bar .pull { flex: none; font-size: 15px; opacity: 0.75; }
-  .bar:hover .pull, .bar:focus-visible .pull { opacity: 1; }
-  .bar .close-btn { display: flex; width: 36px; height: 36px; font-size: 18px; }
+  /* The two buttons in the right-hand corner: the size button, which swaps
+     between the little panel and the whole screen, and the ×, which puts the
+     window away into the menu bar. Only in the pop-up — in a browser tab
+     there is no window of ours to resize or put away, so the page never adds
+     `in-popup` and both stay hidden. */
+  .corner-btn { width: 40px; height: 40px; padding: 0; display: none; font-size: 18px;
+                line-height: 1; align-items: center; justify-content: center; }
+  body.in-popup .corner-btn { display: flex; }
+  .size-btn { margin-left: auto; }
+  .size-btn + .close-btn { margin-left: 0; }
+  .close-btn { font-size: 20px; }
   .now { flex: 1; min-width: 200px; margin-left: 4px; }
   .now strong { display: block; font-size: 26px; font-weight: 600; line-height: 1.25; }
   .now span { font-size: 14px; color: var(--secondary); }
@@ -230,6 +212,55 @@
      the screen behind the cards (main sits above it). Faint on purpose. */
   #wave { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
 
+  /* ---- the little panel ------------------------------------------------
+     The same page in a window of PANEL_WIDTH x PANEL_HEIGHT (popup.py), so
+     every measure steps down: less padding, smaller type, a shorter word
+     stage, and the whole thing scrolls inside the window rather than running
+     off the bottom of it. Nothing goes below 12px and the buttons stay 40px
+     tall — it is a small window, not a cramped one; the header wraps Aloud
+     and Pause onto a line of their own instead of shrinking them.
+
+     The page knows it is the panel from its own width (fitShape below), the
+     same way it used to know it was the bar from its own height. */
+  body.small main { max-width: none; height: 100vh; overflow-y: auto; padding: 14px 14px 20px; }
+  /* Two rows, because the state and four buttons will not fit across 360px:
+     the dot, what the ear is doing, the size button and the × on the first;
+     Aloud and Pause on the second. `order` puts the corner buttons after the
+     state even though they come last in the markup, and the empty ::after,
+     a whole row wide, is what forces the break before Aloud. Without this the
+     state word was squeezed to nothing and spilled out behind the buttons. */
+  body.small header { gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  body.small .dot { order: 0; width: 18px; height: 18px; }
+  body.small .now { order: 1; flex: 1 1 auto; min-width: 0; margin-left: 0; }
+  body.small .size-btn { order: 2; margin-left: auto; }
+  body.small .close-btn { order: 3; }
+  body.small header::after { content: ""; order: 4; flex-basis: 100%; height: 0; }
+  body.small #aloud { order: 5; }
+  body.small #pause { order: 6; }
+  /* One line, cut with an ellipsis rather than spilling: the state word is
+     the one thing here that must always be readable. */
+  body.small .now strong {
+    font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  body.small .now span { display: none; }   /* the line of advice: no room, and she knows it by now */
+  body.small .notice { font-size: 14px; margin: -2px 0 10px; }
+  body.small .notice.warning { font-size: 16px; }
+  /* The stage loses its full-bleed trick (calc(50% - 50vw) against 100vw):
+     inside the panel there is no screen to bleed to. */
+  body.small .stage { height: 52px; margin: 2px 0 10px; width: 100%; }
+  body.small .track { font-size: 22px; }
+  body.small .card { padding: 14px; border-radius: 12px; }
+  body.small .draft { margin-bottom: 12px; }
+  body.small .draft textarea { min-height: 64px; font-size: 16px; }
+  body.small .draft .live { font-size: 13px; min-height: 18px; }
+  body.small .draft footer { margin-top: 10px; gap: 10px; }
+  body.small .keeper-now { margin-bottom: 16px; }
+  body.small .keeper-now p { font-size: 15px; }
+  body.small h2 { margin: 0 0 8px; }
+  body.small li { padding: 12px; }
+  body.small li .said { font-size: 14px; }
+  body.small .keeper { font-size: 13px; margin-top: 8px; padding-left: 12px; }
+
   /* Reduce motion: colours still fade (a plain fade), nothing moves. */
   @media (prefers-reduced-motion: reduce) {
     .dot.breathing, .w, li { animation: none; }
@@ -246,10 +277,10 @@
     <div class="now"><strong id="word">Connecting</strong><span id="detail"></span></div>
     <button class="quiet" id="aloud" aria-pressed="true">Read replies aloud: on</button>
     <button class="quiet" id="pause">Pause</button>
-    <button class="quiet minimize" id="minimize"
-            aria-label="Minimize to a bar at the bottom of the screen"></button>
-    <button class="quiet close-btn" id="close"
-            aria-label="Close — the ear in the menu bar opens it again">×</button>
+    <button class="quiet corner-btn size-btn" id="size"
+            aria-label="Make the window big" aria-pressed="false">⤢</button>
+    <button class="quiet corner-btn close-btn" id="close"
+            aria-label="Put it away — the ear in the menu bar opens it again">×</button>
   </header>
   <p class="notice" id="notice" hidden></p>
 
@@ -274,16 +305,6 @@
   <ol id="entries"></ol>
 </main>
 
-<!-- What the page is once the window has been minimized: one line, and the
-     whole of it pulls the window back up. -->
-<button class="bar" id="bar" aria-label="Pull the ear back up">
-  <span class="dot" id="barDot"></span>
-  <strong id="barWord">Listening</strong>
-  <span class="words" id="barWords"></span>
-  <span class="pull" aria-hidden="true">▲</span>
-  <span class="quiet close-btn" id="barClose" role="button" tabindex="0"
-        aria-label="Close — the ear in the menu bar opens it again">×</span>
-</button>
 
 <script>
 // The key from the address bar; every request to the ear carries it.
@@ -338,6 +359,10 @@ let connected = false;
 // again. Kept out here, not in the row, because the list is rebuilt whenever
 // the ear's picture changes — speech arriving mid-ask would otherwise drop it.
 let confirming = null;
+// Whether replies are read out loud. Kept here because the button's label is
+// written in two places — every picture, and every change of size, since the
+// little panel says "Aloud: on" where there is no room for the whole sentence.
+let readingAloud = true;
 
 // ---------------------------------------------------------------------------
 // The word stage.
@@ -531,20 +556,13 @@ function draw() {
 
   el("pause").textContent = state === "paused" ? "Resume" : "Pause";
   el("pause").disabled = !connected;
-  const aloud = picture.aloud !== false;
-  el("aloud").textContent = `Read replies aloud: ${aloud ? "on" : "off"}`;
-  el("aloud").setAttribute("aria-pressed", String(aloud));
+  readingAloud = picture.aloud !== false;
+  drawAloud();
   el("aloud").disabled = !connected;
 
   const draft = picture.draft || { text: "" };
   el("live").textContent = draft.live ? `… ${draft.live}` : "";
 
-  // The bar says the same thing in one line, for when it is all that is on
-  // screen: the same dot, the same word, and the latest words heard.
-  el("barDot").style.setProperty("--now", `var(--${state === "stopped" ? "paused" : state})`);
-  el("barDot").classList.toggle("breathing", state === "hearing" || state === "thinking");
-  el("barWord").textContent = word;
-  el("barWords").textContent = draft.live || draft.text || "";
   el("send").disabled = !(el("draft").value.trim() || draft.text) || !connected;
   drawCountdown();
   drawNotice();
@@ -556,6 +574,15 @@ function draw() {
 // stage and for eight seconds after, then gone. An error (speaking.warning,
 // e.g. the microphone isn't allowed) stays, in the offline red, until
 // something else is said.
+function drawAloud() {
+  // Shortened in the panel: "Read replies aloud: on" does not fit 360px, and
+  // wrapping it would push Pause onto a third line.
+  const short = document.body.classList.contains("small");
+  el("aloud").textContent = (short ? "Aloud: " : "Read replies aloud: ")
+                          + (readingAloud ? "on" : "off");
+  el("aloud").setAttribute("aria-pressed", String(readingAloud));
+}
+
 function drawNotice() {
   const speaking = picture && picture.speaking;
   let text = "";
@@ -846,58 +873,55 @@ el("send").onclick = () => {
 el("pause").onclick = () => press(picture && picture.state === "paused" ? "resume" : "pause");
 el("aloud").onclick = () => press(picture && picture.aloud === false ? "aloud-on" : "aloud-off");
 
-// Changing shape: only inside the pop-up (popup.py gives the page
-// window.pywebview). The pop-up has no title bar, so the minimizer in the
-// corner, Esc and Cmd-W are how it gets out of the way, and the bar at the
-// bottom is how it comes back. Minimizing is a standing choice: it stays the
-// bar until she pulls it up, whatever the ear is doing.
-const BAR_AT_MOST = 120;     // a window this short is the bar, not the page
+// Changing size, and getting out of the way: only inside the pop-up (popup.py
+// gives the page window.pywebview). The window has no title bar, so the × in
+// the corner, Esc and Cmd-W are how it is put away — into the ear in the menu
+// bar, which opens it again — and the size button beside the × is how it swaps
+// between the little panel and the whole screen.
+const PANEL_AT_MOST = 560;   // a window this narrow is the little panel, not the big view
 
 function inPopup() {
   return !!(window.pywebview && window.pywebview.api);
 }
 
-// The page knows which it is by its own height, because the window is resized
-// to a strip. That holds however it got there — the minimizer, Esc, or Cmd-W,
-// which macOS sends straight to popup.py without passing through here.
+// The page knows which size it is in from its own width, because the window is
+// resized around it. That holds however it got there — the size button, the
+// rule in popup.py that drops the big view the moment she comes back to the
+// keyboard, or a screen that changed under it.
 function fitShape() {
-  document.body.classList.toggle("minimized", inPopup() && window.innerHeight <= BAR_AT_MOST);
+  const small = inPopup() && window.innerWidth <= PANEL_AT_MOST;
+  document.body.classList.toggle("small", small);
+  el("size").textContent = small ? "⤢" : "⤡";
+  el("size").setAttribute("aria-label",
+    small ? "Make the window big" : "Shrink it to the little panel");
+  el("size").setAttribute("aria-pressed", String(!small));
+  drawAloud();        // its label is the short one in the panel
 }
 window.addEventListener("resize", fitShape);
 
-function minimizeWindow() {
-  if (!inPopup() || !window.pywebview.api.minimize) return;
-  document.body.classList.add("minimized");   // at once, so there is no flash of the full page
-  window.pywebview.api.minimize();
-}
-function restoreWindow() {
-  if (!inPopup() || !window.pywebview.api.restore) return;
-  document.body.classList.remove("minimized");
-  window.pywebview.api.restore();
+function resizeWindow() {
+  if (!inPopup()) return;
+  // Asked of popup.py, which moves the window; the resize event that follows
+  // is what sets the class. Not set here as well — the window is the one that
+  // knows, and guessing here would fight it if the move failed.
+  if (document.body.classList.contains("small")) {
+    if (window.pywebview.api.bigger) window.pywebview.api.bigger();
+  } else if (window.pywebview.api.smaller) {
+    window.pywebview.api.smaller();
+  }
 }
 function closeWindow() {
   if (!inPopup() || !window.pywebview.api.close) return;
-  // Back to the full shape on the way out, so it opens as the whole page
-  // next time rather than as whatever shape it was closed in.
-  document.body.classList.remove("minimized");
   window.pywebview.api.close();
 }
 
 function popupReady() { document.body.classList.add("in-popup"); fitShape(); }
 window.addEventListener("pywebviewready", popupReady);
 if (window.pywebview) popupReady();
-el("minimize").onclick = minimizeWindow;
+el("size").onclick = resizeWindow;
 el("close").onclick = closeWindow;
-el("bar").onclick = restoreWindow;
-// The × sits inside the bar, and the whole bar opens the window: without
-// this, closing from the bar would open it in the same breath.
-function closeFromBar(event) { event.stopPropagation(); closeWindow(); }
-el("barClose").onclick = closeFromBar;
-el("barClose").onkeydown = (event) => {
-  if (event.key === "Enter" || event.key === " ") closeFromBar(event);
-};
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { el("draft").blur(); minimizeWindow(); }
+  if (event.key === "Escape") { el("draft").blur(); closeWindow(); }
 });
 </script>
 </body>

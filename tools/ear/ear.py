@@ -13,8 +13,10 @@ nothing in the Flask app imports this. It touches
   window.py      the live page on this machine: the state, the entry being
                  spoken (which she can edit there), the words as they come,
                  what the ear says back, and whether each entry is in the journal
-  popup.py       that page full screen in a window of its own, started beside
-                 the listener; it pops up when she speaks and hides when done
+  popup.py       that page in a window of its own, started beside the
+                 listener; it pops up when she speaks and hides when done — a
+                 little panel on the right of the screen if she is at the
+                 keyboard, the whole screen if she is away from it
   sounds.py      the ear's own sounds (chimes, a blip, a notice tap), made
                  from sine tones, and reading a sound's length and shape
   voice/         the Keeper's own designed voice: its own venv (Python 3.11+),
@@ -1214,7 +1216,7 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
     # that isn't installed the page opens in the browser instead (_show_draft).
     if importlib.util.find_spec("webview"):
         ear.popup = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "popup.py"),
-                                      ear.window.url])
+                                      ear.window.url, str(args.big_after)])
         atexit.register(ear.popup.terminate)
         print(f"pop-up: started as process {ear.popup.pid}", flush=True)
         threading.Thread(target=_report_popup_exit, args=(ear.popup,), daemon=True).start()
@@ -1702,6 +1704,9 @@ def main(argv=None):
                         help="don't open the live page in the browser")
     parser.add_argument("--window-port", type=int, default=int(os.environ.get("EXO_EAR_WINDOW_PORT", 8765)),
                         help="the port the live page is served on, this machine only (default 8765)")
+    parser.add_argument("--big-after", type=float, default=float(os.environ.get("EXO_EAR_BIG_AFTER", 180)),
+                        help="seconds away from the keyboard before the pop-up opens as the whole "
+                             "screen instead of the little panel (default 180)")
     parser.add_argument("--install", action="store_true",
                         help="macOS: run the ear all the time (starts at login, restarts itself), with these same options")
     parser.add_argument("--uninstall", action="store_true", help="macOS: stop it and don't start it at login")

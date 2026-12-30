@@ -9,7 +9,7 @@ itself speaks only in soft sounds.
 
 Pieces: `ear.py` (the loop), `segmenter.py` (when speech starts and stops),
 `draft.py` (when an entry is done), `wake.py` (the "hey exo" test), `window.py`
-and `window.html` (the live page), `popup.py` (that page full screen, popping
+and `window.html` (the live page), `popup.py` (that page in a window, popping
 up when you talk), `sounds.py` (the ear's chimes), and `voice/` (the Keeper's
 voice, in its own venv). The server side is `routes/ear.py`.
 
@@ -65,10 +65,30 @@ to `~/.local/share/exo-ear/heard.jsonl` on the listening machine.
 
 While the ear runs it serves one page, on this machine only, that shows what
 it is doing. With `pywebview` installed (it is in `requirements.txt`) the
-page **covers the whole screen when you start talking** and puts itself away
-about twenty seconds after things settle. It comes up without taking the
-keyboard from whatever you're typing in; **click into it** to type there.
-It shows on every desktop and over apps in full screen.
+page **comes up when you start talking** and puts itself away about twenty
+seconds after things settle. It comes up without taking the keyboard from
+whatever you're typing in; **click into it** to type there. It shows on every
+desktop and over apps in full screen.
+
+**It comes up in one of two sizes, and it works out which from whether you're
+at the keyboard**:
+
+- **Little** — a panel about a third the width of the screen, off the right
+  edge and centred down it, so it sits beside what you're working in. This is
+  what you get while you're using the Mac.
+- **Big** — the whole screen, the across-the-room view, so the state colour
+  is readable from bed. This is what you get when you've been **away from the
+  keyboard for three minutes or more**.
+
+Talking isn't touching: speech is not a keyboard or mouse event, so narrating
+from the other side of the room keeps you counted as away, which is the point.
+Change the three minutes with `--big-after <seconds>`.
+
+The size is settled the moment the window appears and is **not** re-judged
+while it's up — a window that resized itself mid-reply would be horrible.
+There's one exception, in one direction only: **the big view drops to the
+little panel the moment you touch the keyboard**, because full screen is in
+the way once you start typing. Little never grows on its own.
 
 - **The background** lights up with the ear's state, strongly enough to see
   from bed: a steady glow from the top edge while it listens, a stronger
@@ -113,26 +133,27 @@ It shows on every desktop and over apps in full screen.
 
 ### Opening it, putting it away
 
-Four shapes, and one rule between them: **what the ear opened it closes again
-once things go quiet, and what you opened stays until you put it away.**
+Three ways it can be, and one rule between them: **what the ear opened it
+closes again once things go quiet, and what you opened stays until you put it
+away.**
 
-- **The minimizer** in the top right corner — a small bar, like a window's own
-  minimize button — drops the whole thing to a strip at the bottom of the
-  screen (Esc and Cmd-W do too). The bar says what the ear is doing in one
-  line and keeps showing the words as they arrive; **press it and the window
-  comes back, full screen**. It stays a bar until you open it.
-- **×**, beside the minimizer and again on the bar, closes the window
-  altogether — no bar left behind. Not for good: the next entry pops it up
-  again, which is how talking brings it back. Closed part-way through an
-  entry it stays away for the rest of that one, so it never springs back a
-  moment after you closed it.
+- **×** in the top right corner puts the window away into the ear's dot in
+  the menu bar (Esc and Cmd-W do too). Nothing is left on screen. Not for
+  good: the next entry pops it up again, which is how talking brings it back.
+  Put away part-way through an entry it stays away for the rest of that one,
+  so it never springs back a moment after you dismissed it.
+- **The size button**, beside the ×, swaps between the little panel and the
+  whole screen by hand. A size you pick yourself is yours to keep — the rule
+  that shrinks the big view when you touch the keyboard leaves it alone —
+  until the window goes away and the next one works the size out afresh.
 - **The ear's dot in the Mac's menu bar** is what opens it when nothing is
-  happening — one click opens the window, the next closes it, and its colour
-  is what the ear is doing. It's the only thing always there to click: the
-  app has no Dock icon, being a listener rather than a place to click.
-- **Opened by hand** — from the bar, the menu bar, or the opener app — it
-  stays full screen until you close or minimize it. You asked for it open, so
-  the ear doesn't take it away while you're reading.
+  happening — one click opens the window, the next puts it away, and its
+  colour is what the ear is doing. It's the one thing always there to click:
+  the app has no Dock icon, being a listener rather than a place to click.
+- **Opened by hand** — from the menu bar or the opener app — it comes up
+  little, because asking for it means you're right there, and it stays until
+  you put it away. You asked for it open, so the ear doesn't take it away
+  while you're reading.
 
 **"Open The Ear"**, installed in `~/Applications` beside the ear itself, is a
 little app whose only job is to bring the window up. **Drag it into the Dock,
