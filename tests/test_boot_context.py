@@ -226,3 +226,133 @@ def test_what_the_wake_loaded_is_not_loaded_again_when_she_names_someone(
     conn.close()
     assert [tuple(row) for row in rows] == [
         ("boot", None, "loaded", 6, 0), ("mention", "sam", "loaded", 1, 1)]
+
+
+# --- The journal, each week held once ------------------------------------------
+
+def _journal_manifest(data_dir):
+    _manifest(data_dir, {"sections": [
+        {"title": "Journal", "journal": True, "weekly_dir": "Journal/Weekly", "weeklies": 4,
+         "monthly_dir": "Journal/Monthly", "months": 6,
+         "dir": "Journal/Daily", "glob": "*.md", "last": 14}]})
+
+
+def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, data_dir):
+    """Walk every 3 AM wake across six weeks — Mondays, Sundays, a month
+    boundary, and a week whose summary is written a week late — and read the
+    package the way the Keeper would: which days it holds card by card, which
+    weeks as summaries, which months as paragraphs. Every day from the oldest
+    week held to today must be held exactly once, and the months loaded must
+    end where the weeks begin, with nothing left out between."""
+    import re as regex
+    from datetime import timedelta
+
+    import sqlstore
+
+    start, end = date(2026, 9, 1), date(2026, 12, 13)
+    conn = sqlstore.open_db()
+    day = start
+    while day <= end:
+        _card(conn, f"{day.isoformat()}.0900b", f"marker-day {day.isoformat()}")
+        day += timedelta(days=1)
+    conn.commit()
+    conn.close()
+    weekly, monthly = vault / "Journal" / "Weekly", vault / "Journal" / "Monthly"
+    weekly.mkdir()
+    monthly.mkdir()
+    for key in ("2026-08", "2026-09", "2026-10"):   # no paragraph for November yet
+        (monthly / f"{key}.md").write_text(f"marker-month {key}")
+    late_week = date(2026, 11, 16)                    # its summary lands Dec 7, not Nov 23
+    _journal_manifest(data_dir)
+
+    def write_weeklies_due_by(wake):
+        """A week's summary is written the Monday after it, after the wake (as
+        the housekeeper does at 4 AM) — except the late one, two weeks on."""
+        monday = date(2026, 8, 31)
+        while monday + timedelta(days=7) < wake:
+            due = monday + timedelta(days=21 if monday == late_week else 7)
+            year, week, _ = monday.isocalendar()
+            if due < wake:
+                (weekly / f"{year}-W{week:02d}.md").write_text(f"marker-week {monday.isoformat()}")
+            monday += timedelta(days=7)
+
+    wake = date(2026, 11, 2)
+    saw_late_as_days = saw_late_as_week = False
+    while wake <= end:
+        write_weeklies_due_by(wake)
+        out, cards = boot_context.build_package(wake)
+        held = {}
+        for found in regex.findall(r"marker-day (\S+)", out):
+            held.setdefault(found, []).append("day")
+        for found in regex.findall(r"marker-week (\S+)", out):
+            monday = date.fromisoformat(found)
+            for offset in range(7):
+                held.setdefault((monday + timedelta(days=offset)).isoformat(), []).append("week")
+        oldest = date.fromisoformat(min(held))
+        expected = [(oldest + timedelta(days=n)).isoformat()
+                    for n in range((wake - oldest).days + 1)]
+        assert sorted(held) == expected, f"wake {wake}: a hole in what is held"
+        assert all(len(kinds) == 1 for kinds in held.values()), f"wake {wake}: a day held twice"
+        # This week and last week are always days: 8 on a Monday, 14 on a Sunday.
+        this_monday = wake - timedelta(days=wake.weekday())
+        days = [d for d, kinds in held.items() if kinds == ["day"]
+                and date.fromisoformat(d) >= this_monday - timedelta(days=7)]
+        assert len(days) == wake.weekday() + 8
+        assert len(regex.findall(r"marker-week ", out)) >= 4
+        # The weeks reach back to a 1st of the month, and the months behind
+        # start right there: no stretch between them is left out.
+        assert oldest.day == 1 or (oldest + timedelta(days=6)).month != oldest.month
+        months = regex.findall(r"marker-month (\S+)", out)
+        for key in months:
+            assert boot_context._month_end(key) < oldest + timedelta(days=7)
+        if months:
+            assert boot_context._month_end(max(months)) >= oldest - timedelta(days=1)
+        if "marker-day 2026-11-16" in out and wake >= date(2026, 12, 1):
+            saw_late_as_days = True
+        if "marker-week 2026-11-16" in out:
+            saw_late_as_week = True
+        assert len(cards) == len([k for k in held.values() if k == ["day"]])
+        wake += timedelta(days=1)
+    # The late week was held as days until its summary arrived, then switched.
+    assert saw_late_as_days and saw_late_as_week
+
+
+def test_a_missing_monthly_paragraph_is_named_and_does_not_stop_the_wake(vault, data_dir):
+    import sqlstore
+    conn = sqlstore.open_db()
+    _card(conn, "2026-06-02.0900b", "the first day of the journal")
+    _card(conn, "2026-12-29.0900b", "yesterday")
+    conn.commit()
+    conn.close()
+    _journal_manifest(data_dir)
+    out, cards = boot_context.build_package(date(2026, 12, 30))
+    assert "yesterday" in out and "no monthly paragraph yet for" in out
+    assert [card["id"] for card in cards] == ["2026-12-29.0900b"]
+
+
+def test_a_heading_loads_only_that_section_of_a_file(vault, data_dir):
+    (vault / "me.md").write_text("Lead paragraph.\n\n## At a glance\n\nBorn: 1997.\n\n"
+                                 "## Background\n\nA long story.\n")
+    _manifest(data_dir, {"sections": [{"files": ["me.md"], "heading": "At a glance"}]})
+    out = boot_context.build(date(2026, 9, 25))
+    assert "Born: 1997." in out and "A long story" not in out and "Lead paragraph" not in out
+
+
+def test_a_claude_md_the_boot_carries_is_not_loaded_again_by_claude_code(vault, data_dir):
+    """The Keeper's manifest is in its boot package; Claude Code must be told
+    not to load the same file a second time when the Keeper works in its
+    folder. A file the package holds only one section of is not excluded."""
+    from routes import observatory
+    (vault / "CLAUDE.md").write_text("the manifest")
+    (vault / "me.md").write_text("## At a glance\n\nBorn: 1997.\n")
+    (vault / "sub").mkdir()
+    (vault / "sub" / "CLAUDE.md").write_text("## Top\n\nonly part of it\n")
+    _manifest(data_dir, {"sections": [{"files": ["CLAUDE.md"]},
+                                      {"files": ["sub/CLAUDE.md"], "heading": "Top"}]})
+    (data_dir / "bot_chats").mkdir(exist_ok=True)
+    boot = observatory.attach_boot_package("conv-9")
+    settings = observatory._session_settings(
+        {"system_prompt_file": boot, "guard_docs": False, "act_gate": False}, ["Read"])
+    assert settings["claudeMdExcludes"] == [str((vault / "CLAUDE.md").resolve())]
+    assert "claudeMdExcludes" not in observatory._session_settings(
+        {"guard_docs": False, "act_gate": False}, ["Read"])

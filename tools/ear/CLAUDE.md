@@ -74,13 +74,13 @@ same sign-off both ways, and matching missed half of them until it did.
   `await_reply`'s real reply) goes through `_speak_streamed`: `serve.py` sends
   the sound while still making it, `reply_stream.HoldBack` waits until it can
   play through without a gap (about a second), and `reply_stream.py`, a small
-  program, plays it. No sound within `--voice-timeout` (12 s): `say -o
+  program, plays it. No sound within `--voice-timeout` (20 s): `say -o
   <file>.wav`, else plain `say`. The clone model is the **4-bit** one on
   purpose: on an 8 GB M1 the bf16 one made sound slower than it plays, so every
   reply timed out and nobody ever heard the designed voice.
   Each fallback logs `keeper voice: … using the Mac voice instead` and why.
-  The sound plays with `afplay`; `self.speaking` is that process, so the ear
-  is deaf only while it plays. The page gets `words_per_minute` from the
+  `self.speaking` is the program playing it, so the ear is deaf only while it
+  plays: every frame is judged by when it was recorded (`heard_itself`). The page gets `words_per_minute` from the
   sound's real length and `levels` (its loudness shape, 20 a second).
 - **The voice venv is separate** (`voice/venv`, Python 3.12 via `uv`,
   `sh voice/setup.sh`). `ear.py` never imports it; it starts `serve.py` as a

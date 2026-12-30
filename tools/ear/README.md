@@ -264,7 +264,7 @@ voice/venv/bin/python3 voice/design.py
 4. **reinstall** and the ear starts the voice server beside itself
    (`ear.log` says `keeper voice: started …`).
 
-If the voice can't answer (not set up, still loading, slower than 12
+If the voice can't answer (not set up, still loading, slower than 20
 seconds, or it fails), the reply is read by the Mac voice instead and the log
 says why. `--keeper-voice Daniel` picks that Mac voice; `--voice-timeout 20`
 waits longer; `--no-neural-voice` turns the designed voice off.

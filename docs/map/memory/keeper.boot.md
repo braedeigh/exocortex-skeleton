@@ -7,14 +7,18 @@ sources:
   - scripts/boot_context.py
 links:
   - reads data.vault: The standing rules and memory files come from the vault.
-  - calls capture.pool: The recent journal is drawn from the cards by the pool's renderer.
+  - calls capture.pool: The days are drawn from the cards by the pool's renderer.
   - calls keeper.coming-up: The package ends with the Coming up list.
   - calls recall.record: The cards it hands over go into the session's record.
-  - calls mirror.cards: It brings the card mirror up to date before it gathers the recent journal.
-fingerprint: bd8cc9d90877
-written: 2026-10-04
+  - reads data.tables: The weekly summaries, monthly paragraphs and diary entries come through the journal pages table.
+fingerprint: 0fdeb3ddb6ff
+written: 2026-12-30
 ---
 
-This script builds the package a new Keeper wakes with. A small manifest in the owner's data folder lists what to load. The script gathers it in a fixed order: the standing rules, then the recent journal, then the Coming up list.
+This script builds the package a new Keeper wakes with. A small manifest in the owner's data folder lists what to load. The script gathers it in a fixed order: the standing rules, then the journal, then the Coming up list.
 
-The cards in the package are written to the session's record, so they are not handed over a second time later.
+The journal holds each stretch of time once. This week and last week come card by card. At least four earlier weeks come as their weekly summaries, reaching back to the 1st of a month, and a week whose summary is not written yet stays as its days. Behind that 1st come up to six monthly paragraphs. A size limit never cuts days out; the package says when it is large.
+
+A section can load one heading of a file, such as the owner's short list of who she is. A CLAUDE.md the package holds whole is excluded from the session's own loading, so it is not read twice.
+
+The weekly summaries, monthly paragraphs and diary entries are loaded through the journal pages table. The cards in the package are written to the session's record, so they are not handed over a second time later.

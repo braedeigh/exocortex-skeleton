@@ -634,7 +634,7 @@ class Voice:
 
     KEEP_SECONDS = 600.0      # old reply files are deleted after ten minutes
 
-    def __init__(self, home: pathlib.Path, server_url: str | None = None, timeout: float = 12.0,
+    def __init__(self, home: pathlib.Path, server_url: str | None = None, timeout: float = 20.0,
                  mac_voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
         self.folder = home / "voice" / "replies"
         self.server_url = server_url
@@ -783,8 +783,9 @@ class Ear:
         self.sender = None if args.dry_run else Sender(args.url, args.secret, home)
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
+        self._voice_windows: list = []   # [started, ended or None] for each time a voice played (heard_itself)
         self.speaking = None      # the process playing the Keeper's voice (or the Mac's), while it talks
-        self.voice = Voice(home, timeout=getattr(args, "voice_timeout", 12.0),
+        self.voice = Voice(home, timeout=getattr(args, "voice_timeout", 20.0),
                            mac_voice=getattr(args, "keeper_voice", None) or args.voice,
                            rate=getattr(args, "speech_rate", DEFAULT_SPEECH_RATE))
         self.awaiting = 0         # entries the Keeper has and hasn't answered yet
@@ -797,12 +798,43 @@ class Ear:
 
     # --- state the loop asks about ---------------------------------------
 
+    ECHO_TAIL = 0.6     # seconds after a voice stops that the room (and the sound card) still carry it
+
+    @property
+    def speaking(self):
+        return self._speaking
+
+    @speaking.setter
+    def speaking(self, process):
+        # Remember when each voice began, so sound recorded while it played
+        # is known as its own however late the loop reads it (heard_itself).
+        self._speaking = process
+        if process is not None:
+            self._voice_windows = [w for w in self._voice_windows if w[1] is None or w[1] > time.monotonic() - 30]
+            self._voice_windows.append([time.monotonic(), None])
+
     def is_speaking(self) -> bool:
-        if self.speaking is not None and self.speaking.poll() is None:
+        if self._speaking is not None and self._speaking.poll() is None:
             return True
-        if self.speaking is not None:
+        if self._speaking is not None:
             self._chime_owed = True     # a reply has just finished playing: say "ready" again
-        self.speaking = None
+            for window in self._voice_windows:
+                if window[1] is None:
+                    window[1] = time.monotonic()
+        self._speaking = None
+        return False
+
+    def heard_itself(self, recorded_at: float) -> bool:
+        """Whether sound recorded at `recorded_at` (time.monotonic) came
+        while a voice was playing, or in the echo just after. The loop asks
+        this of every frame by when it was RECORDED, not when it is read:
+        while the Mac is busy (transcribing, or making the Keeper's voice)
+        frames queue up, and a frame of the Keeper's voice read after it
+        has stopped would otherwise be taken for her."""
+        self.is_speaking()          # closes the window of a voice that has just ended
+        for started, ended in self._voice_windows:
+            if recorded_at >= started - 0.05 and (ended is None or recorded_at <= ended + self.ECHO_TAIL):
+                return True
         return False
 
     # --- the sounds ----------------------------------------------------------
@@ -1887,7 +1919,7 @@ def listen(args):
     def on_audio(indata, _frames, _time, status):
         if status:
             print(f"  audio: {status}", file=sys.stderr)
-        frames.put(indata[:, 0].copy())
+        frames.put((time.monotonic(), indata[:, 0].copy()))     # when it was recorded, and the sound
 
     stream = sd.InputStream(
         samplerate=SAMPLE_RATE, channels=1, dtype="float32",
@@ -1898,7 +1930,7 @@ def listen(args):
         # the threshold was given by hand.
         threshold = args.threshold
         if threshold is None:
-            sample = [frames.get() for _ in range(int(1.5 / FRAME_SECONDS))]
+            sample = [frames.get()[1] for _ in range(int(1.5 / FRAME_SECONDS))]
             # A microphone macOS hasn't allowed doesn't fail: it hands over
             # perfect silence, and the ear would sit there hearing nothing
             # forever. A real room is never exactly zero, so say so out loud.
@@ -1923,7 +1955,7 @@ def listen(args):
             print(f"PAUSED: nothing is being recorded. Press Resume in the window, "
                   f"or delete {paused_flag}", flush=True)
         while True:
-            frame = frames.get()
+            recorded_at, frame = frames.get()
             now = time.monotonic()
             ear.do_actions(now, paused_flag)
             paused = paused_flag.exists()
@@ -1934,9 +1966,10 @@ def listen(args):
                     ear.drop_live()
                 continue
             # Deaf while talking: the reply would otherwise come straight
-            # back in as her next utterance. Whatever she was mid-way through
-            # when the voice began is closed and kept, not dropped.
-            if ear.is_speaking():
+            # back in as her next utterance. Judged by when the frame was
+            # recorded (heard_itself), with a short echo tail. Whatever she
+            # was mid-way through when the voice began is closed and kept.
+            if ear.heard_itself(recorded_at):
                 segment = cutter.flush()
                 if segment is not None:
                     ear.handle_segment(segment, now)
@@ -1944,7 +1977,7 @@ def listen(args):
             ear.tick(now)
             # While a chime plays, the cutter is given silence until she is
             # already talking, so the ear's own sound never starts an utterance.
-            segment = cutter.feed(frame * 0 if ear.cue_playing(now) and not cutter.listening else frame)
+            segment = cutter.feed(frame * 0 if ear.cue_playing(recorded_at) and not cutter.listening else frame)
             ear.hear_live(cutter, now)
             ear.hear_level(frame, cutter, now)
             ear.light.set("hearing" if cutter.listening else ear.idle_state())
@@ -1991,8 +2024,8 @@ def main(argv=None):
                         help="don't use the Keeper's designed voice (voice/); the Mac voice reads its replies")
     parser.add_argument("--voice-port", type=int, default=int(os.environ.get("EXO_EAR_VOICE_PORT", 8766)),
                         help="the port the Keeper's voice server uses, this machine only (default 8766)")
-    parser.add_argument("--voice-timeout", type=float, default=float(os.environ.get("EXO_EAR_VOICE_TIMEOUT", 12)),
-                        help="seconds to wait for the Keeper's voice before using the Mac voice (default 12)")
+    parser.add_argument("--voice-timeout", type=float, default=float(os.environ.get("EXO_EAR_VOICE_TIMEOUT", 20)),
+                        help="seconds to wait for the Keeper's voice before using the Mac voice (default 20)")
     parser.add_argument("--speech-rate", type=int, default=int(os.environ.get("EXO_EAR_SPEECH_RATE", DEFAULT_SPEECH_RATE)),
                         help=f"how fast replies are spoken and played on screen, words a minute (default {DEFAULT_SPEECH_RATE})")
     parser.add_argument("--no-audio", dest="keep_audio", action="store_false",

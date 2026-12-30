@@ -7,12 +7,10 @@ sources:
   - cardstore.py
   - scripts/update_cards.py
 links:
-  - reads data.cards: Every card file is read into a row.
-  - writes data.tables: The cards and card tags tables are the mirror.
-fingerprint: 30d3af019726
-written: 2026-10-04
+  - reads data.cards: It reads cards from the tables, and loads any card that exists only as a file.
+  - writes data.tables: A card found only as a file is inserted as a row.
+fingerprint: d879ea3697a4
+written: 2026-12-30
 ---
 
-This module walks the card files into two tables: the cards and their tags. It never writes to the files. A script runs it every hour.
-
-The mirror is also an alarm. It keeps a row for every card it has ever seen. A card that is gone from disk with no recorded delete is marked missing, and the hourly run fails loudly.
+This module once copied the card files into the database every hour. The database is the truth now, so the copy is retired. What is left reads one card from the tables for older callers, and loads any card that exists only as a file.

@@ -1631,6 +1631,20 @@ def test_the_ears_own_chimes_cannot_start_an_utterance_but_the_blip_does_not_hol
     assert ear.player.cues[-1] == "blip" and not ear.cue_playing(time.monotonic())
 
 
+def test_sound_recorded_while_the_keeper_spoke_is_never_taken_for_her_however_late_it_is_read(ear):
+    before = time.monotonic()
+    keeper_answers(ear, "Rest now.")                  # the voice starts playing
+    during = time.monotonic()
+    time.sleep(0.01)
+    ear.say.alive = False                             # and stops
+    assert not ear.is_speaking()
+    # the loop was busy: it reads frames recorded during the voice only now
+    assert ear.heard_itself(during), "the Keeper's own words, read late, are still its own"
+    assert ear.heard_itself(time.monotonic() + 0.3), "and the echo just after"
+    assert not ear.heard_itself(before - 1), "what she said before it is hers"
+    assert not ear.heard_itself(time.monotonic() + 1.0), "and so is what she says after"
+
+
 # ---- the window as an ordinary Mac app --------------------------------------
 
 def test_the_opener_app_can_hold_the_window_and_still_opens_when_pressed(tmp_path):

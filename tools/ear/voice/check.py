@@ -19,7 +19,8 @@ the ear's timeout and fall back to the Mac voice.
 To compare clone models without making the designed clip again:
   voice/venv/bin/python3 voice/check.py --clone-only --clone-model mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit
 (the smaller "quantized" builds -8bit, -6bit, -4bit trade a little quality
-for speed and memory). Nothing is kept except the two clips,
+for speed and memory). Measured on an 8 GB M1: full-size 0.60x real time
+warm, 8-bit 0.94x, 4-bit 1.14x — so 4-bit is the default in voices.json. Nothing is kept except the two clips,
 written to ~/.local/share/exo-ear/voice/check-*.wav to listen to.
 
 It touches engine.py (the model calls), voices.json (the description and
