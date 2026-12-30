@@ -300,6 +300,17 @@ HELPER_GROW_ROLES = tuple(
     role.strip() for role in os.environ.get(
         "EXOCORTEX_HELPER_GROW_ROLES", "room_helper,project_helper,swarm_helper,linear_helper,spark_helper").split(",") if role.strip())
 HELPER_RESET_TOKENS = int(os.environ.get("EXOCORTEX_HELPER_RESET_TOKENS", "300000"))
+# Spark (spark_session.py) resets sooner than the other helpers. It is spoken
+# to through the ear, so every turn should be quick and cheap, and each turn
+# pays for the whole conversation again; measured on its first afternoon
+# (2026-12-30), its chat reached 264,000 tokens in about 90 minutes.
+# SPARK_TRACKER_MINUTES: how often, at most, its "in flight" summary of the
+# build is handed to it again between resets. Each copy stays in the chat
+# until the next reset, so this bounds how many pile up.
+# Prompt: "I want to send it to you once in a while and then remove it from
+# the context."
+SPARK_RESET_TOKENS = int(os.environ.get("EXOCORTEX_SPARK_RESET_TOKENS", "150000"))
+SPARK_TRACKER_MINUTES = int(os.environ.get("EXOCORTEX_SPARK_TRACKER_MINUTES", "30"))
 # The helper's wake-up (helper_chat.wake_tick): the app starts a turn in a
 # helper's chat when the sessions it watches change, and the helper may stay
 # silent. HELPER_WAKE_ON is what counts as a change:

@@ -166,3 +166,95 @@ def test_sparks_messages_glue_no_swarm_together(spark):
         observatory.peer_send(conv_id, target, "and one more")
     assert not swarms.sync()
     assert swarms.swarm_of(A) is None and swarms.swarm_of(B) is None
+
+
+# --- What reaches Spark between resets, and how often ---------------------------------
+
+def _grown(conv_id, minutes_ago=0):
+    """Spark's chat as it stands just after a reset `minutes_ago` minutes back:
+    its seed written, and the reset's time on its entry."""
+    from datetime import datetime, timedelta
+    helper_chat.write_seed(conv_id, _entry(conv_id))
+    with store.mutate("bot_chats/index", {}) as index:
+        index[conv_id]["helper_grown_at"] = (
+            datetime.now() - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+    return _entry(conv_id)
+
+
+def test_between_resets_the_long_lists_are_not_sent_again_however_much_they_change(spark):
+    conv_id, _ = spark
+    _seed(A)
+    entry = _grown(conv_id, minutes_ago=5)
+
+    buildlog.add("A brand new idea", by="hers")
+    with store.mutate("bot_chats/index", {}) as index:
+        index[A]["awaiting_questions"] = ["Which colour for the pond?"]
+    observatory.peer_send(conv_id, A, "her words, passed on")
+    update = helper_chat.write_update(conv_id, entry)
+
+    for heading in ("# The build log", "# Waiting on her", "# What you handed on lately",
+                    "# The projects", "# The build, in flight"):
+        assert heading not in update
+    assert "A brand new idea" not in update and "Which colour" not in update
+    # It is all still one command away, as it stands now.
+    assert "Which colour for the pond?" in spark_session.brief(conv_id, "waiting")
+    assert "her words, passed on" in spark_session.brief(conv_id, "handed")
+    # And a reset hands the long lists over fresh.
+    assert "A brand new idea" in helper_chat.seed_text(conv_id, _entry(conv_id))
+
+
+def test_the_tracker_is_handed_over_again_only_once_in_a_while(spark, monkeypatch):
+    import config
+    conv_id, _ = spark
+    _seed(A)
+    monkeypatch.setattr(config, "SPARK_TRACKER_MINUTES", 30)
+    entry = _grown(conv_id, minutes_ago=45)       # long enough since the reset
+    with store.mutate("bot_chats/index", {}) as index:
+        index[A]["awaiting_questions"] = ["Which colour for the pond?"]
+
+    first = helper_chat.write_update(conv_id, entry)
+    assert "# The build, in flight" in first and f"Waiting on her (1): title {A}" in first
+
+    # It changes again a moment later: held back, because one was just sent.
+    _seed(B, awaiting_questions=["Ship today?"])
+    second = helper_chat.write_update(conv_id, entry)
+    assert "# The build, in flight" not in second
+
+    # Half an hour on, the newest picture goes out, once.
+    shown = helper_chat._shown_path(conv_id)
+    kept = json.loads(shown.read_text(encoding="utf-8"))
+    kept["sent_at"]["tracker"] = "2026-01-01T00:00:00"
+    shown.write_text(json.dumps(kept), encoding="utf-8")
+    third = helper_chat.write_update(conv_id, entry)
+    assert "Waiting on her (2)" in third
+    assert "# The build, in flight" not in helper_chat.write_update(conv_id, entry)
+
+
+def test_sparks_view_of_a_session_is_its_summary_and_project_with_no_file_lists(spark):
+    import projectlink
+    conv_id, _ = spark
+    _seed(A, last_at="2026-12-30T10:00:00")
+    projectlink.assign(f"session:{A}", ["journal"])
+
+    seed = helper_chat.seed_text(conv_id, _entry(conv_id))
+    entry = seed.split(f"## `{A}`")[1].split("\n## `")[0]
+
+    assert "Project: journal" in entry
+    assert "Edited" not in entry and "Read" not in entry
+    assert "journal" in seed.split("# The build, in flight")[1].split("\n# ")[0]
+
+
+def test_spark_starts_over_sooner_than_the_other_helpers(spark, monkeypatch):
+    import config
+    conv_id, _ = spark
+    monkeypatch.setattr(config, "SPARK_RESET_TOKENS", 150_000)
+    monkeypatch.setattr(config, "HELPER_RESET_TOKENS", 300_000)
+    _grown(conv_id)
+    with store.mutate("bot_chats/index", {}) as index:
+        index[conv_id].update(claude_session_id="sid", context_tokens=140_000)
+    assert helper_chat.resumes(conv_id, _entry(conv_id)) is True
+    with store.mutate("bot_chats/index", {}) as index:
+        index[conv_id]["context_tokens"] = 160_000
+    assert helper_chat.resumes(conv_id, _entry(conv_id)) is False
+    # Another helper at the same size carries on.
+    assert helper_chat.resumes(conv_id, dict(_entry(conv_id), role="room_helper")) is True

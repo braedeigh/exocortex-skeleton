@@ -721,6 +721,19 @@ def sessions(entry, index=None, repo=None, files=True):
     lines, finished, place = _watched_lines(entry, index)
     written = _summaries({conv for line in lines.values() for conv in line}, index)
     edited = read = {}
+    # Give Spark a short entry per session: its summary and its project, no
+    # file lists. Spark passes work on and doesn't hunt for collisions, and
+    # the file lists are most of what a session's entry weighs — resent whole
+    # every time one changes, they filled its chat in an afternoon.
+    brief = entry.get("role") == "spark_helper"
+    projects = {}
+    if brief:
+        files = False
+        try:
+            import projectlink
+            projects = projectlink.tagged("session")
+        except Exception:
+            projects = {}
     if files and lines:
         # Bash commands are matched against what git shows touched since the
         # oldest of these sessions began; Edit, Write and Read calls need no list.
@@ -747,7 +760,9 @@ def sessions(entry, index=None, repo=None, files=True):
                       "state": state, "swarm": swarm_id, "summary": summary or "",
                       "summary_at": summary_at or "", "summary_from": source,
                       "last_at": live.get("last_at") or "", "flags": _flags(face, live),
-                      "edited": edited.get(face, {}), "read": read.get(face, {})})
+                      "edited": edited.get(face, {}), "read": read.get(face, {}),
+                      "brief": brief,
+                      "projects": sorted({p for conv in line for p in projects.get(conv, [])})})
     found.sort(key=lambda s: s["last_at"], reverse=True)
     return found, finished, place
 
@@ -775,6 +790,11 @@ def _session_entries(found, repo, today):
                        f"{about}): {session['summary']}")
         else:
             out.append("Summary: (none written yet)")
+        # A short entry (Spark's) ends with the session's project, and lists no files.
+        if session.get("brief"):
+            out.append("Project: " + (", ".join(session["projects"]) or "(none yet)"))
+            entries.append((session["conv"], "\n".join(out)))
+            continue
         # List the edited files newest first, and files changed in the same
         # minute by path, so the same session always reads the same way: a
         # resumed turn re-sends an entry whenever its text differs
@@ -810,19 +830,29 @@ def _sessions_section(entry, found, finished, place, repo=None, now=None):
     file it edited, every file it read."""
     repo = Path(repo or _REPO)
     today = (now or datetime.now()).date().isoformat()
-    out = [f"# 3. The active sessions in {place}, {_now()}", "",
-           "One entry per open line of work (a session and its continuations are one line, shown"
-           " under the session carrying it now). Helper sessions are not listed. Each summary was"
-           " written by a summarizer model, one call per session. The file lists cover the"
-           " session's whole life, read from the tool-call log (seconds behind): an Edit, Write or"
-           " Read call is always caught; a shell command is caught only when it names a file git"
-           " shows as changed in the app checkout — and shell commands far outnumber the others,"
-           " so both lists, the Read list most of all, are INCOMPLETE. They can also be WRONG the"
-           " other way, though rarely: most entries are a guess from a shell command's text,"
-           " checked against whether the file changed afterwards. Before you tell two sessions"
-           " they are in the same file, confirm it (`peers.py show <id>`, `git status`, or the"
-           " `tool_calls` table). Paths are relative to"
-           f" {repo} (or to its parent, for the vault).", ""]
+    if entry.get("role") == "spark_helper":
+        # Spark's entries are short, so the long note about file lists would
+        # describe something that isn't there.
+        out = [f"# 3. The active sessions in {place}, {_now()}", "",
+               "One entry per open line of work (a session and its continuations are one line,"
+               " shown under the session carrying it now). Helper sessions are not listed. Each"
+               " summary was written by a summarizer model, one call per session. The project is"
+               " worked out from the files the session edited, refreshed hourly, so a new session"
+               " may have none yet. For what a session actually did: `peers.py show <id>`.", ""]
+    else:
+        out = [f"# 3. The active sessions in {place}, {_now()}", "",
+               "One entry per open line of work (a session and its continuations are one line, shown"
+               " under the session carrying it now). Helper sessions are not listed. Each summary was"
+               " written by a summarizer model, one call per session. The file lists cover the"
+               " session's whole life, read from the tool-call log (seconds behind): an Edit, Write or"
+               " Read call is always caught; a shell command is caught only when it names a file git"
+               " shows as changed in the app checkout — and shell commands far outnumber the others,"
+               " so both lists, the Read list most of all, are INCOMPLETE. They can also be WRONG the"
+               " other way, though rarely: most entries are a guess from a shell command's text,"
+               " checked against whether the file changed afterwards. Before you tell two sessions"
+               " they are in the same file, confirm it (`peers.py show <id>`, `git status`, or the"
+               " `tool_calls` table). Paths are relative to"
+               f" {repo} (or to its parent, for the vault).", ""]
     for _, text in _session_entries(found, repo, today):
         out += [text, ""]
     if not found:
@@ -870,7 +900,9 @@ def seed_parts(conv_id, entry, watched=None):
             else spark_session.WAKE.format(silent=SILENT) if entry.get("role") == "spark_helper"
             else ROOM_WAKE.format(silent=SILENT,
                                   members=_WAKE_MEMBERS.get(entry.get("role"), "your swarm's members")))
-    world_line = (f"one entry per active session in {place} — its summary, every file it has"
+    world_line = (f"one entry per active session in {place} — its summary and its project"
+                  if entry.get("role") == "spark_helper" else
+                  f"one entry per active session in {place} — its summary, every file it has"
                   " edited and every file it has read")
     # Say how the view is shaped: a growing helper is told it resumes and
     # resets, every other helper that each turn starts fresh. A growing
@@ -880,7 +912,7 @@ def seed_parts(conv_id, entry, watched=None):
     if grows(entry):
         view = GROWING_VIEW.format(exchanges=config.HELPER_CHAT_EXCHANGES,
                                    world_line=world_line,
-                                   reset=f"{config.HELPER_RESET_TOKENS:,}")
+                                   reset=f"{reset_tokens(entry):,}")
         rules_last = "the only thing kept for good, across every reset"
     else:
         view = ROLLING_VIEW.format(exchanges=config.HELPER_CHAT_EXCHANGES,
@@ -918,14 +950,22 @@ def seed_parts(conv_id, entry, watched=None):
     # Spark's doc carries its memory of the build: who is waiting on her, what
     # it handed on and where that stands, the live build log, the projects.
     # Its chat resets, and these are rebuilt from the database every turn.
+    paced = {}
     if entry.get("role") == "spark_helper":
-        parts += spark_session.seed_sections(conv_id, entry)
+        for key, title, text, every in spark_session.seed_sections(conv_id, entry):
+            parts.append((key, title, text))
+            paced[key] = every
     parts += [("exchanges", f"Your last messages to it, each with its reply"
                             f" (at most {config.HELPER_CHAT_EXCHANGES})",
                _exchanges_section(conv_id, since=stretch_began)),
               ("sessions", f"The active sessions in {place}",
                _sessions_section(entry, found, finished, place))]
-    return [{"key": key, "title": title, "text": text} for key, title, text in parts]
+    # `every` rides on a part that must not be handed over again each time it
+    # changes (write_update): the minutes to leave between two copies, or 0
+    # for "only at a reset".
+    return [dict({"key": key, "title": title, "text": text},
+                 **({"every": paced[key]} if key in paced else {}))
+            for key, title, text in parts]
 
 
 def seed_text(conv_id, entry, watched=None):
@@ -988,6 +1028,14 @@ def grows(entry):
     return entry.get("role") in config.HELPER_GROW_ROLES
 
 
+def reset_tokens(entry):
+    """The size at which this helper's chat starts over from a fresh seed.
+    Spark's is smaller than the others' (config.SPARK_RESET_TOKENS)."""
+    if entry.get("role") == "spark_helper":
+        return config.SPARK_RESET_TOKENS
+    return config.HELPER_RESET_TOKENS
+
+
 def resumes(conv_id, entry):
     """Decide whether a helper's next turn picks its conversation back up.
 
@@ -1001,7 +1049,7 @@ def resumes(conv_id, entry):
         size = 0
     return bool(grows(entry) and entry.get("helper_grown_at")
                 and entry.get("claude_session_id")
-                and size < config.HELPER_RESET_TOKENS
+                and size < reset_tokens(entry)
                 and seed_path(conv_id).is_file())
 
 
@@ -1081,9 +1129,35 @@ def write_update(conv_id, entry):
     handed = {part["key"]: part["text"] for part in kept["parts"]}
     fresh = seed_parts(conv_id, entry, (found, finished, place))
     current = {part["key"]: part for part in fresh if part["key"] not in ("doc", "exchanges")}
-    out += [part["text"] for key, part in current.items()
-            if key != "sessions" and part["text"] != handed.get(key)]
-    parts = [dict(part, text=current[part["key"]]["text"]) if part["key"] in current else part
+    # Pace the parts that ask for it (`every`, set in seed_parts). A copy
+    # handed over stays in a growing chat until its next reset, so a part that
+    # changes often is given again at most every so many minutes, and a part
+    # marked 0 only at a reset. The time each was last handed over is kept
+    # with the fingerprints; the reset itself counts as a handing-over.
+    sent_at = dict(before.get("sent_at") or {})
+    due = []
+    for key, part in current.items():
+        if key == "sessions" or part["text"] == handed.get(key):
+            continue
+        every = part.get("every")
+        if every is not None:
+            last = sent_at.get(key) or entry.get("helper_grown_at")
+            try:
+                waited = (datetime.now() - datetime.fromisoformat(str(last))).total_seconds() / 60
+            except (TypeError, ValueError):
+                waited = None
+            if every == 0 or (waited is not None and waited < every):
+                continue
+        due.append(key)
+        sent_at[key] = _now()
+    out += [current[key]["text"] for key in due]
+    now_shown["sent_at"] = sent_at
+    # The page's copy follows what the helper was really handed: a paced part
+    # that was held back keeps its old text there, so it is offered again later.
+    held = {key for key, part in current.items()
+            if part.get("every") is not None and key not in due}
+    parts = [dict(part, text=current[part["key"]]["text"])
+             if part["key"] in current and part["key"] not in held else part
              for part in kept["parts"]]
     # A part the seed didn't have yet (a swarm's first closing) joins the
     # page's copy just ahead of her messages, where a fresh seed would put it.

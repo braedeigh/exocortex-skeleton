@@ -113,7 +113,7 @@ _GIT_BRANCH = re.compile(
 _SCRIPTS = re.compile(
     r"^\S*python3? (?:\S*/)?scripts/"
     r"(peers|exo_query|request_input|spinoff_brief|spinoff_open|room_moves|helper_watch"
-    r"|helper_rule|linear_feed|plan_go|build_log|project_history|project_map)\.py\b")
+    r"|helper_rule|linear_feed|plan_go|build_log|project_history|project_map|spark_brief)\.py\b")
 _BRIEF_SCRIPT = re.compile(r"^\S*python3? (?:\S*/)?scripts/spinoff_brief\.py\b")
 
 # Pointing a script at a data dir is fine: `EXOCORTEX_DATA_DIR=/x ./venv/...`.

@@ -589,6 +589,7 @@
         "helper_watch.py",
         "helper_rule.py",
         "spark_open.py",
+        "spark_brief.py",
         "project_history.py",
         "linear_feed.py",
         "spinoff_brief.py",

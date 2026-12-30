@@ -18,14 +18,18 @@ room helper:
   - its session (`ensure_helper`, `spark_conversation`): one per install, in
     the Coding room, made on first need;
   - its job, in words (`LEAD`, `WAKE`);
-  - three parts of its seed that are its memory of the build
-    (`seed_sections`): the projects the app is cut into, the live build log,
-    and the questions sessions are waiting on her to answer, and what Spark
-    itself handed on lately with where each stands now.
+  - the parts of its seed that are its memory of the build (`seed_sections`):
+    a small tracker of what is in flight (sessions per project, who is
+    waiting on her), and four long lists — the questions waiting on her, what
+    Spark handed on lately, the live build log, the projects.
 
-Those parts are rebuilt from the database every turn, and a helper is handed
-a part again whenever it changed (helper_chat.write_update), so Spark's
-picture of the build is current without it searching.
+How they reach it is paced, because a growing chat keeps every copy it is
+handed until its next reset. The tracker is given again at most every
+config.SPARK_TRACKER_MINUTES minutes, when it changed. The long lists are
+given only at a reset (Spark's comes sooner than other helpers',
+config.SPARK_RESET_TOKENS); between resets Spark runs scripts/spark_brief.py
+for this minute's picture. Its view of the room is short too: each session's
+summary and project, no file lists (helper_chat.sessions).
 
 Unlike the room helper it is not woken when the room changes: it speaks when
 she speaks to it, when a watch it set fires, or when a session writes to it.
@@ -35,12 +39,17 @@ seed parts), swarms.py and routes/observatory.py (the helper roles list this
 role is on), buildlog.py (the live build items), projects.json (the
 projects), peermail's `agent_messages` table (what it handed on), the session
 index (bot_chats/index), scripts/spark_open.py (makes the session),
-tests/test_spark_session.py.
+scripts/spark_brief.py (prints this minute's picture), projectlink.py (which
+project a session works in), tests/test_spark_session.py.
 
 Prompt that produced this: "hook up my persistent code keeper spark ... having
 access to the big room helper, and I talk into it and it delegates my messages
 to whatever agents it needs ... It's going to be hooked up to the ear." Then,
 asked whether it should build or only pass work on: "Only pass work on."
+On its memory: "an idea of the projects that are going on to be auto-injected
+into your memory ... I want to send it to you once in a while and then remove
+it from the context, and maybe have you have a rolling context like the room
+helper."
 """
 import json
 from datetime import datetime, timedelta
@@ -74,8 +83,9 @@ scripts/build_log.py add --title "…" --by spark --body "…"` (`--status idea`
 is starting). Search first (`build_log.py list --search <word>`) so the same thing isn't filed twice.
 Then tell her, in a line, where it went.
 
-When a session is waiting on her (the part below headed "Waiting on her"), she may answer it \
-through you. Pass her answer to that session with `peers.py send`, her words quoted exactly, \
+When a session is waiting on her, she may answer it through you. The part below headed "Waiting on \
+her" is as old as this chat's last reset, so before you read her a question or pass an answer on, \
+run `./venv/bin/python3 scripts/spark_brief.py waiting` for the questions as they stand now. Pass her answer to that session with `peers.py send`, her words quoted exactly, \
 and say which of its questions they answer. Never answer a session's question yourself, and \
 never choose an option for her: if what she said doesn't settle it, ask her.
 
@@ -322,12 +332,119 @@ def _handed_on_section(conv_id, index):
     return "\n".join(out) + "\n"
 
 
+def in_flight(index, room=ROOM):
+    """What is being built right now, counted: every open line of work in the
+    room with its state and its projects, and who is waiting on her.
+    {"sessions": [{conv, title, state, projects}], "waiting": [titles]}."""
+    import edited_files
+    try:
+        import projectlink
+        filed = projectlink.tagged("session")
+    except Exception:
+        filed = {}
+    sessions = []
+    for face, line in edited_files.open_lines(room, index).items():
+        entry = index.get(face) or {}
+        sessions.append({"conv": face, "title": entry.get("title") or face,
+                         "state": _state(face, entry), "last_at": entry.get("last_at") or "",
+                         "projects": sorted({p for conv in line for p in filed.get(conv, [])})})
+    sessions.sort(key=lambda session: session["last_at"], reverse=True)
+    return {"sessions": sessions,
+            "waiting": [waiting["title"] for waiting in waiting_on_her(index, room)]}
+
+
+# How many session titles one project's line names before it says "and N more".
+_TRACKER_TITLES = 5
+
+
+def _tracker_section(index, room=ROOM):
+    """The build in flight, small enough to hand over again and again: one
+    line a project with the sessions working in it now and how much is
+    planned, and the titles of the sessions waiting on her. It is the one
+    part of Spark's memory that is given again between resets, and at most
+    every config.SPARK_TRACKER_MINUTES."""
+    import config
+    flight = in_flight(index, room)
+    by_project = {}
+    for session in flight["sessions"]:
+        for project_id in session["projects"] or ["no project yet"]:
+            by_project.setdefault(project_id, []).append(session)
+    try:
+        import buildlog
+        import projectlink
+        live = {str(item["id"]) for item in buildlog.items()}
+        planned = {}
+        for item_id, filed in projectlink.tagged("build").items():
+            if item_id in live:
+                for project_id in filed:
+                    planned[project_id] = planned.get(project_id, 0) + 1
+    except Exception:
+        planned = {}
+    states = {}
+    for session in flight["sessions"]:
+        states[session["state"]] = states.get(session["state"], 0) + 1
+    out = ["# The build, in flight", "",
+           f"As of {_now()[:16].replace('T', ' ')}. The app hands you this summary again at most"
+           f" every {config.SPARK_TRACKER_MINUTES} minutes, when it has changed; the newest copy"
+           " above is the true one. For this minute's picture, or the detail behind a line:"
+           " `./venv/bin/python3 scripts/spark_brief.py` (`waiting`, `handed`, `flight`, or all).", "",
+           f"{len(flight['sessions'])} sessions open in the {room} room: "
+           + (", ".join(f"{count} {state}" for state, count in sorted(states.items())) or "none")
+           + ".", ""]
+    for project_id in sorted(by_project, key=lambda name: (name == "no project yet", name)):
+        sessions = by_project[project_id]
+        named = [f"{session['title']} ({session['state']})" for session in sessions[:_TRACKER_TITLES]]
+        more = f", and {len(sessions) - _TRACKER_TITLES} more" if len(sessions) > _TRACKER_TITLES else ""
+        plan = f" · {planned[project_id]} planned in the build log" if planned.get(project_id) else ""
+        out.append(f"- **{project_id}**: {'; '.join(named)}{more}{plan}")
+    quiet = sorted(project_id for project_id in planned if project_id not in by_project)
+    if quiet:
+        out.append("- nothing open, but planned: "
+                   + ", ".join(f"{project_id} ({planned[project_id]})" for project_id in quiet))
+    out += ["", f"Waiting on her ({len(flight['waiting'])}): "
+            + ("; ".join(flight["waiting"]) or "nobody") + "."]
+    return "\n".join(out) + "\n"
+
+
+def _as_of_reset(text):
+    """Mark a part that is only handed over at a reset, right under its heading."""
+    heading, _, rest = text.partition("\n")
+    return (f"{heading}\n\n(As it stood at {_now()[:16].replace('T', ' ')}, when this chat last"
+            " started over. It is not sent again until the next reset: run"
+            " `./venv/bin/python3 scripts/spark_brief.py` for how it stands now.)\n" + rest)
+
+
 def seed_sections(conv_id, entry, index=None):
-    """Spark's own parts of its seed, as (key, title for her, text) — placed
-    by helper_chat.seed_parts between its watches and her last messages."""
+    """Spark's own parts of its seed, as (key, title for her, text, every) —
+    placed by helper_chat.seed_parts between its watches and her last
+    messages. `every` paces how a part is handed over again between resets
+    (helper_chat.write_update): the small tracker at most every
+    config.SPARK_TRACKER_MINUTES minutes; the four long lists never (0), only
+    at a reset. Each copy handed over stays in the chat until the next reset,
+    and re-sending the long lists whenever one line changed is what filled
+    Spark's chat in an afternoon."""
+    import config
     index = store.read("bot_chats/index", {}) if index is None else index
     room = entry.get("room") or ROOM
-    return [("waiting", "Sessions waiting on you", _waiting_section(index, room)),
-            ("handed_on", "What it handed on lately", _handed_on_section(conv_id, index)),
-            ("build_log", "The live build log", _build_log_section()),
-            ("projects", "The projects", _projects_section())]
+    return [("tracker", "The build, in flight", _tracker_section(index, room),
+             config.SPARK_TRACKER_MINUTES),
+            ("waiting", "Sessions waiting on you", _as_of_reset(_waiting_section(index, room)), 0),
+            ("handed_on", "What it handed on lately",
+             _as_of_reset(_handed_on_section(conv_id, index)), 0),
+            ("build_log", "The live build log", _as_of_reset(_build_log_section()), 0),
+            ("projects", "The projects", _as_of_reset(_projects_section()), 0)]
+
+
+def brief(conv_id, which="all", index=None):
+    """This minute's picture, for scripts/spark_brief.py: the tracker, the
+    sessions waiting on her with their questions, and what Spark handed on —
+    one of them, or all three."""
+    index = store.read("bot_chats/index", {}) if index is None else index
+    entry = index.get(conv_id) if isinstance(index.get(conv_id), dict) else {}
+    room = entry.get("room") or ROOM
+    parts = {"flight": lambda: _tracker_section(index, room),
+             "waiting": lambda: _waiting_section(index, room),
+             "handed": lambda: _handed_on_section(conv_id, index)}
+    if which != "all" and which not in parts:
+        raise ValueError(f"no such part: {which} (flight, waiting, handed, all)")
+    return "\n".join(make() for name, make in parts.items() if which in ("all", name))
