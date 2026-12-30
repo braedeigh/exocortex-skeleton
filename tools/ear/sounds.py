@@ -93,13 +93,42 @@ def tone_samples(notes, rate: int = CUE_RATE) -> list:
     return [max(-1.0, min(1.0, s)) for s in samples]
 
 
+# Swells: a sound that breathes in and out rather than being struck, each
+# (the notes' frequencies in Hz, length in seconds, loudness at its fullest).
+# "breath" is the thinking sound, repeated while a reply is on its way: a
+# warm low note and a quiet fifth above it, rising and falling over two
+# seconds, far softer than any cue so that she can talk over it.
+# [prompt: "some kind of gentle noise that happens when something is
+#  thinking. like a gentle in and out of something with a small nice sound"]
+SWELLS = {
+    "breath": ((293.7, 440.0), 2.2, 0.06),
+}
+
+
+def swell_samples(frequencies, seconds: float, peak: float, rate: int = CUE_RATE) -> list:
+    """One slow breath of sound: the notes together under a raised-cosine
+    envelope (silent, up to `peak` at the middle, silent again), so it has no
+    edge to click or startle. The upper notes sit a little quieter."""
+    count = int(seconds * rate)
+    weights = [1.0] + [0.45] * (len(frequencies) - 1)
+    whole = sum(weights)
+    samples = []
+    for i in range(count):
+        t = i / rate
+        shape = 0.5 - 0.5 * math.cos(2 * math.pi * i / count)
+        wave_value = sum(w * math.sin(2 * math.pi * f * t) for f, w in zip(frequencies, weights)) / whole
+        samples.append(peak * shape * wave_value)
+    return samples
+
+
 def make_cue(name: str, folder: pathlib.Path) -> pathlib.Path:
     """The cue's wav file, written into `folder` the first time it is asked
     for. The version is in the name, so a changed cue is a new file."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{name}-v{CUE_VERSION}.wav"
     if not path.exists():
-        write_wav(path, tone_samples(CUES[name]), CUE_RATE)
+        samples = swell_samples(*SWELLS[name]) if name in SWELLS else tone_samples(CUES[name])
+        write_wav(path, samples, CUE_RATE)
     return path
 
 

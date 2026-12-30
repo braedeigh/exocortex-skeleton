@@ -24,6 +24,9 @@ one Mode entry below, saying
                   still sent, marked as closed by silence (Spark), or kept
                   only in the local log (House: lights shouldn't change unasked)
   wait            seconds to wait for its reply before saying it is late
+  quiet_send      seconds of quiet after which what she said while its reply
+                  was coming is sent without "send it", and a reply that came
+                  while she talked is read out (Spark: 5). 0 = off (House).
 
 How a conversation goes (ear.py does it): the wake phrase opens an entry;
 words gather in it, exactly as a journal entry gathers, until a close phrase
@@ -65,6 +68,7 @@ class Mode:
     stays: bool = False
     send_on_silence: bool = False
     wait: float = 150.0
+    quiet_send: float = 0.0
 
 
 # The house: "hi house", "hello, house.", "hiya house", "okay house", and
@@ -90,9 +94,14 @@ HOUSE = Mode(
 
 # Spark: "hey Spark", "hi spark", "hay spark", "okay sparky". Not "a spark":
 # "a spark of an idea" is a journal thought. The hour starts again after
-# every reply (follow_up), so an hour of quiet ends it. "Back to journaling",
-# "switch back to journaling", "journal mode" or "thanks Spark" end it at
-# once.
+# every reply (follow_up), so an hour of quiet ends it. "Back to
+# journaling" (BACK_TO_JOURNAL, below) or "thanks Spark" end it at once.
+# Talking over Spark while it thinks is fine: its reply waits until she has
+# been quiet for five seconds (quiet_send), then her new words go and the
+# reply is read. Prompt: "if i'm talking while spark is thinking, it lets me
+# keep talking and doesn't start speaking its own message unless i stop
+# talking for 5 seconds, at which point it sends the message to the chat and
+# reads me the message".
 SPARK = Mode(
     kind="spark",
     label="Spark",
@@ -110,6 +119,7 @@ SPARK = Mode(
     stays=True,
     send_on_silence=True,
     wait=600.0,
+    quiet_send=5.0,
 )
 
 MODES: Tuple[Mode, ...] = (HOUSE, SPARK)

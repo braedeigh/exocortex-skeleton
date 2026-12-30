@@ -999,6 +999,51 @@ def test_a_fairy_that_hears_she_wants_the_journal_back_switches_the_ear_once_it_
     assert ear.mode is None
 
 
+def test_talking_over_spark_holds_its_reply_until_five_quiet_seconds_then_sends_her_words_and_reads_it(windowed):
+    ear = windowed
+    ear.POLL_SECONDS = 0
+    gate = threading.Event()
+    replies = iter(["Passed the chip on.", "Bigger label, noted."])
+    def poll(pending, device):
+        gate.wait(3)
+        return {"done": True, "reply": next(replies)}
+    ear.sender.poll_reply = poll
+    ear.handle_utterance("Hey Spark, the chip is too small, send it", now=5.0)
+    ear.handle_utterance("and while you're at it", now=6.0)     # talking over the wait
+    gate.set()
+    until(lambda: ear._held)
+    # The words are on the page at once; the voice waits for her.
+    assert ear.say.said == []
+    assert [e["reply"] for e in ear.look()["entries"] if e["kind"] == "spark"][0] == "Passed the chip on."
+    ear.handle_utterance("make the label bigger.", now=8.0)
+    ear.tick(12.9)
+    assert ear.say.said == [] and len(ear.sender.sent) == 1, "not yet five quiet seconds"
+    ear.tick(13.0)
+    # Five quiet seconds: what she said over it goes, then the reply is read.
+    assert [p["text"] for p, _ in ear.sender.sent][1] == "and while you're at it make the label bigger."
+    assert ear.say.said == ["Passed the chip on."]
+    # The answer to her new words comes after, in turn, once the first has played.
+    until(lambda: ear._held)
+    ear.say.alive = False
+    ear.tick(14.0)
+    assert ear.say.said == ["Passed the chip on.", "Bigger label, noted."]
+
+
+def test_a_soft_breath_plays_while_a_reply_is_on_its_way_and_stops_when_it_comes(ear):
+    ear.awaiting = 1
+    for second in range(0, 20):
+        ear.maybe_breathe(float(second))
+    assert ear.player.cues.count("breath") == 3, "at 3 s, then every 7 s"
+    ear.light.set("hearing")
+    ear.maybe_breathe(30.0)
+    assert ear.player.cues.count("breath") == 3, "never while she is talking"
+    ear.awaiting = 0
+    ear.light.set("listening")
+    for second in range(31, 60):
+        ear.maybe_breathe(float(second))
+    assert ear.player.cues.count("breath") == 3, "and never once nothing is awaited"
+
+
 def test_houses_reply_asks_for_its_own_designed_voice_and_falls_back_to_a_mac_voice_saying_why(
         windowed, voice_server, capsys):
     ear = windowed

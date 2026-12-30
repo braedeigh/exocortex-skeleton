@@ -858,6 +858,7 @@ class Ear:
         self.cues = Cues(home / "sounds", self.cues_allowed)
         self._previous_state = None
         self._thinking_chimed = False   # the thinking chime plays once per wait, never on a loop
+        self._breath_at = None          # loop clock time of the next soft thinking breath (None: not waiting)
         self._chime_owed = True         # the listening chime is owed at startup (see maybe_chime)
         self._last_chime = None
         self._was_paused = False
@@ -886,6 +887,8 @@ class Ear:
         self.follow_up_until = None     # the loop clock time the after-reply listening ends
         self._follow_up_owed = False    # a mode reply is on its way or playing: listen once it ends
         self._leave_owed = False        # the fairy's reply said "back to the journal": go once it has played
+        self._held = []                 # replies that came while she talked: (text, shown, speaker), read once she's quiet
+        self._quiet_send = False        # the open mode entry began while a reply was coming: quiet sends it
         self.house_mac_voice = getattr(args, "house_voice", None) or DEFAULT_HOUSE_MAC_VOICE
         self.spark_mac_voice = getattr(args, "spark_voice", None) or DEFAULT_SPARK_MAC_VOICE
         self.window = None        # the live page (window.py); listen() opens it
@@ -1026,6 +1029,30 @@ class Ear:
             self.send_entry(closed)
         if self.mode is not None:
             self.tick_mode(now)
+        self.maybe_breathe(now)
+
+    BREATH_FIRST = 3.0        # seconds into a wait before the first breath (the thinking chime comes first)
+    BREATH_EVERY = 7.0        # seconds from one breath to the next
+
+    def maybe_breathe(self, now: float):
+        """While a reply is on its way, a soft in-and-out sound every few
+        seconds, so she can hear something is thinking (sounds.SWELLS
+        "breath"). Not while she talks or a reply is playing, and it stops
+        the moment nothing is awaited. Unlike the other cues it doesn't make
+        the ear deaf for its length: it is far quieter than speech, and she
+        may be talking over the wait on purpose."""
+        if not self.awaiting:
+            self._breath_at = None
+            return
+        if self._breath_at is None:
+            self._breath_at = now + self.BREATH_FIRST
+            return
+        if now < self._breath_at:
+            return
+        self._breath_at = now + self.BREATH_EVERY
+        if self.is_speaking() or self.light.state in ("hearing", "heard"):
+            return
+        self.cues.play("breath")
 
     # --- a mode: talking to the house ------------------------------------
     # modes.py has the table and the rules in plain words. Everything she
@@ -1067,6 +1094,10 @@ class Ear:
     def feed_mode(self, text: str, now: float):
         """Her words, for the mode she is talking to: they gather until a
         close phrase sends them."""
+        # Talking over a reply that is still coming (Spark's quiet_send):
+        # this entry will go by itself once she has been quiet that long.
+        if self.mode.quiet_send and text and (self.awaiting or self._held) and not self.mode_draft.pending:
+            self._quiet_send = True
         self._mode_open = True
         self._mode_last = now
         self.follow_up_until = None
@@ -1110,7 +1141,9 @@ class Ear:
             self._write_log(entry)
             self._cue("notice")
             return self.leave_mode("an entry left in silence is not sent")
-        if self._leave_owed and not self.is_speaking():
+        if mode.quiet_send:
+            self._after_quiet(mode, now)
+        if self._leave_owed and not self.is_speaking() and not self._held:
             return self.leave_mode(f"{mode.name or mode.label} heard she wanted the journal back")
         if self._mode_open and not self.mode_draft.pending and now - self._mode_last >= self.mode_draft.timeout_seconds:
             if not mode.stays:
@@ -1120,7 +1153,7 @@ class Ear:
             self._mode_open = False
             self.follow_up_until = self._mode_last + mode.follow_up
             self._show_mode()
-        if self._follow_up_owed and not self.awaiting and not self.is_speaking():
+        if self._follow_up_owed and not self.awaiting and not self.is_speaking() and not self._held:
             self._follow_up_owed = False
             self.follow_up_until = now + mode.follow_up
             print(f"[{_clock()}] {mode.label.lower()}: listening for {mode.name or mode.label} "
@@ -1129,6 +1162,30 @@ class Ear:
         if (self.follow_up_until is not None and now >= self.follow_up_until and not self._mode_open
                 and not self.awaiting):
             self.leave_mode(f"quiet for {int(mode.follow_up)}s")
+
+    def _talking(self) -> bool:
+        """Whether she is mid-sentence right now (heard, not yet written)."""
+        return getattr(self.light, "state", None) in ("hearing", "heard")
+
+    def _after_quiet(self, mode, now: float):
+        """Once she has been quiet `quiet_send` seconds: a reply held while
+        she talked is read out (one at a time, in order), and what she said
+        over it goes, as if she'd said "send it". The reading starts first,
+        so the answer to her new words, however fast, waits behind it."""
+        if self._talking() or now - self._mode_last < mode.quiet_send:
+            return
+        if self._held and not self.is_speaking():
+            text, shown, speaker = self._held[0]
+            print(f"[{_clock()}] {mode.label.lower()}: she's quiet; reading the reply that waited", flush=True)
+            self.speak(text, shown=shown, speaker=speaker)
+            self._held.pop(0)
+        if self._quiet_send and self._mode_open and self.mode_draft.pending:
+            self._quiet_send = False
+            print(f"[{_clock()}] {mode.label.lower()}: quiet for {int(mode.quiet_send)}s after "
+                  f"talking over the reply; sending what she said", flush=True)
+            closed = self.mode_draft.close_now(now)
+            if closed is not None:
+                self.send_mode_entry(closed)
 
     def leave_mode(self, why: str):
         """Back to journaling. Whatever was still in the mode's draft is let
@@ -1140,6 +1197,8 @@ class Ear:
         self.follow_up_until = None
         self._follow_up_owed = False
         self._leave_owed = False
+        self._held = []                 # its words are on the page already; going back to the journal drops the voice
+        self._quiet_send = False
         self._chime_owed = True
         print(f"[{_clock()}] back to journaling ({why})", flush=True)
         self._show_mode()
@@ -1379,7 +1438,16 @@ class Ear:
                               f"going back once this has played", flush=True)
                         self._leave_owed = True
                     self.light.set("sent")
-                    if answer.get("reply") and quietly:
+                    # She is talking over it (a mode with quiet_send), or
+                    # an earlier reply is still waiting its turn: the words
+                    # are on the page now, the voice waits, in order.
+                    if (answer.get("reply") and not quietly and mode is not None and mode.quiet_send
+                            and self.mode is mode
+                            and (self._talking() or self.mode_draft.pending or self._held
+                                 or self.is_speaking())):
+                        print(f"[{_clock()}] {speaker}: she's talking; the reply waits until she's quiet", flush=True)
+                        self._held.append((reply, shown, speaker))
+                    elif answer.get("reply") and quietly:
                         rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
                         self._show_speaking(shown, reply, rate, False, speaker=speaker)
                     elif answer.get("reply"):
