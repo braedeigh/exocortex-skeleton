@@ -8,6 +8,7 @@ import { Button, IconButton, Sheet, ToastStack } from '../../ui';
 import type { EntityMatcher } from '../journal/entityHighlight';
 import { buildEntityMatcher, highlightEntities } from '../journal/entityHighlight';
 import { mdToHtml } from '../journal/markdown';
+import { cardClock, type CardClock } from '../journal/cardClock';
 import { startThreadTalk, talkLabel, threadTalkOffered, type TalkState } from '../journal/threadTalk';
 import type { CardNote, ThreadJournalCardEntry, ThreadJournalDayEntry, ThreadJournalEntry } from '../journal/types';
 import {
@@ -71,14 +72,12 @@ function formatDate(date: string, serverYear: string | null): string {
   return serverYear && year !== serverYear ? `${base}, ${year}` : base;
 }
 
-/** "2026-02-27 18:41:00" -> "6:41 PM" — same string-slicing convention as
- * EntryCard's cardClock, no Date() parsing. */
-function formatTime(ts: string): string {
-  const h = parseInt(ts.slice(11, 13), 10);
-  const m = ts.slice(14, 16);
-  if (Number.isNaN(h)) return '';
-  const h12 = h % 12 || 12;
-  return `${h12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
+/** "Mar 3 · 6:41 PM", or just "Mar 3" for a card that only knows its date
+ * (cardClock.ts says how far a card's time can be trusted). */
+function formatWhen(entry: { date: string; ts: string; clock?: CardClock }, serverYear: string | null): string {
+  const time = cardClock(entry.ts, entry.clock);
+  const day = formatDate(entry.date, serverYear);
+  return time ? `${day} \u00b7 ${time}` : day;
 }
 
 // Long-entry clipping (see clipToContextWindow below): full text renders as-is
@@ -715,7 +714,7 @@ function JournalCardEntry({
       <div className={styles.meta}>
         <span className={`${styles.who} ${whoClass}`}>{entry.who}</span>
         <button type="button" className={styles.metaTime} onClick={() => onOpenDay(entry.date)}>
-          {formatDate(entry.date, serverYear)} &middot; {formatTime(entry.ts)}
+          {formatWhen(entry, serverYear)}
         </button>
         <span className={styles.metaSpacer} />
         {canEdit && !editing ? (
@@ -963,7 +962,7 @@ function ChildNoteEntry({
       <div className={styles.noteMeta}>
         <span className={styles.noteLabel}>&#8627; note</span>
         <button type="button" className={styles.noteMetaTime} onClick={() => onOpenDay(entry.date)}>
-          {formatDate(entry.date, serverYear)} &middot; {formatTime(entry.ts)}
+          {formatWhen(entry, serverYear)}
         </button>
         <span className={styles.metaSpacer} />
         {canEdit && !editing ? (

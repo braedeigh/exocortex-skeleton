@@ -33,6 +33,7 @@ hit's tags, read from the journal's labels), `textsearch.py` (query parsing),
 import sqlite3
 
 import journalcards
+from tools.stream.journaldb import clock_of as _clock_of
 import sqlstore
 import textsearch
 
@@ -143,7 +144,7 @@ def search(q, who=None, date_from=None, date_to=None, sort="relevance",
             f" WHERE {where_sql}", params,
         ).fetchone()[0]
         rows = conn.execute(
-            "SELECT c.id, c.day, c.said_at, c.who, c.kind,"
+            "SELECT c.id, c.day, c.said_at, c.door, c.who, c.kind,"
             f"  snippet(cards_fts, 1, ?, ?, '…', {_SNIPPET_WORDS}),"
             # The whole text too, with every hit wrapped in the same markers,
             # so the journal can show the full card with its matches lit.
@@ -168,9 +169,9 @@ def search(q, who=None, date_from=None, date_to=None, sort="relevance",
     return {
         "total": total,
         "hits": [
-            {"id": cid, "day": day, "ts": ts, "who": who_, "kind": kind,
+            {"id": cid, "day": day, "ts": ts, "clock": _clock_of(door), "who": who_, "kind": kind,
              "tags": tags.get(cid, []), "snippet": _split_snippet(marked or ""),
              "marked_body": marked_body or ""}
-            for cid, day, ts, who_, kind, marked, marked_body in rows
+            for cid, day, ts, door, who_, kind, marked, marked_body in rows
         ],
     }

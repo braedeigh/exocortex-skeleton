@@ -80,6 +80,23 @@
       "keeper": false,
       "projects": ["money"]
     },
+    "ask": {
+      "name": "Ask",
+      "short_name": "Ask",
+      "glyph": "💬",
+      "letter": "A",
+      "color": "#7c5cbf",
+      "start": "/ask",
+      "pages": ["/ask"],
+      "borrows": [],
+      "tabs": [
+        {"section": "ask", "place": "bar"},
+        {"section": "settings", "place": "more"}
+      ],
+      "rooms": [],
+      "keeper": false,
+      "projects": ["ask"]
+    },
     "inventory": {
       "name": "Inventory",
       "short_name": "Inventory",

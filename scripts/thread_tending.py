@@ -69,11 +69,22 @@ is judged in its context.
   a night, after the night's own and under the same nightly cap, so the queue
   never floods. One whose label is gone, is the owner's, or was already asked
   is dropped.
-- Each thread's label takes on its thread file's status (active, dormant,
-  retired) every night.
+- Each thread's status follows its cards, both ways (`follow_activity`): no
+  card and no dated fact for 28 days and an active thread goes dormant; a card
+  landing in a dormant thread makes it active again. Retired threads are left
+  alone. Then each thread's label takes on its thread file's status (active,
+  dormant, retired).
 - What has been judged is remembered in `thread_tending/state.json` in the
   data folder: a "judged through" date per thread and per risky name, so a
   card is examined once and not again every night of the week.
+- A card that a thread's own file cites gets that thread's label by plain
+  code (`cited_claims`), so a thread always holds the cards it quotes.
+- A thread opened in the last two weeks looks back once over the whole
+  journal for earlier cards that name it (`first_sight_cards`).
+- Nothing is filed under a retired thread. When the day comes back to one the
+  main session says so; after two such days the owner is asked once whether
+  to bring it back (a `thread_revive` item), and if she does, the cards that
+  came up meanwhile go to the thread's session that night (`note_retired_again`).
 - Topics the main session saw recurring with no thread to hold them are
   appended to `thread_tending/hints.jsonl`. Nothing is nominated from here:
   the weekly thread scout reads the hints and decides.
@@ -183,6 +194,16 @@ SHORTEST_ALIAS = 3
 # Who a label says added it (card_labels.added_by). The sessions' verdicts
 # are filed as the thread tending; a person found by plain name matching is
 # filed as the people cricket, whose job that used to be.
+# A thread opened in the last FIRST_SIGHT_DAYS days and never judged yet looks
+# back over the whole journal once, at up to MAX_FIRST_SIGHT_CARDS cards.
+FIRST_SIGHT_DAYS = 14
+MAX_FIRST_SIGHT_CARDS = 150
+# A retired thread that comes up on REVIVE_DAYS_NEEDED different days within
+# REVIVE_WINDOW_DAYS is put to the owner once: bring it back?
+REVIVE_DAYS_NEEDED = 2
+REVIVE_WINDOW_DAYS = 30
+# A card id as a thread file cites it: `2026-11-15.2315b`.
+CITED_CARD = re.compile(r"`(\d{4}-\d\d-\d\d\.\d{4}[a-z]\d*)`")
 TENDING_BY = "thread-tending"
 PEOPLE_BY = "people-cricket"
 # A web address or file path in a card, left out of name matching.
@@ -257,7 +278,8 @@ def label_names():
 
 
 def load_threads():
-    """Every thread that isn't retired: slug, name, charter, aliases, file."""
+    """Every thread that isn't retired: slug, name, charter, aliases, file,
+    and the day it was opened."""
     from routes import threads
 
     out = []
@@ -267,15 +289,18 @@ def load_threads():
         out.append({"slug": slug, "name": thread["name"],
                     "charter": thread.get("charter") or "",
                     "aliases": list(thread.get("aliases") or []),
+                    "opened": str(thread.get("opened") or ""),
                     "file": str(store.CONTENT_DIR / thread["file"])})
     return out
 
 
 def thread_statuses():
-    """Every thread, retired ones too: {slug: {status, name, file}}."""
+    """Every thread, retired ones too: {slug: {status, name, charter, aliases, file}}."""
     from routes import threads
 
     return {slug: {"status": thread.get("status") or "", "name": thread["name"],
+                   "charter": thread.get("charter") or "",
+                   "aliases": list(thread.get("aliases") or []),
                    "file": str(store.CONTENT_DIR / thread["file"])}
             for slug, thread in threads.threads_index().items()}
 
@@ -318,6 +343,11 @@ def load_state():
     state.setdefault("untag_proposed", [])
     state.setdefault("statuses", {})
     state.setdefault("sheets", {})
+    # `retired_again` maps a retired thread's slug to the days it came up
+    # since ({day: [card ids]}); `revive_asked` maps a slug to the day the
+    # owner was asked whether to bring it back.
+    state.setdefault("retired_again", {})
+    state.setdefault("revive_asked", {})
     return state
 
 
@@ -377,11 +407,13 @@ def thread_history(cards, slug, before=None):
              for card in kept], len(tagged) - len(kept))
 
 
-def main_job(target, cards, threads, people, risky, claims=None):
+def main_job(target, cards, threads, people, risky, claims=None, retired=None):
     """The main session's job: the day's cards beside every thread and person.
     A card's `tags` include the people tonight's name matching would add
-    (`claims`), so the main session can call those wrong too. None when the
-    day has no cards."""
+    (`claims`), so the main session can call those wrong too. `retired` is
+    the retired threads ({slug: {name, charter, aliases}}): nothing is filed
+    under one, but the session says when the day came back to one. None when
+    the day has no cards."""
     todays = _in_days(cards, target, target)
     if not todays:
         return None
@@ -394,12 +426,44 @@ def main_job(target, cards, threads, people, risky, claims=None):
                   for card in todays],
         "threads": [{"slug": t["slug"], "name": t["name"], "charter": t["charter"],
                      "aliases": t["aliases"]} for t in threads],
+        "retired_threads": [{"slug": slug, "name": t["name"], "charter": t["charter"],
+                             "aliases": t["aliases"]} for slug, t in sorted((retired or {}).items())],
         "people": [{"slug": p["slug"], "name": p["name"], "names": p["terms"],
                     "has_own_check": p["slug"] in risky} for p in people],
     }
 
 
-def thread_jobs(target, cards, threads, state, main_report):
+def first_sight_cards(thread, cards, start, state, target):
+    """Older cards a newly opened thread should look at once.
+
+    Opening a thread used to file nothing written before it opened, so a
+    thread born in November held no card from the months the subject had
+    already been running. A thread opened within FIRST_SIGHT_DAYS of the
+    night and never judged yet gets every earlier card that names it (its
+    name or an alias, as a whole word) and doesn't wear its label, newest
+    first, at most MAX_FIRST_SIGHT_CARDS. Once its session has spoken the
+    thread is "judged" and this never runs for it again.
+    Prompt: "opening a thread back-fills its earlier cards"."""
+    slug = thread["slug"]
+    if slug in state["threads"]:
+        return []
+    try:
+        opened = date.fromisoformat(thread.get("opened") or "")
+    except ValueError:
+        return []
+    if not timedelta(0) <= target - opened <= timedelta(days=FIRST_SIGHT_DAYS):
+        return []
+    names = [term for term in [thread["name"]] + thread["aliases"] if len(term) >= SHORTEST_ALIAS]
+    if not names:
+        return []
+    pattern = namerisk.whole_word(names)
+    earlier = [card for card in cards
+               if card["day"] < start.isoformat() and slug not in card["tags"]
+               and slug not in card["taken_off"] and pattern.search(card["body"])]
+    return earlier[-MAX_FIRST_SIGHT_CARDS:]
+
+
+def thread_jobs(target, cards, threads, state, main_report, extra=None):
     """One job per active thread that has cards still to be judged.
 
     Active means: a card tagged with the slug in the last WINDOW_DAYS days,
@@ -407,7 +471,12 @@ def thread_jobs(target, cards, threads, state, main_report):
     window names it, or is a note on an older card filed under it. The job's
     cards are those kinds together, from the unjudged window only. A note on
     an old card is how a dormant thread wakes: the note is new, so the thread
-    gets a session even if nothing else touched it for months."""
+    gets a session even if nothing else touched it for months.
+
+    Two kinds of older card join a job from outside the window: a newly
+    opened thread's first look back (`first_sight_cards`), and `extra`
+    ({slug: card ids}) — the cards that came up while a thread was retired,
+    handed over on the night it is brought back."""
     week = _in_days(cards, target - timedelta(days=WINDOW_DAYS - 1), target)
     found_by_main = (main_report or {}).get("threads") or {}
     todays_ids = {card["id"] for card in _in_days(cards, target, target)}
@@ -426,6 +495,13 @@ def thread_jobs(target, cards, threads, state, main_report):
                   if slug in card["tags"] or card["id"] in from_main
                   or slug in (card.get("note_on") or {}).get("tags", [])
                   or (pattern and pattern.search(card["body"]))]
+        wanted = set((extra or {}).get(slug) or [])
+        older = first_sight_cards(thread, cards, start, state, target) + [
+            card for card in cards if card["id"] in wanted and card["day"] < start.isoformat()
+            and slug not in card["taken_off"]]
+        seen_ids = {card["id"] for card in chosen}
+        older = [card for card in older if not (card["id"] in seen_ids or seen_ids.add(card["id"]))]
+        chosen = sorted(older, key=lambda card: (card["ts"], card["id"])) + chosen
         active = chosen or any(slug in card["tags"] for card in week)
         if not active:
             continue
@@ -434,6 +510,7 @@ def thread_jobs(target, cards, threads, state, main_report):
             "slug": slug, "name": thread["name"], "charter": thread["charter"],
             "thread_file": thread["file"], "target": target.isoformat(),
             "window_start": start.isoformat(), "max_facts": MAX_FACTS_PER_THREAD,
+            "older_cards": len(older),
             "cards": [_card_for_job(card, slug in card["tags"]) for card in chosen],
             "history": history, "history_left_out": left_out,
         })
@@ -621,6 +698,87 @@ def add_claim(claims, card, slug, kind, by, reason):
     return True
 
 
+def cited_claims(cards_by_id, statuses, claims):
+    """A card a thread's own file cites carries that thread's label.
+
+    A thread file's facts each point at their source cards. Those cards were
+    often left without the thread's label — the card a thread was founded on,
+    or a source a session cited but didn't file — so a thread's page could
+    quote a card that the thread didn't hold. Plain code closes the gap every
+    night: each cited card that is one of the owner's, doesn't wear the label
+    and never had it taken off gets a claim. Retired threads count too.
+    Returns [(card id, slug)] for the claims made.
+    Prompt: "a thread's founding card should carry the thread's own label"."""
+    made = []
+    for slug, thread in sorted(statuses.items()):
+        try:
+            text = Path(thread["file"]).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for card_id in sorted(set(CITED_CARD.findall(text))):
+            card = cards_by_id.get(card_id)
+            if card and add_claim(claims, card, slug, "thread", TENDING_BY,
+                                  f"the {thread['name']} thread's own file cites this card"):
+                made.append((card_id, slug))
+    return made
+
+
+def note_retired_again(main_report, cards, target, statuses, state, apply):
+    """Remember when the day came back to a retired thread, and ask the owner
+    once whether to bring the thread back.
+
+    Retiring a thread stops it being filed, so a subject that returns went
+    unfiled and unnoticed. The main session now lists the day's cards that
+    are about a retired thread (`retired_again`); nothing is tagged, the days
+    are only remembered (`state["retired_again"]`, the last
+    REVIVE_WINDOW_DAYS days). When a thread has come up on
+    REVIVE_DAYS_NEEDED different days, one `thread_revive` item goes in the
+    approval queue (`routes/pending.py` applies it: the thread becomes active
+    again). She is asked once per thread; a thread she brings back and later
+    retires again can be asked about again.
+    Returns the items put in the queue.
+    Prompt: "a retired thread with new matching cards is flagged instead of skipped"."""
+    todays = {card["id"]: card for card in _in_days(cards, target, target)}
+    oldest = (target - timedelta(days=REVIVE_WINDOW_DAYS)).isoformat()
+    for slug in list(state["retired_again"]):
+        if (statuses.get(slug) or {}).get("status") != "retired":
+            continue        # brought back: tonight's thread job takes these cards over
+        state["retired_again"][slug] = {
+            day: ids for day, ids in state["retired_again"][slug].items() if day >= oldest}
+    for slug in list(state["revive_asked"]):
+        if (statuses.get(slug) or {}).get("status") != "retired":
+            del state["revive_asked"][slug]
+    for slug, ids in ((main_report or {}).get("retired_again") or {}).items():
+        ids = [card_id for card_id in ids or [] if card_id in todays]
+        if ids and (statuses.get(slug) or {}).get("status") == "retired":
+            state["retired_again"].setdefault(slug, {})[target.isoformat()] = ids
+    queue = store.read("pending_changes", {"pending": []}).get("pending") or []
+    waiting = {(item.get("payload") or {}).get("slug") for item in queue
+               if item.get("kind") == "thread_revive"}
+    staged = []
+    for slug, days in sorted(state["retired_again"].items()):
+        if (len(days) < REVIVE_DAYS_NEEDED or slug in state["revive_asked"] or slug in waiting
+                or (statuses.get(slug) or {}).get("status") != "retired"):
+            continue
+        name = statuses[slug]["name"]
+        card_ids = [card_id for day in sorted(days) for card_id in days[day]]
+        by_id = {card["id"]: card for card in cards}
+        staged.append({
+            "id": secrets.token_hex(4), "kind": "thread_revive",
+            "summary": (f"The retired thread \"{name}\" has come up again on {len(days)} days"
+                        f" ({', '.join(sorted(days))}). Bring it back?"),
+            "created": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "payload": {"slug": slug, "name": name, "cards": card_ids,
+                        "card_text": " / ".join(by_id[c]["body"][:160] for c in card_ids[:4]
+                                                if c in by_id)},
+        })
+        state["revive_asked"][slug] = target.isoformat()
+    if staged and apply:
+        with store.mutate("pending_changes", {"pending": []}) as pending_queue:
+            pending_queue.setdefault("pending", []).extend(staged)
+    return staged
+
+
 def overlap_plan(target, cards, claims, names, threads, unweighed_scope=None):
     """Which cards need their labels weighed, and the job for those that
     need a session.
@@ -791,6 +949,31 @@ def sync_label_statuses(statuses, apply):
             conn.execute("ROLLBACK")
             raise
     return changed
+
+
+def follow_activity(apply):
+    """Make each thread's status follow what is happening in it, both ways.
+
+    The `thread` tool does it (`lint --fix-dormancy`): a thread with no card
+    and no dated fact in 28 days goes dormant, and a dormant thread that a
+    card has just landed in goes back to active. It runs here, after the
+    night's tags are written, so the cards tagged tonight count. Retired
+    threads are left alone. Returns the lines for threads that changed, such
+    as "long-covid.md: dormant -> active (last active 2026-12-23, 1 days ago)".
+
+    The tool's exit code is not used: lint also reports unrelated mistakes in
+    thread files, and those must not stop the night.
+    Prompt: "status follows tagging, so dormant threads wake"."""
+    if not apply:
+        return []
+    command = [str(THREAD_BIN), "lint", "--fix-dormancy", "--quiet",
+               "--content-dir", str(store.CONTENT_DIR), "--data-dir", str(store.DATA_DIR)]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line for line in result.stdout.splitlines()
+            if " -> dormant (" in line or " -> active (" in line]
 
 
 def add_fact(slug, fact):
@@ -1149,6 +1332,11 @@ def write_digest(night_dir, target, outcome):
         lines.append(f"- weighed {outcome['reweighed']} label(s) already on cards (about / touches)")
     for slug in outcome["relabeled"]:
         lines.append(f"- the `{slug}` label now has its thread file's status")
+    for line in outcome.get("woken") or []:
+        lines.append(f"- status followed the cards: {line}")
+    for item in outcome.get("revive_asked") or []:
+        lines.append(f"- asked the owner whether to bring back the retired thread `{item['slug']}`"
+                     f" ({len(item['cards'])} card(s) since)")
     for item in outcome["facts"]:
         lines.append(f"- fact added to `{item['slug']}`: {item['fact'].get('section')}"
                      + ("" if item["ok"] else f" — REFUSED: {item['error']}"))
@@ -1245,6 +1433,13 @@ def tend(target, crickets_dir, model="sonnet", main_model="sonnet", dry_run=Fals
 
     # The people found by plain code: every trusted name on the day's cards.
     claims = {} if only_thread else name_matches(target, cards, people, risky)
+    # Every thread's status as the night begins. A thread that was retired
+    # when last looked at and isn't now has been brought back: the cards that
+    # came up while it was away join its job tonight.
+    statuses_at_start = thread_statuses()
+    retired = {slug: t for slug, t in statuses_at_start.items() if t["status"] == "retired"}
+    brought_back = {slug: [card_id for ids in days.values() for card_id in ids]
+                    for slug, days in state["retired_again"].items() if slug not in retired}
     if dry_run:
         job = None if only_thread else main_job(target, cards, threads, people, risky, claims)
         plan_threads = thread_jobs(target, cards, threads, state, None)
@@ -1276,13 +1471,13 @@ def tend(target, crickets_dir, model="sonnet", main_model="sonnet", dry_run=Fals
         if check_report is None:
             failed.append("names")
     name_dropped = apply_name_check(check, check_report, claims)
-    job = None if only_thread else main_job(target, cards, threads, people, risky, claims)
+    job = None if only_thread else main_job(target, cards, threads, people, risky, claims, retired)
     main_report = session("thread-main", job, night_dir, "main", crickets_dir, main_model, log) if job else None
     if job and main_report is None:
         failed.append("main")
     main_removals, vetoed = main_people_verdicts(main_report, cards, target, people, risky, claims)
 
-    jobs = thread_jobs(target, cards, threads, state, main_report)
+    jobs = thread_jobs(target, cards, threads, state, main_report, brought_back)
     if only_thread:
         jobs = [item for item in jobs if item["slug"] == only_thread]
     reports = {}
@@ -1313,6 +1508,12 @@ def tend(target, crickets_dir, model="sonnet", main_model="sonnet", dry_run=Fals
         jobs, reports, cards_by_id, claims, state, target, apply)
     removals += read_person_reports(people_jobs, people_reports, cards_by_id, claims, state, target, apply)
     summaries = save_summaries(jobs, reports, facts, apply)
+    # A brought-back thread whose session spoke has taken its cards over.
+    for slug in brought_back:
+        if reports.get(slug) is not None:
+            state["retired_again"].pop(slug, None)
+    # Plain code: every card a thread file cites wears that thread's label.
+    cited = [] if only_thread else cited_claims(cards_by_id, statuses_at_start, claims)
 
     # The overlap pass: one session sees every label on each card that has
     # two or more, keeps or drops the new ones, and picks the one it is about.
@@ -1349,7 +1550,10 @@ def tend(target, crickets_dir, model="sonnet", main_model="sonnet", dry_run=Fals
     sheets = apply_sheet_reports(sheet_plan, sheet_reports, state, target, apply)
 
     # The status sessions: one per thread whose status changed since last
-    # night. Each thread's label takes on its file's status too.
+    # night. Each thread's label takes on its file's status too. First each
+    # status is brought in step with tonight's cards, so a thread that woke
+    # tonight gets its session tonight.
+    woken = follow_activity(apply and not only_thread)
     statuses = thread_statuses()
     changed = [] if only_thread else status_jobs(target, cards, statuses, state)
     status_reports = {}
@@ -1371,13 +1575,17 @@ def tend(target, crickets_dir, model="sonnet", main_model="sonnet", dry_run=Fals
         write_untag_backlog([item for item in waiting
                              if f"{item['card_id']}|{item['tag']}" not in asked])
     hints = save_hints(main_report, cards, target, apply)
+    revive_asked = [] if only_thread else note_retired_again(
+        main_report, cards, target, statuses, state, apply)
     if apply:
         save_state(state)
     outcome = {"target": target.isoformat(), "run": run, "tagged": tagged, "facts": facts,
                "staged": staged, "held": held, "movement": movement, "failed": failed,
                "hints": hints, "summaries": summaries, "sheets": sheets, "applied": apply,
                "dropped": dropped, "vetoed": vetoed, "reweighed": reweighed,
-               "relabeled": relabeled, "name_dropped": name_dropped}
+               "relabeled": relabeled, "name_dropped": name_dropped, "woken": woken,
+               "cited": [{"card": card_id, "tag": slug} for card_id, slug in cited],
+               "revive_asked": [item["payload"] for item in revive_asked]}
     write_digest(night_dir, target, outcome)
     (night_dir / "outcome.json").write_text(json.dumps(outcome, indent=1), encoding="utf-8")
     out(f"thread tending {target}: {len(jobs)} thread(s), {len(people_reports)} name(s),"

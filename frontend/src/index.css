@@ -39,6 +39,23 @@ html {
   height: calc(100% + env(safe-area-inset-top, 0px) - var(--keyboard-inset, 0px));
 }
 
+/* The room kept clear of the iPhone's home bar at the bottom of the screen,
+ * for anything that floats near it. While the phone keyboard is up
+ * (shell/useKeyboardFit.ts sets data-keyboard) there is no home bar under
+ * the app, only the keyboard, so the room drops to 0 and bottom pop-ups sit
+ * as close above the keys as they sit above the home bar normally. Used by
+ * the toasts, the approvals pill and the sudo popup and pill; the
+ * Observatory composer follows the same rule with its own padding rule.
+ *
+ * Prompt: match the bottom pop-ups to the composer, "same rule everywhere,
+ * one less stray gap". */
+:root {
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+:root[data-keyboard] {
+  --safe-bottom: 0px;
+}
+
 html,
 body {
   margin: 0;

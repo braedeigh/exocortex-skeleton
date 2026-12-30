@@ -4599,5 +4599,78 @@
         "holds": "The words after it."
       }
     }
+  },
+  "ask_chats": {
+    "holds": "One row per chat on the Ask page, the plain claude.ai-style chat: its title, when it was started and last used, which model it runs on, and whether a reply is being written right now.",
+    "source": "Written by askstore.py: routes/ask.py starts a chat on her first send or first attached file, renames and deletes it; the reply's host (scripts/ask_turn.py) claims and releases it, and writes the short automatic title after the first reply. Not rebuildable — the chats exist only here.",
+    "kind": "record",
+    "time_column": "created_at",
+    "columns": {
+      "id": {
+        "holds": "The chat's id: twelve random hex characters. It is the chat's address on the page (/ask/<id>) and the folder its attached files sit in."
+      },
+      "title": {
+        "holds": "The chat's name in the list. First the start of her first question, then a few-word title a small model writes after the first reply, unless she renamed it."
+      },
+      "titled_by_hand": {
+        "holds": "1 once she has renamed the chat, so the automatic title never overwrites hers."
+      },
+      "created_at": {
+        "holds": "When the chat was started, local time."
+      },
+      "updated_at": {
+        "holds": "When anything last happened in it — a message, a reply. The list sorts by this, newest first."
+      },
+      "model": {
+        "holds": "The model its replies run on (sonnet, opus or haiku). Empty: the default in ask_profile.json."
+      },
+      "running": {
+        "holds": "1 while a reply is being written. Claimed in one update that only succeeds on an idle chat, so two sends at once can't start two replies."
+      },
+      "turn_pid": {
+        "holds": "The process id of the reply's host while it runs, so a host that died without finishing is noticed and the chat released."
+      },
+      "stop_requested": {
+        "holds": "1 when she pressed Stop; the host sees it within a second and ends the reply."
+      }
+    }
+  },
+  "ask_messages": {
+    "holds": "Every message in every Ask chat, hers and Claude's, in order: the words, the files she attached, the web pages a reply drew on, and the Claude Code session each reply left behind.",
+    "source": "Written by askstore.py: routes/ask.py adds her question and an empty reply waiting for words; the reply's host (askturn.run_turn) fills the reply in when it ends. Retry and Edit delete the replies after her last question and write a new one. Not rebuildable.",
+    "kind": "record",
+    "time_column": "created_at",
+    "columns": {
+      "id": {
+        "holds": "The row's number; messages in a chat are in this order."
+      },
+      "chat_id": {
+        "holds": "The chat it belongs to (ask_chats.id)."
+      },
+      "role": {
+        "holds": "'user' for her message, 'assistant' for Claude's reply."
+      },
+      "body": {
+        "holds": "The words, as Markdown. A reply's trailing 'Sources:' list, if the model wrote one, is taken off and kept in `sources` instead."
+      },
+      "attachments": {
+        "holds": "JSON list of the files she attached to this message: id, name, kind (image, pdf or text) and size. The files are in <data dir>/ask_uploads/<chat id>/."
+      },
+      "sources": {
+        "holds": "JSON list of the web pages a reply drew on (url, title, site), shown as small chips under it."
+      },
+      "session_id": {
+        "holds": "The Claude Code session as it stood after this reply. The next question resumes from here, and a Retry or an Edit branches from the reply before."
+      },
+      "status": {
+        "holds": "'pending' while the reply is being written, then 'done', 'stopped' (she pressed Stop) or 'error'."
+      },
+      "error": {
+        "holds": "For a failed reply, what went wrong, in words she can read. Empty otherwise."
+      },
+      "created_at": {
+        "holds": "When the message was written, local time."
+      }
+    }
   }
 }

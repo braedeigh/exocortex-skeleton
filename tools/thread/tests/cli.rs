@@ -1227,3 +1227,69 @@ fn propose_thread_link_accepts_a_charter_recut_on_its_own() {
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(stdout(&o).contains("charter"), "{}", stdout(&o));
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  lint --fix-dormancy: status follows activity, both ways
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Put one card, written `days_ago` days ago, under the thread `slug` in the
+/// sandbox's exo.db — what the nightly filing does when it tags a card.
+fn tag_a_card_days_ago(sb: &Sandbox, slug: &str, days_ago: i64) {
+    let day = (chrono::Local::now().date_naive() - chrono::Duration::days(days_ago))
+        .format("%Y-%m-%d")
+        .to_string();
+    let id = format!("{}.1200b", day);
+    let conn = rusqlite::Connection::open(sb.data.join("exo.db")).unwrap();
+    conn.execute("INSERT INTO cards (id, day, body) VALUES (?1, ?2, 'a new card')",
+                 rusqlite::params![id, day])
+        .unwrap();
+    conn.execute("INSERT OR IGNORE INTO labels (slug) VALUES (?1)", [slug]).unwrap();
+    conn.execute(
+        "INSERT INTO card_labels (card_id, label_id) SELECT ?1, id FROM labels WHERE slug = ?2",
+        rusqlite::params![id, slug],
+    )
+    .unwrap();
+}
+
+fn status_of(sb: &Sandbox, slug: &str) -> String {
+    let text = std::fs::read_to_string(sb.content.join(format!("Threads/{}.md", slug))).unwrap();
+    text.lines()
+        .find_map(|l| l.strip_prefix("status:").map(|v| v.trim().to_string()))
+        .unwrap_or_default()
+}
+
+/// The fixture thread's file and cards are all months old. Lint exits
+/// non-zero on the fixture vault's deliberately broken thread, so these tests
+/// read the file afterwards instead of the exit code.
+#[test]
+fn a_quiet_thread_goes_dormant_and_wakes_when_a_card_lands_in_it() {
+    let sb = sandbox();
+    assert_eq!(status_of(&sb, "topic-b"), "active");
+
+    run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "topic-b"), "dormant", "months quiet -> dormant");
+
+    // A card tagged last week, with nothing new written in the file.
+    tag_a_card_days_ago(&sb, "topic-b", 5);
+    let o = run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "topic-b"), "active", "a recent card wakes it: {}", stdout(&o));
+    assert!(stdout(&o).contains("topic-b.md: dormant -> active"));
+
+    // And it stays awake on the next pass: no flapping while cards are recent.
+    run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "topic-b"), "active");
+}
+
+#[test]
+fn an_old_card_does_not_wake_a_thread_and_a_retired_one_is_left_alone() {
+    let sb = sandbox();
+    tag_a_card_days_ago(&sb, "topic-b", 40);
+    run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "topic-b"), "dormant", "a 40-day-old card is not activity");
+
+    let o = run(&sb, &["set-status", "topic-b", "retired"]);
+    assert!(o.status.success(), "set-status: {}", stderr(&o));
+    tag_a_card_days_ago(&sb, "topic-b", 2);
+    run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "topic-b"), "retired", "only the owner un-retires");
+}

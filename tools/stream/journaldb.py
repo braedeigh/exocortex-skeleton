@@ -369,6 +369,21 @@ def begin_immediate(conn: sqlite3.Connection, budget: float = LOCK_WAIT_BUDGET) 
 # Row operations.
 # --------------------------------------------------------------------------------
 
+# How much of a card's time is known, read from its door. Cards copied out of
+# the hand-written day pages from before the cards (scripts/journal_backfill.py)
+# carry one of three doors: `backfill` (the exact time, from her chat
+# transcript), `backfill-page` (about then: placed by the page's own clock
+# marks and its order) and `backfill-day` (only the date is known; the clock
+# part of said_at is just an order counter and must not be shown as a time).
+# Every other card's time is exact.
+CLOCK_BY_DOOR = {"backfill-page": "about", "backfill-day": "none"}
+
+
+def clock_of(door: Optional[str]) -> str:
+    """'exact', 'about' or 'none' — how far to trust the time on a card."""
+    return CLOCK_BY_DOOR.get(door or "", "exact")
+
+
 def now_text() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 

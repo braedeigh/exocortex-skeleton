@@ -74,7 +74,13 @@ pub fn list_people_slugs(people_dir: &Path) -> Vec<String> {
     out
 }
 
+/// Today's date. `THREAD_TODAY=YYYY-MM-DD` in the environment stands in for
+/// the real date — for tests, whose made-up cards are dated in the past and
+/// would otherwise all look months quiet. Anything unparseable is ignored.
 pub fn today() -> NaiveDate {
+    if let Some(pinned) = std::env::var("THREAD_TODAY").ok().and_then(|v| parse_date(v.trim())) {
+        return pinned;
+    }
     chrono::Local::now().date_naive()
 }
 

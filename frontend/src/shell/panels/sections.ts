@@ -111,6 +111,8 @@ export const ALL_SECTIONS: Section[] = [
   { id: 'media', label: 'Media', icon: '🎬', home: '/media', claims: ['/media'] },
   { id: 'inventory', label: 'Inventory', icon: '📦', home: '/inventory', claims: ['/inventory'] },
   { id: 'automations', label: 'Automations', icon: '⏰', home: '/automations', claims: ['/automations'] },
+  // Ask, the plain claude.ai-style chat (features/ask) — its own app too.
+  { id: 'ask', label: 'Ask', icon: '💬', home: '/ask', claims: ['/ask'] },
   // The Observatory's session list under the name the Journal app gives it.
   // A shortcut (no claims): reading a session, Observatory is the section.
   { id: 'sessions', label: 'Sessions', icon: '💬', home: '/observatory', claims: [] },

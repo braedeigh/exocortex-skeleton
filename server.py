@@ -34,7 +34,7 @@ from routes import (
     branches, worktree_map, sudo, file_edit, research_room, linear_room,
     sqlab, sandbox, pond, tabsets, creek, research_claims, research_tables, food, coming_up,
     exposure, nutrition, georegions, recipe_nutrition, recipe_share, fairies,
-    token_burn, apps, ear, wiki_index,
+    token_burn, apps, ear, wiki_index, ask,
 )
 from routes.shell import VALID_TABS
 
@@ -1221,6 +1221,7 @@ georegions.register(app)
 # The apps the site is cut into and where they still cross (routes/apps.py) —
 # the Terrain's Apps room reads it.
 apps.register(app)
+ask.register(app)
 
 # --- Startup ---
 # Seed the journaling engine (stream.py + friends) into a fresh CONTENT_DIR — see

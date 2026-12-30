@@ -185,7 +185,7 @@ describe('the apps, as built-in sets', () => {
   const apps = appTabSets(false);
 
   it('offers one read-only set per app, holding that app\'s tabs', () => {
-    expect(apps.map((set) => set.id)).toEqual(['app:journal', 'app:observatory', 'app:finances', 'app:inventory']);
+    expect(apps.map((set) => set.id)).toEqual(['app:journal', 'app:observatory', 'app:finances', 'app:ask', 'app:inventory']);
     const journal = [...apps, ...sets()];
     expect(sectionsOf(journal, 'app:journal').map((s) => s.id).slice(0, 4)).toEqual(['journal', 'todos', 'keeper', 'sessions']);
     // No link-out tab becomes a section.

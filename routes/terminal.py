@@ -482,6 +482,70 @@ def _note_off_record(typed):
     _note_hash(typed, "off_record.jsonl", OFF_RECORD_MAX_AGE_SEC)
 
 
+class _capture_lock:
+    """Hold `.keeper/capture.lock` for the length of one door's check-and-mint.
+
+    Two doors mint the owner's sends: this server, and the vault's
+    UserPromptSubmit hook (tools/stream/keeper_capture.py). Each asks "did the
+    other already mint this?" before minting, and leaves a breadcrumb after.
+    Unlocked, both could ask before either had answered — and they run within
+    a second of each other — so each holds this lock across the whole of its
+    check, mint and breadcrumb. Lock trouble fails open: the body runs
+    unlocked, and the worst case is the duplicate card this lock prevents."""
+
+    def __enter__(self):
+        self.handle = None
+        try:
+            _keeper_state_dir().mkdir(parents=True, exist_ok=True)
+            self.handle = open(_keeper_state_dir() / "capture.lock", "w")
+            fcntl.flock(self.handle, fcntl.LOCK_EX)
+        except OSError:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        if self.handle is not None:
+            self.handle.close()
+        return False
+
+
+def _hook_already_captured(typed):
+    """The card id the vault's hook minted for this exact prompt, or None.
+
+    The hook leaves {ts, sha256, card} in `.keeper/hook_captured.jsonl` for
+    every prompt it mints. A matching entry younger than
+    UI_CAPTURED_MAX_AGE_SEC is consumed — one per hit, so the same words sent
+    twice on purpose are still two cards — and its card id returned ("?" when
+    the hook didn't record one: the card exists either way). Any read or
+    write trouble answers None, which mints: a duplicate beats a lost card.
+    This is a dedup by content hash, the mirror of the hook's own check
+    against ui_captured.jsonl."""
+    path = _keeper_state_dir() / "hook_captured.jsonl"
+    digest = hashlib.sha256(typed.strip().encode()).hexdigest()
+    now = time.time()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    kept, found = [], None
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except Exception:
+            continue
+        if (found is None and entry.get("sha256") == digest
+                and now - float(entry.get("ts", 0)) < UI_CAPTURED_MAX_AGE_SEC):
+            found = str(entry.get("card") or "") or "?"
+            continue
+        kept.append(line)
+    if found is not None:
+        try:
+            path.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+        except OSError:
+            pass
+    return found
+
+
 def _note_hash(typed, filename, max_age_sec):
     """Append {ts, sha256} to a `.keeper/` sidecar, pruning entries older than
     max_age_sec on the way through. Hashes the STRIPPED string because that's
@@ -607,6 +671,22 @@ def _capture_journal(body, typed, tags=None, who="B", session=None, reply_to=Non
     here, a live hook minting the same text later is the fallback we want --
     marking it "already captured" would make that fallback dedup itself away.
     """
+    # One door at a time: hold the capture lock from the "did the hook
+    # already mint this?" check until the mint is done and its breadcrumb is
+    # left. See `_capture_lock`.
+    with _capture_lock():
+        return _capture_journal_locked(body, typed, tags, who, session, reply_to, ts)
+
+
+def _capture_journal_locked(body, typed, tags, who, session, reply_to, ts):
+    """The mint itself — `_capture_journal`'s body, run under the capture lock."""
+    # Her own fresh prompt may already be a card: the vault's hook mints it
+    # too, and for a message that reaches the agent mid-turn the hook runs
+    # first. Take the hook's card as ours instead of minting a second one.
+    if who == "B" and not ts and not reply_to:
+        already = _hook_already_captured(typed)
+        if already:
+            return already
     # `--door web`: the card came in through the web app (the journal's
     # record of how each card arrived — see docs/journal-database.md).
     args = ["record", "--who", who, "--door", "web"]

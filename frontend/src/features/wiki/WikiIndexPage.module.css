@@ -27,6 +27,7 @@
 }
 
 .search {
+  margin-bottom: var(--space-3);
   width: 100%;
   box-sizing: border-box;
   min-height: var(--tap-target);
@@ -43,7 +44,7 @@
 .kindRow {
   display: flex;
   gap: var(--space-2);
-  padding: var(--space-3) 0;
+  padding: 0 0 var(--space-3);
 }
 
 .chip {
@@ -172,4 +173,196 @@
   background: transparent;
   border: 1px solid var(--border);
   cursor: pointer;
+}
+
+/* ---- The article: the front page, and each thread's wiki page. ---------- */
+
+/* A readable column, like an encyclopedia entry, however wide the pane. */
+.article {
+  max-width: 720px;
+}
+
+.articleTitle {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: var(--font-size-2xl);
+  font-weight: 400;
+  color: var(--text);
+  margin: 0 0 var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.sectionTitle {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: var(--font-size-xl);
+  font-weight: 400;
+  color: var(--text);
+  margin: var(--space-6) 0 var(--space-2);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+  /* A tap on the contents list shouldn't tuck the heading under the top bar. */
+  scroll-margin-top: var(--space-4);
+}
+
+.prose {
+  font-size: var(--font-size-base);
+  line-height: 1.6;
+  color: var(--text);
+  margin: 0 0 var(--space-3);
+}
+
+.inlineLink {
+  color: var(--accent);
+  text-decoration: none;
+  /* Taller than the text so a thumb can hit it without growing the line. */
+  padding: 6px 0;
+}
+
+.inlineLink:hover {
+  text-decoration: underline;
+}
+
+/* The fact box: four small numbers in a row that wraps on a phone. */
+.factBox {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+}
+
+.factBox dt {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.factBox dd {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.contents {
+  display: inline-block;
+  min-width: 220px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+}
+
+.contentsTitle {
+  font-size: var(--font-size-md);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.contents ol {
+  margin: 0;
+  padding-left: 1.4em;
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+}
+
+.contentsLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* "Pages in this section": the threads under a section, indented by nesting. */
+.subPages {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  border-left: 3px solid var(--wiki-accent-light);
+}
+
+.subPagesTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.nested {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nested .nested {
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--border);
+  margin-left: var(--space-1);
+}
+
+.nested li {
+  padding-bottom: var(--space-1);
+}
+
+.nestedLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.nestedMeta {
+  margin-left: var(--space-2);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.teaser {
+  font-size: var(--font-size-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin: -6px 0 var(--space-1);
+}
+
+.updated {
+  margin-top: var(--space-6);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* A thread's wiki page. */
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  font-size: var(--font-size-md);
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.threadMeta {
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+  margin: 0 0 var(--space-3);
+}
+
+.openFull {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  text-decoration: none;
 }

@@ -314,6 +314,15 @@ def _commit(change):
         if len(args) > 3:
             _run_thread(args)
         return
+    elif kind == "thread_revive":
+        # Bring a retired thread back. The nightly filing asks this when a
+        # retired thread's subject has come up again on two different days
+        # (scripts/thread_tending.py `note_retired_again`). Setting it active
+        # is all that happens here: that night's filing sees the thread is no
+        # longer retired and hands its session the cards that came up while
+        # it was away.
+        _run_thread(["set-status", payload["slug"], "active"])
+        return
     elif kind == "thread_retire":
         _run_thread(["set-status", payload["slug"], "retired"])
         return

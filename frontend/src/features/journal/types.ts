@@ -4,6 +4,7 @@
  * match the backend responses exactly; never rename/change a field here
  * without a corresponding backend change.
  */
+import type { CardClock } from './cardClock';
 
 export interface JournalDay {
   date: string;
@@ -22,6 +23,8 @@ export interface Card {
   who: CardWho;
   /** "YYYY-MM-DD HH:MM:SS" — always sliced as a string, never Date-parsed. */
   ts: string;
+  /** How far to trust `ts`'s time of day (cardClock.ts). Absent = exact. */
+  clock?: CardClock;
   reply_to?: string | null;
   tags: string[];
   /** "line" | "context" | "ref" | "" */
@@ -90,6 +93,10 @@ export interface CardsMetaResponse {
 export interface CardsResponse {
   date: string;
   editable: boolean;
+  /** A day from before the cards whose lines were copied into cards
+   * (scripts/journal_backfill.py): it opens on its cards, and its
+   * hand-written page is kept as the source, one tap away. */
+  page_kept?: boolean;
   cards: Card[];
   /**
    * Day-counter tag -> chip info (routes/cards.py _counter_tags): a card
@@ -303,6 +310,8 @@ export interface ThreadJournalCardEntry {
   date: string;
   /** "YYYY-MM-DD HH:MM:SS" — sliced as a string, never Date-parsed. */
   ts: string;
+  /** How far to trust `ts`'s time of day (cardClock.ts). Absent = exact. */
+  clock?: CardClock;
   who: CardWho;
   text: string;
   /** The parent card's id, or null — a card whose reply_to matches another
@@ -406,14 +415,15 @@ export type DayMode = 'cards' | 'blob' | 'empty';
 
 /**
  * Decide how a day should render, per the spec:
- *  - card-stream mode: editable && cards.length > 0
+ *  - card-stream mode: editable && cards.length > 0, or a day from before
+ *    the cards whose lines were copied into cards (page_kept)
  *  - empty post-cutover day: editable && cards.length === 0 && !content
  *  - markdown-blob mode: everything else (pre-cutover, or a cutover day
  *    that somehow has content but no cards)
  */
 export function resolveDayMode(bundle: JournalDayBundle): DayMode {
   const { journal, cards } = bundle;
-  if (cards.editable && cards.cards.length > 0) return 'cards';
+  if ((cards.editable || cards.page_kept) && cards.cards.length > 0) return 'cards';
   if (cards.editable && cards.cards.length === 0 && !journal.content.trim()) return 'empty';
   return 'blob';
 }
@@ -430,6 +440,8 @@ export interface SearchHit {
   id: string;
   day: string;
   ts: string | null;
+  /** How far to trust `ts`'s time of day (cardClock.ts). Absent = exact. */
+  clock?: CardClock;
   who: CardWho;
   kind: string | null;
   tags: string[];

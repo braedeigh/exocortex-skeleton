@@ -56,6 +56,7 @@ function hitToCard(hit: SearchHit): Card {
     id: hit.id,
     who: hit.who,
     ts: hit.ts ?? '',
+    clock: hit.clock,
     tags: hit.tags,
     kind: hit.kind ?? '',
     body: '',

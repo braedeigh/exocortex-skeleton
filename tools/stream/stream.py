@@ -1539,7 +1539,49 @@ def _write_view(path: Path, text: str) -> Path:
     return path
 
 
+# Days whose hand-written page is the source. The journal from before the
+# cards was written straight into day pages; `scripts/journal_backfill.py`
+# copied her lines out of those pages (and out of her chat transcripts) into
+# cards, marking each with a `backfill…` door. The page itself stays as she and
+# the Keeper wrote it: it is never re-rendered from the cards, never deleted
+# when a card goes, and never reported as drifted. Any card row on the day,
+# deleted or not, keeps that promise, so deleting the last one can't take the
+# page with it. Design: docs/journal-database.md, "The days before the cards".
+BACKFILL_DOOR = "backfill"
+
+
+def is_backfill_door(door: Optional[str]) -> bool:
+    return (door or "").startswith(BACKFILL_DOOR)
+
+
+def page_is_source(day: str) -> bool:
+    """True when `day` holds a card copied out of its hand-written page."""
+    try:
+        with _db() as conn:
+            return conn.execute(
+                "SELECT 1 FROM cards WHERE day = ? AND door LIKE ? LIMIT 1",
+                (day, BACKFILL_DOOR + "%")).fetchone() is not None
+    except _DB_FAILURES:
+        # Can't ask: treat an existing page as the source rather than risk it.
+        return (daily_dir() / f"{day}.md").exists()
+
+
+def _source_page_days() -> set:
+    """Every day whose page is the source (see `page_is_source`), in one read."""
+    try:
+        with _db() as conn:
+            return {row[0] for row in conn.execute(
+                "SELECT DISTINCT day FROM cards WHERE door LIKE ?", (BACKFILL_DOOR + "%",))}
+    except _DB_FAILURES:
+        return set()
+
+
 def render_day(day: str) -> Optional[Path]:
+    """Rewrite the day's page from its cards and return its path; None when
+    the day has no cards. A day whose page is the source is left alone, and its
+    path is returned so no caller takes it for an empty day and removes it."""
+    if page_is_source(day):
+        return daily_dir() / f"{day}.md"
     text = render_day_text(day)
     if text is None:
         return None
@@ -1640,7 +1682,8 @@ def _check_drift(cards: Dict[str, Card]) -> List[str]:
     messages: List[str] = []
     values = list(cards.values())
 
-    for day in sorted({c.ts[:10] for c in values if _valid_ts(c.ts)}):
+    source_days = _source_page_days() | {c.ts[:10] for c in values if is_backfill_door(c.door)}
+    for day in sorted({c.ts[:10] for c in values if _valid_ts(c.ts)} - source_days):
         expected = render_day_text(day, cards=values)
         path = daily_dir() / f"{day}.md"
         actual = path.read_text(encoding="utf-8") if path.exists() else None

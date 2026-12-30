@@ -283,3 +283,25 @@ def test_history_and_edit_rows_read_the_edit_table(client):
     assert edits == [{"card_id": OLD_LINE, "card_day": OLD_DAY,
                       "edited_at": "2026-09-24 17:00:00", "snippet": "final words"}]
     assert client.get("/api/cards/not-an-id/history").status_code == 400
+
+
+def test_a_day_from_before_the_cards_shows_its_copied_cards_with_only_the_time_they_have(client):
+    """A day copied out of its hand-written page (scripts/journal_backfill.py)
+    says so, so the journal opens it on its cards; each card says how far its
+    time can be trusted. A day without copied cards doesn't claim it."""
+    conn = sqlstore.open_db()
+    try:
+        journaldb.insert_card(conn, id="2026-03-02.0000b", who="B", said_at="2026-03-02 00:00:00",
+                              body="only the date is known", door="backfill-day",
+                              saved_at=_stamp(datetime.now()))
+        journaldb.insert_card(conn, id="2026-03-02.1415b", who="B", said_at="2026-03-02 14:15:00",
+                              body="placed by the page's clock", door="backfill-page",
+                              saved_at=_stamp(datetime.now()))
+        conn.commit()
+    finally:
+        conn.close()
+    day = client.get("/api/cards/2026-03-02").get_json()
+    assert day["page_kept"] is True and day["editable"] is False
+    assert [card["clock"] for card in day["cards"]] == ["none", "about"]
+    other = client.get("/api/cards/2026-03-03").get_json()
+    assert other["page_kept"] is False and other["cards"] == []

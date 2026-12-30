@@ -15,6 +15,11 @@ nothing in the Flask app imports this. It touches
                  what the ear says back, and whether each entry is in the journal
   popup.py       that page full screen in a window of its own, started beside
                  the listener; it pops up when she speaks and hides when done
+  sounds.py      the ear's own sounds (chimes, a blip, a notice tap), made
+                 from sine tones, and reading a sound's length and shape
+  voice/         the Keeper's own designed voice: its own venv (Python 3.11+),
+                 and serve.py, a server on this machine started beside the
+                 listener, that turns a reply into a wav (see voice/*.py)
   routes/ear.py  the server door it POSTs to — /api/ear/heard, shared secret
 
 and keeps these files of its own under ~/.local/share/exo-ear/:
@@ -22,7 +27,11 @@ and keeps these files of its own under ~/.local/share/exo-ear/:
   heard.jsonl    every transcript, sent or not — the local copy of everything
   spool.jsonl    transcripts the server didn't take (offline); replayed later
   paused         touch this file to stop recording, remove it to resume
-  quiet          exists = replies are shown, not read aloud (the page's switch)
+  quiet          exists = replies are shown, not read aloud, and no sounds
+                 play (the page's switch)
+  sounds/        the cue wavs, made on first need
+  voice/         keeper.wav + keeper.json (the designed voice, design.py),
+                 and replies/, the last few minutes of spoken replies
   window_key     the key in the window's address, kept so an open page
                  finds the ear again after a restart
   ear.pid        the running ear's process number, so an install can stop it
@@ -30,10 +39,14 @@ and keeps these files of its own under ~/.local/share/exo-ear/:
 
 Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Whisper
 (faster-whisper, on this machine; no audio leaves it) -> wake.parse. A
-"hey exo" command is sent at once and its reply spoken. Anything else joins
+"hey exo" command is sent at once and its reply shown. Anything else joins
 the Draft (draft.py): pauses don't end an entry; "send it" does, and the
-exocortex answers out loud; a minute of silence does too, quietly. The ear
-is deaf while it speaks, so it never transcribes its own voice. While she
+Keeper answers out loud in its own voice (Voice; the Mac voice when that
+can't answer); a minute of silence does too, quietly. The ear itself has no
+voice: it speaks in sounds (Cues) — a chime when it is ready, a blip when it
+starts hearing her, a chime when it goes to the Keeper, a done sound — and
+its few words go on the page. The ear is deaf while the Keeper speaks, so
+it never transcribes that voice; a sound never makes it deaf. While she
 talks, a second small model (LiveWords) gives the window rough words before
 each pause; the window can edit the draft too, through the actions queue
 the loop drains every frame. What the ear says is put in the window as
@@ -62,6 +75,7 @@ import argparse
 import atexit
 import importlib.util
 import json
+import math
 import os
 import pathlib
 import plistlib
@@ -81,7 +95,10 @@ from datetime import datetime
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import draft as drafting  # noqa: E402
 import segmenter as seg   # noqa: E402
+import sounds             # noqa: E402
 import wake               # noqa: E402
+
+VOICE_DIR = pathlib.Path(__file__).resolve().parent / "voice"   # the Keeper's voice: its own venv and server
 
 SAMPLE_RATE = 16000
 FRAME_SECONDS = 0.03
@@ -370,6 +387,15 @@ class LiveWords:
             self.step()
 
 
+def level_of(rms: float, threshold: float) -> float:
+    """A frame's loudness as the page's wave draws it, 0..1: nothing at the
+    voice threshold (the room's own noise stays flat), 1 at twenty times
+    it, on a log scale the way ears hear loudness."""
+    if rms <= threshold or threshold <= 0:
+        return 0.0
+    return round(min(1.0, math.log10(rms / threshold) / math.log10(20.0)), 3)
+
+
 def worth_keeping(text: str) -> bool:
     """A transcript worth recording: not empty, not one of Whisper's
     silence sign-offs."""
@@ -386,17 +412,156 @@ def _clock() -> str:
 
 
 DEFAULT_SPEECH_RATE = 185      # words per minute; `say` and the words on screen both keep this pace
+LEVELS_PER_SECOND = 20         # how finely a reply's loudness shape is sent to the page
 
 
 def _say(text: str, voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
-    """Speak a reply, on machines that have `say` (macOS), at `rate` words
-    a minute — the same pace the page plays the words at. Returns the
-    running process so the loop can stay deaf until it ends, or None."""
+    """Speak in the plain Mac voice, straight out (no file), at `rate` words
+    a minute. It is the Keeper's last
+    fallback when no sound file could be made. Returns the running process
+    so the loop can stay deaf until it ends, or None."""
     if not shutil.which("say"):
         print("  (no `say` on this machine: the reply is shown, not spoken)", flush=True)
         return None
     command = ["say", "-r", str(int(rate))] + (["-v", voice] if voice else []) + [text]
     return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+_said_no_afplay = False
+
+
+def _play_file(path) -> "subprocess.Popen | None":
+    """Play a sound file with macOS `afplay`, without waiting for it.
+    Returns the running process, or None where there is no afplay (said in
+    the log once)."""
+    global _said_no_afplay
+    if not shutil.which("afplay"):
+        if not _said_no_afplay:
+            _said_no_afplay = True
+            print("  (no `afplay` on this machine: sounds and the Keeper's voice are not played)", flush=True)
+        return None
+    return subprocess.Popen(["afplay", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def words_per_minute(text: str, seconds: float) -> float:
+    """The pace of a sound that says `text` in `seconds`, so the page plays
+    the words in step with the voice whatever its speed."""
+    words = len(text.split())
+    if seconds <= 0 or not words:
+        return float(DEFAULT_SPEECH_RATE)
+    return round(words / seconds * 60.0, 1)
+
+
+class Voice:
+    """The Keeper's voice: turn a reply into a sound file to play.
+
+    First choice is the designed voice, asked of voice/serve.py over
+    127.0.0.1 (`server_url`, set when listen() has started it), with a
+    timeout so a slow model never holds a reply for long. If that is off,
+    not running, slow or fails, the reply is rendered with the Mac's own
+    `say` into a wav instead, in `mac_voice`, and the log says why. Either
+    way the result is a file, so its length and loudness shape can be read
+    (the page plays the words and the background wave from them).
+    render() returns {path, seconds, how}, or None when neither worked."""
+
+    KEEP_SECONDS = 600.0      # old reply files are deleted after ten minutes
+
+    def __init__(self, home: pathlib.Path, server_url: str | None = None, timeout: float = 12.0,
+                 mac_voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
+        self.folder = home / "voice" / "replies"
+        self.server_url = server_url
+        self.timeout = timeout
+        self.mac_voice = mac_voice
+        self.rate = rate
+        self._made = 0
+
+    def render(self, text: str) -> dict | None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._tidy()
+        if self.server_url:
+            try:
+                return self._designed(text)
+            except Exception as exc:          # anything at all: the Mac voice still answers
+                print(f"  keeper voice: {self._why(exc)}; using the Mac voice instead", flush=True)
+        return self._mac(text)
+
+    def _designed(self, text: str) -> dict:
+        request = urllib.request.Request(self.server_url.rstrip("/") + "/speak",
+                                         data=json.dumps({"text": text}).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+        started = time.monotonic()
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            data = response.read()
+        path = self._new_file()
+        path.write_bytes(data)
+        seconds = sounds.duration(path)
+        if seconds <= 0:
+            raise ValueError("the voice server sent an empty sound")
+        print(f"  keeper voice: {seconds:.1f}s of speech, made in {time.monotonic() - started:.1f}s", flush=True)
+        return {"path": path, "seconds": seconds, "how": "keeper"}
+
+    def _mac(self, text: str) -> dict | None:
+        """The reply in the Mac voice, written to a wav (16-bit, 22 kHz)."""
+        if not shutil.which("say"):
+            return None
+        path = self._new_file()
+        command = (["say", "-r", str(int(self.rate)), "-o", str(path), "--file-format=WAVE",
+                    "--data-format=LEI16@22050"] + (["-v", self.mac_voice] if self.mac_voice else []) + [text])
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            if done.returncode != 0:
+                raise OSError(done.stderr.strip() or f"exit code {done.returncode}")
+            return {"path": path, "seconds": sounds.duration(path), "how": "mac"}
+        except Exception as exc:
+            print(f"  mac voice: could not render to a file ({self._why(exc)})", flush=True)
+            return None
+
+    @staticmethod
+    def _why(exc: Exception) -> str:
+        if isinstance(exc, urllib.error.HTTPError):
+            return f"the voice server answered {exc.code}"
+        if isinstance(exc, (TimeoutError,)) or "timed out" in str(exc):
+            return "the voice server took too long"
+        if isinstance(exc, urllib.error.URLError):
+            return f"the voice server isn't answering ({exc.reason})"
+        return f"{type(exc).__name__}: {exc}"
+
+    def _new_file(self) -> pathlib.Path:
+        self._made += 1
+        return self.folder / f"reply-{int(time.time() * 1000)}-{self._made}.wav"
+
+    def _tidy(self):
+        cutoff = time.time() - self.KEEP_SECONDS
+        for old in self.folder.glob("reply-*.wav"):
+            try:
+                if old.stat().st_mtime < cutoff:
+                    old.unlink()
+            except OSError:
+                pass
+
+
+class Cues:
+    """The ear's own sounds (sounds.py makes them): it speaks in these, not
+    in a voice. play(name) plays one through afplay without waiting and
+    returns how long it lasts (0 if it didn't play). A cue never makes the ear deaf: it is short and
+    quiet, and the blip plays while she is still talking, so it is not
+    `Ear.speaking`. `allowed()` is asked every time, so the page's
+    Read-aloud switch silences the cues at once."""
+
+    def __init__(self, folder: pathlib.Path, allowed):
+        self.folder = folder
+        self.allowed = allowed
+
+    def play(self, name: str) -> float:
+        """Play a cue; returns how long it lasts in seconds, 0 if it didn't play."""
+        if not self.allowed():
+            return 0.0
+        try:
+            path = sounds.make_cue(name, self.folder)
+        except OSError as exc:
+            print(f"  sound '{name}' could not be made ({exc})", flush=True)
+            return 0.0
+        return sounds.duration(path) if _play_file(path) is not None else 0.0
 
 
 class Ear:
@@ -410,9 +575,16 @@ class Ear:
 
     def __init__(self, args, home: pathlib.Path):
         self.args = args
-        self.light = Light(args.light, on_change=self._show_state)
-        self.heard_log = home / "heard.jsonl"
+        self.light = Light(args.light, on_change=self._on_state)
         self.quiet_flag = home / "quiet"     # exists = don't read replies out loud (the page's switch)
+        self.cues = Cues(home / "sounds", self.cues_allowed)
+        self._previous_state = None
+        self._thinking_chimed = False   # the thinking chime plays once per wait, never on a loop
+        self._chime_owed = True         # the listening chime is owed at startup (see maybe_chime)
+        self._last_chime = None
+        self._was_paused = False
+        self._cue_until = 0.0           # a chime is playing until then (see cue_playing)
+        self.heard_log = home / "heard.jsonl"
         self.transcriber = Transcriber(args.model, args.language)
         # The live words: a second, small model on two threads, so the words
         # on screen keep up without the laptop's fan and battery paying for it.
@@ -423,19 +595,95 @@ class Ear:
         self.sender = None if args.dry_run else Sender(args.url, args.secret, home)
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
-        self.speaking = None      # the `say` process while the ear is talking
+        self.speaking = None      # the process playing the Keeper's voice (or the Mac's), while it talks
+        self.voice = Voice(home, timeout=getattr(args, "voice_timeout", 12.0),
+                           mac_voice=getattr(args, "keeper_voice", None) or args.voice,
+                           rate=getattr(args, "speech_rate", DEFAULT_SPEECH_RATE))
         self.awaiting = 0         # entries the Keeper has and hasn't answered yet
         self.window = None        # the live page (window.py); listen() opens it
         self.popup = None         # the pop-up window's process (popup.py), when there is one
         self.actions: "queue.Queue" = queue.Queue()   # buttons pressed in the window, done by the loop
+        self._levels: list = []         # her voice's loudness since the last send to the page
+        self._level_open = False
+        self._level_sent = 0.0
 
     # --- state the loop asks about ---------------------------------------
 
     def is_speaking(self) -> bool:
         if self.speaking is not None and self.speaking.poll() is None:
             return True
+        if self.speaking is not None:
+            self._chime_owed = True     # a reply has just finished playing: say "ready" again
         self.speaking = None
         return False
+
+    # --- the sounds ----------------------------------------------------------
+
+    LISTENING_CHIME_GAP = 10.0      # seconds; the listening chime never plays closer together than this
+
+    def cues_allowed(self) -> bool:
+        """Sounds play unless --no-sounds, --no-speak, or the page's
+        Read-aloud switch is off."""
+        return bool(getattr(self.args, "sounds", True)) and self.aloud()
+
+    def _cue(self, name: str):
+        """Play a cue and remember until when a chime is sounding. The blip
+        is left out: it plays while she is already talking."""
+        seconds = self.cues.play(name)
+        if seconds and name != "blip":
+            self._cue_until = max(self._cue_until, time.monotonic() + seconds + 0.2)
+        return seconds
+
+    def cue_playing(self, now: float) -> bool:
+        """Whether one of the ear's chimes is sounding. The microphone hears
+        the speakers, so while one plays the loop doesn't let a NEW
+        utterance begin (the chime would open one and blip at itself); an
+        utterance already open carries on, so she is never cut off."""
+        return now < self._cue_until
+
+    def _on_state(self, state: str):
+        """Every change of the light: the page hears of it, and some changes
+        have a sound. The blip when it starts hearing her (from listening
+        or an open entry, so once an utterance); the thinking chime once
+        per wait for the Keeper; a done sound for sent and for saved; the
+        notice tap when the server can't be reached."""
+        previous, self._previous_state = self._previous_state, state
+        self._show_state(state)
+        if state == "hearing":
+            self._chime_owed = False         # she is talking: she knows it works
+            if previous in ("listening", "drafting"):
+                self._cue("blip")
+        elif state == "thinking":
+            if not self._thinking_chimed:
+                self._thinking_chimed = True
+                self._cue("thinking")
+        elif state in ("sent", "saved", "offline"):
+            self._thinking_chimed = False
+            self._cue("notice" if state == "offline" else state)
+
+    def note_paused(self, paused: bool):
+        """The loop says, every frame, whether the ear is paused; coming
+        back from a pause owes the listening chime."""
+        if self._was_paused and not paused:
+            self._chime_owed = True
+        self._was_paused = paused
+
+    def maybe_chime(self, now: float):
+        """The listening chime: "the ear is working and ready". Owed at
+        startup, after a pause ends and after a reply finishes playing, and
+        played the next time the light is on listening with nothing
+        playing — never twice within LISTENING_CHIME_GAP (a second one that
+        soon is dropped, not delayed). A silent save or the pause between
+        utterances owes nothing, so they never chime."""
+        if self.is_speaking():           # asked first: a reply ending is what owes the chime
+            return
+        if not self._chime_owed or self.light.state != "listening":
+            return
+        self._chime_owed = False
+        if self._last_chime is not None and now - self._last_chime < self.LISTENING_CHIME_GAP:
+            return
+        if self._cue("listening"):
+            self._last_chime = now
 
     def idle_state(self) -> str:
         # What the light shows between utterances. The loop sets this on every
@@ -472,6 +720,28 @@ class Ear:
         if self.live and cutter.listening:
             self.live.offer(cutter.peek, now)
 
+    LEVEL_EVERY = 0.1      # seconds between level sends: about ten a second
+
+    def hear_level(self, frame, cutter, now: float):
+        """Every frame: while she talks, note the frame's loudness, and
+        about ten times a second send what has gathered to the page (the
+        background wave). When she stops, one last 0 lets the wave settle.
+        Nothing is sent between utterances."""
+        if not self.window:
+            return
+        if cutter.listening:
+            self._levels.append(level_of(seg.frame_rms(frame), cutter.threshold))
+            self._level_open = True
+        elif self._level_open:
+            self._levels.append(0.0)
+            self._level_open = False
+        else:
+            return
+        if self._levels and (now - self._level_sent >= self.LEVEL_EVERY or not self._level_open):
+            self.window.set_level(self._levels)
+            self._levels = []
+            self._level_sent = now
+
     def drop_live(self):
         """An utterance was thrown away (paused mid-word): clear its live words."""
         if self.live:
@@ -492,7 +762,7 @@ class Ear:
             return
         if not closed.text:
             print(f"[{_clock()}] (send it — but nothing is drafted)", flush=True)
-            self.speak("Nothing to send.")
+            self.speak("Nothing to send.", cue="notice")
             return
         self.send_entry(closed)
 
@@ -511,9 +781,9 @@ class Ear:
             if reply and reply.get("reply"):
                 entry["reply"] = reply["reply"]      # kept, so it is still there after a restart
                 self._show_change(shown, reply=reply["reply"])
-                self.speak(reply["reply"], shown=shown)
+                self.speak(reply["reply"], shown=shown)     # the ear bot's answer: the sent sound has played
         else:
-            self.speak("Got it.", shown=shown)
+            self.speak("Got it.", shown=shown, cue="sent")
         self._write_log(entry)
 
     def send_entry(self, closed: drafting.Closed):
@@ -546,7 +816,9 @@ class Ear:
                 self.light.set("sent")
                 entry["reply"] = reply.get("reply") or ""   # kept, as above
                 self._show_change(shown, reply=reply.get("reply") or "")
-                self.speak(reply.get("reply") or "Saved.", shown=shown)
+                # The server answered at once instead of asking the Keeper
+                # ("Saved. The Keeper is busy…"): that is news, so the notice tap.
+                self.speak(reply.get("reply") or "Saved.", shown=shown, cue="notice" if reply.get("reply") else None)
             else:
                 self.light.set("saved")
         else:
@@ -577,11 +849,14 @@ class Ear:
                     self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
                     self._log_change(pending.get("card"), reply=answer.get("reply") or "")
                     self.light.set("sent")
-                    self.speak(reply, shown=shown)
+                    if answer.get("reply"):
+                        self.speak(reply, shown=shown, speaker="keeper")
+                    else:
+                        self.speak(reply, shown=shown, cue="notice")     # the turn ended with no words
                     return
             self._show_change(shown, awaiting=False, late=True)
             self.light.set("sent")
-            self.speak("The Keeper is still thinking. The answer will be in the journal.", shown=shown)
+            self.speak("The Keeper is still thinking. The answer will be in the journal.", shown=shown, cue="notice")
         finally:
             self.awaiting -= 1
 
@@ -590,19 +865,79 @@ class Ear:
         while the page's switch is off (the `quiet` file exists)."""
         return bool(self.args.speak) and not self.quiet_flag.exists()
 
-    def speak(self, text: str, shown=None, warning: bool = False):
-        """Say something: out loud when the switch is on, and on the page as
-        words played at the voice's pace either way. `shown` is the entry it
-        answers in the window's list. With the voice off the ear is not
-        deaf, because there is nothing for it to hear. A warning (the
-        microphone isn't allowed) is spoken unless --no-speak, switch or not."""
+    def speak(self, text: str, shown=None, warning: bool = False, speaker: str = "ear", cue: str | None = None):
+        """Say something. Only the Keeper has a voice: the ear's own lines
+        ("Got it.", "Nothing to send.", "Saved. The Keeper is busy…") are
+        shown on the page as words, with `cue` (a sound, see Cues) instead
+        of being read out, so the ear never makes her deaf for them. `shown`
+        is the entry it answers in the window's list. A warning (the
+        microphone isn't allowed) is the error sound, played even with the
+        Read-aloud switch off, and words that stay on the page.
+
+        `speaker="keeper"` is the Keeper's reply: rendered to a file in its
+        own voice (Voice.render: the designed voice, else the Mac voice),
+        played with afplay, and put on the page with the pace and loudness
+        shape of that very sound, timed from when it starts playing."""
         rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
-        aloud = bool(self.args.speak) if warning else self.aloud()
-        if aloud:
-            self.speaking = _say(text, self.args.voice, rate)
-        if self.window:
-            self.window.set_speaking({"n": shown, "text": text, "started_at": time.time(),
-                                      "words_per_minute": rate, "aloud": aloud})
+        if warning:
+            # An error the ear can't fix itself: the error sound (even with
+            # the Read-aloud switch off; only --no-speak or --no-sounds stop
+            # it) and the words on the page, kept there until something
+            # else is said. No voice: the ear has none.
+            print(f"[{_clock()}] ear error: {text}", flush=True)
+            if self.args.speak and getattr(self.args, "sounds", True):
+                _play_file(sounds.make_cue("error", self.cues.folder))
+            self._show_speaking(shown, text, rate, False, speaker="ear", warning=True)
+            return
+        if speaker == "keeper":
+            return self._speak_keeper(text, shown, rate)
+        print(f"[{_clock()}] ear: {text}", flush=True)
+        if cue:
+            self._cue(cue)
+        self._show_speaking(shown, text, rate, False, speaker="ear")
+
+    def _speak_keeper(self, text: str, shown, rate: int):
+        # The Keeper's words, in its voice. Made before anything plays, so
+        # the ear keeps listening while the sound is being made; deaf only
+        # once it plays (self.speaking is the afplay process).
+        if not self.aloud():
+            self._show_speaking(shown, text, rate, False, speaker="keeper")
+            return
+        rendering = self.voice.render(text)
+        playing = _play_file(rendering["path"]) if rendering else None
+        if playing is None:
+            # Nothing to play from a file: the Mac voice straight out, at the
+            # usual pace, as the ear always could.
+            print("  keeper voice: no sound file to play; speaking with `say` directly", flush=True)
+            self.speaking = _say(text, self.voice.mac_voice, rate)
+            self._show_speaking(shown, text, rate, self.speaking is not None, speaker="keeper")
+            return
+        self.speaking = playing
+        try:
+            levels = sounds.envelope(rendering["path"], per_second=LEVELS_PER_SECOND)
+        except Exception as exc:
+            print(f"  keeper voice: couldn't read the sound's shape ({exc})", flush=True)
+            levels = []
+        self._show_speaking(shown, text, words_per_minute(text, rendering["seconds"]), True,
+                            speaker="keeper", levels=levels, voice=rendering["how"])
+
+    def _show_speaking(self, shown, text: str, pace: float, aloud: bool, speaker: str, levels=None, voice=None,
+                       warning: bool = False):
+        """Tell the page what is being said, from now, at `pace` words a
+        minute. `levels` is the sound's loudness shape (LEVELS_PER_SECOND
+        values a second) for the background wave; `voice` says whose voice
+        played it ("keeper" for the designed one, "mac" for the Mac's)."""
+        if not self.window:
+            return
+        speaking = {"n": shown, "text": text, "started_at": time.time(), "words_per_minute": pace,
+                    "aloud": aloud, "speaker": speaker}
+        if levels:
+            speaking.update(levels=levels, levels_per_second=LEVELS_PER_SECOND)
+        if voice:
+            speaking["voice"] = voice
+        if warning:
+            speaking["warning"] = True      # the page keeps these words up until something else is said
+        self.window.set_speaking(speaking)
 
     # --- the window ----------------------------------------------------------
     # Tell the live page (window.py) what just happened. Every one of these
@@ -886,6 +1221,40 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
               "`./venv/bin/pip install -r requirements.txt` adds the pop-up)", flush=True)
 
 
+def _report_voice_exit(process):
+    """Say so in the log when the voice server stops: like the pop-up, it
+    should run as long as the ear does."""
+    code = process.wait()
+    print(f"keeper voice: the voice server stopped (exit code {code}); replies use the Mac voice now", flush=True)
+
+
+def start_voice(ear: "Ear", args, home: pathlib.Path):
+    """Start the Keeper's voice server (voice/serve.py) beside the ear, in
+    the voice's own venv, and point the ear's Voice at it. Only when that
+    venv and the designed clip (keeper.wav) both exist; otherwise say which
+    step is missing, and replies use the Mac voice. Stopped with the ear the
+    same way as the pop-up: on exit here, and by itself if its parent goes."""
+    python = VOICE_DIR / "venv" / "bin" / "python3"
+    clip = home / "voice" / "keeper.wav"
+    if not getattr(args, "neural_voice", True):
+        print("keeper voice: off (--no-neural-voice); replies use the Mac voice", flush=True)
+        return None
+    if not python.exists():
+        print("keeper voice: not set up, so replies use the Mac voice (to set it up: sh voice/setup.sh)", flush=True)
+        return None
+    if not clip.exists():
+        print("keeper voice: not designed yet, so replies use the Mac voice "
+              "(to design it: voice/venv/bin/python3 voice/design.py)", flush=True)
+        return None
+    port = getattr(args, "voice_port", 8766)
+    process = subprocess.Popen([str(python), str(VOICE_DIR / "serve.py"), "--port", str(port), "--home", str(home)])
+    atexit.register(process.terminate)
+    print(f"keeper voice: started the voice server as process {process.pid}, on 127.0.0.1:{port}", flush=True)
+    threading.Thread(target=_report_voice_exit, args=(process,), daemon=True).start()
+    ear.voice.server_url = f"http://127.0.0.1:{port}"
+    return process
+
+
 # ---------------------------------------------------------------------------
 # Always running: a macOS launch agent.
 # ---------------------------------------------------------------------------
@@ -1132,16 +1501,13 @@ def listen(args):
     home = state_dir()
     paused_flag = home / "paused"
     (home / "ear.pid").write_text(str(os.getpid()))    # so --install / --uninstall can stop this one
-    # Stop tidily when something asks us to stop. launchd (and --install, and
-    # --uninstall) stop the ear with SIGTERM, which by default kills the
-    # process on the spot and skips every atexit handler — including the one
-    # that stops the pop-up, so each restart left another pop-up running and
-    # another Python in the Dock. Turning the signal into a normal exit runs
-    # those handlers.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # Being stopped (launchd, a reinstall) exits through the normal way out,
+    # so the atexit steps run and the pop-up is stopped with the ear.
+    signal.signal(signal.SIGTERM, lambda _signal, _frame: sys.exit(0))
     ear = Ear(args, home)
     if args.window:
         open_window(ear, args, home)
+    start_voice(ear, args, home)
     if ear.sender:
         replayed = ear.sender.replay()
         if replayed:
@@ -1191,7 +1557,9 @@ def listen(args):
             frame = frames.get()
             now = time.monotonic()
             ear.do_actions(now, paused_flag)
-            if paused_flag.exists():
+            paused = paused_flag.exists()
+            ear.note_paused(paused)
+            if paused:
                 ear.light.set("paused")
                 if cutter.flush() is not None:
                     ear.drop_live()
@@ -1205,9 +1573,13 @@ def listen(args):
                     ear.handle_segment(segment, now)
                 continue
             ear.tick(now)
-            segment = cutter.feed(frame)
+            # While a chime plays, the cutter is given silence until she is
+            # already talking, so the ear's own sound never starts an utterance.
+            segment = cutter.feed(frame * 0 if ear.cue_playing(now) and not cutter.listening else frame)
             ear.hear_live(cutter, now)
+            ear.hear_level(frame, cutter, now)
             ear.light.set("hearing" if cutter.listening else ear.idle_state())
+            ear.maybe_chime(now)
             if segment is None:
                 continue
             ear.handle_segment(segment, time.monotonic())
@@ -1244,8 +1616,18 @@ def main(argv=None):
                         help="the macOS voice to speak with (`say -v '?'` lists them)")
     parser.add_argument("--no-speak", dest="speak", action="store_false",
                         help="never speak out loud (the page's 'Read replies aloud' switch can't turn it on)")
+    parser.add_argument("--keeper-voice", default=os.environ.get("EXO_EAR_KEEPER_VOICE"),
+                        help="the Mac voice the Keeper falls back to when its own voice can't answer (default: --voice)")
+    parser.add_argument("--no-neural-voice", dest="neural_voice", action="store_false",
+                        help="don't use the Keeper's designed voice (voice/); the Mac voice reads its replies")
+    parser.add_argument("--voice-port", type=int, default=int(os.environ.get("EXO_EAR_VOICE_PORT", 8766)),
+                        help="the port the Keeper's voice server uses, this machine only (default 8766)")
+    parser.add_argument("--voice-timeout", type=float, default=float(os.environ.get("EXO_EAR_VOICE_TIMEOUT", 12)),
+                        help="seconds to wait for the Keeper's voice before using the Mac voice (default 12)")
     parser.add_argument("--speech-rate", type=int, default=int(os.environ.get("EXO_EAR_SPEECH_RATE", DEFAULT_SPEECH_RATE)),
                         help=f"how fast replies are spoken and played on screen, words a minute (default {DEFAULT_SPEECH_RATE})")
+    parser.add_argument("--no-sounds", dest="sounds", action="store_false",
+                        help="no chimes or blips (the page's 'Read replies aloud' switch silences them too)")
     parser.add_argument("--no-window", dest="window", action="store_false",
                         help="don't open the live page in the browser")
     parser.add_argument("--window-port", type=int, default=int(os.environ.get("EXO_EAR_WINDOW_PORT", 8765)),

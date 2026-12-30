@@ -43,6 +43,7 @@ from flask import request, jsonify
 import store
 from routes import entities
 from routes.entities import _parse_frontmatter
+from tools.stream.journaldb import clock_of as _clock_of
 
 THREADS_DIR = "Threads"
 
@@ -446,6 +447,8 @@ def _iter_cards(slug=None):
         yield {
             "id": row["id"],
             "ts": row["said_at"] or "",
+            # How far to trust the time (tools/stream/journaldb.py clock_of).
+            "clock": _clock_of(row["door"]),
             "who": row["who"],
             "text": (row["body"] or "").strip(),
             "tags": [t.lower() for t in row["tags"] if t],
@@ -625,8 +628,8 @@ def register(app):
             editable, locks_at = _edit_window(c)
             entries.append({
                 "kind": "card", "id": cid, "date": cid.split(".")[0],
-                "ts": c["ts"], "who": c["who"], "text": c["text"],
-                "reply_to": c["reply_to"], "editable": editable,
+                "ts": c["ts"], "clock": c.get("clock", "exact"), "who": c["who"],
+                "text": c["text"], "reply_to": c["reply_to"], "editable": editable,
                 "locks_at": locks_at, "weight": c["weight"],
             })
         # A day row's excerpts only make sense when the pool has NO card at

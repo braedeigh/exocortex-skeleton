@@ -17,11 +17,20 @@
   in the corner and again on the bar, closes the window altogether; the ear's
   dot in the Mac's menu bar is what opens it again (see popup.py).
 
-  The whole background is softly tinted with the ear's state colour, which
-  fades over a second and a half; the cards stay neutral. These colours match
-  the bulb in lifx_light.py, so the screen and the light in the room say the
-  same thing. Gentle on purpose: no flashing, and with "reduce motion" set
-  the words appear in place instead of sliding.
+  Behind the cards, a soft wide wave shows the shape of whoever is talking:
+  her voice while she speaks (the `level` events), the Keeper's while it
+  replies (the loudness shape of its reply), settling to a still line
+  between. Eased and faint; "reduce motion" turns it off.
+
+  The whole background is tinted with the ear's state colour, strongly
+  enough to see from across the room (from bed): a clear steady glow from
+  the top edge while it listens, a stronger one while it hears her. It
+  fades over a second and a half; the cards stay neutral. These colours
+  match the bulb in lifx_light.py, so the screen and the light in the room
+  say the same thing. The ear has no voice of its own: its few words
+  ("Nothing to send.") show under the state line, with a sound. Gentle on
+  purpose: no flashing, and with "reduce motion" set the words appear in
+  place instead of sliding.
 
   No build step and no libraries: window.py reads this file and serves it
   as-is. The page keeps one request open to /events and redraws from the
@@ -66,22 +75,36 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; overflow-x: hidden; }
 
-  /* The tint: the state colour, a little of it, mixed into the background.
-     --tint is set on the body from the state; it fades, it never flashes. */
+  /* The tint: the state colour mixed into the whole background, strong
+     enough to read from across the room. --tint and --mix (how much of it)
+     are set on the body from the state (MIX below): listening is a clear
+     steady glow, hearing a stronger one. It fades over 1.5 s; it never
+     flashes. */
   body {
-    --tint: var(--listening);
-    background-color: color-mix(in srgb, var(--tint) 14%, var(--bg));
+    --tint: var(--listening); --mix: 24%; --glow: 0.3;
+    background-color: color-mix(in srgb, var(--tint) var(--mix), var(--bg));
     transition: background-color 1.5s ease;
     color: var(--text); min-height: 100vh;
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 760px; margin: 0 auto; padding: 32px 24px 64px; }
+  main { position: relative; z-index: 1; max-width: 760px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  /* The glow: the state colour again, brightest along the top edge and
+     fading down the screen, so the room sees the state even when the page
+     is too far away to read. A plain fade between states. */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background-color: var(--tint); opacity: var(--glow);
+    -webkit-mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, #000 0%, transparent 100%);
+    mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, #000 0%, transparent 100%);
+    transition: background-color 1.5s ease, opacity 1.5s ease;
+  }
 
   /* The top line: the dot and one word say what the ear is doing. */
   header { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-bottom: 16px; flex-wrap: wrap; }
   .dot {
-    width: 14px; height: 14px; border-radius: 50%; flex: none;
+    width: 22px; height: 22px; border-radius: 50%; flex: none;
     background: var(--now); box-shadow: 0 0 0 6px color-mix(in srgb, var(--now) 22%, transparent);
     transition: background 300ms ease, box-shadow 300ms ease;
   }
@@ -121,7 +144,7 @@
   .bar:hover .pull, .bar:focus-visible .pull { opacity: 1; }
   .bar .close-btn { display: flex; width: 36px; height: 36px; font-size: 18px; }
   .now { flex: 1; min-width: 200px; margin-left: 4px; }
-  .now strong { display: block; font-size: 18px; font-weight: 600; line-height: 1.3; }
+  .now strong { display: block; font-size: 26px; font-weight: 600; line-height: 1.25; }
   .now span { font-size: 14px; color: var(--secondary); }
 
   button {
@@ -135,6 +158,11 @@
   .primary { background: var(--accent); color: var(--on-accent); border: 1px solid transparent; }
   .quiet[aria-pressed="true"] { border-color: var(--accent); }
   [hidden] { display: none !important; }
+
+  /* The ear's own words ("Nothing to send.", "Saved. The Keeper is busy…"):
+     the ear has no voice, so they are shown here, with a sound, for a while. */
+  .notice { margin: -4px 0 16px; font-size: 18px; color: var(--secondary); }
+  .notice.warning { color: var(--offline); font-weight: 600; font-size: 22px; }
 
   /* The word stage: the newest word lands in the centre; the ones before it
      slide left and fade. The track moves, not the words, so a slide is one
@@ -198,14 +226,20 @@
   .trouble { margin: 8px 0 0; font-size: 14px; color: var(--offline); }
   li.going { opacity: 0.55; }
 
+  /* The wave: the shape of whoever is talking, drawn on a canvas that fills
+     the screen behind the cards (main sits above it). Faint on purpose. */
+  #wave { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+
   /* Reduce motion: colours still fade (a plain fade), nothing moves. */
   @media (prefers-reduced-motion: reduce) {
     .dot.breathing, .w, li { animation: none; }
     .track { transition: opacity 1200ms ease; }
+    #wave { display: none; }
   }
 </style>
 </head>
 <body>
+<canvas id="wave" aria-hidden="true"></canvas>
 <main>
   <header>
     <div class="dot" id="dot"></div>
@@ -217,6 +251,7 @@
     <button class="quiet close-btn" id="close"
             aria-label="Close — the ear in the menu bar opens it again">×</button>
   </header>
+  <p class="notice" id="notice" hidden></p>
 
   <section class="stage" aria-hidden="true"><div class="track" id="track"></div></section>
 
@@ -275,6 +310,15 @@ const STATES = {
 // The background tint for each state. "heard" (transcribing, at every pause)
 // keeps the "hearing" tint, so a pause changes the colour once, not twice.
 const TINT = { heard: "hearing", stopped: "paused" };
+// How strongly each state lights the screen: [share of the tint in the
+// background, strength of the glow from the top]. Listening is a clear steady
+// glow and hearing a stronger one, both readable from across the room;
+// paused and stopped are dim, because nothing is being recorded.
+const MIX = {
+  listening: [24, 0.32], hearing: [36, 0.5], heard: [36, 0.5], drafting: [26, 0.34],
+  thinking: [26, 0.36], sent: [26, 0.36], saved: [26, 0.36], offline: [28, 0.38],
+  paused: [10, 0.08], stopped: [8, 0.04],
+};
 
 // Where a finished entry is, in plain words, and which colour marks it.
 function whereIsIt(entry, dryRun) {
@@ -481,6 +525,9 @@ function draw() {
   el("dot").style.setProperty("--now", `var(--${state === "stopped" ? "paused" : state})`);
   el("dot").classList.toggle("breathing", state === "hearing" || state === "thinking");
   document.body.style.setProperty("--tint", `var(--${TINT[state] || state})`);
+  const [mix, glow] = MIX[state] || MIX.listening;
+  document.body.style.setProperty("--mix", `${mix}%`);
+  document.body.style.setProperty("--glow", String(glow));
 
   el("pause").textContent = state === "paused" ? "Resume" : "Pause";
   el("pause").disabled = !connected;
@@ -500,8 +547,25 @@ function draw() {
   el("barWords").textContent = draft.live || draft.text || "";
   el("send").disabled = !(el("draft").value.trim() || draft.text) || !connected;
   drawCountdown();
+  drawNotice();
   drawKeeper();
   drawEntries();
+}
+
+// The ear's own words, under the state line: shown while they play on the
+// stage and for eight seconds after, then gone. An error (speaking.warning,
+// e.g. the microphone isn't allowed) stays, in the offline red, until
+// something else is said.
+function drawNotice() {
+  const speaking = picture && picture.speaking;
+  let text = "";
+  if (speaking && speaking.speaker === "ear" && speaking.text) {
+    const seconds = wordsOf(speaking.text).length * 60 / (speaking.words_per_minute || 185);
+    if (speaking.warning || Date.now() / 1000 < speaking.started_at + seconds + 8) text = speaking.text;
+  }
+  el("notice").textContent = text;
+  el("notice").classList.toggle("warning", Boolean(text && speaking.warning));
+  el("notice").hidden = !text;
 }
 
 // The Keeper's latest reply, in full: the newest entry that has one, or
@@ -611,7 +675,7 @@ function drawCountdown() {
     ? "Not in the journal yet."
     : `Not in the journal yet. Saves on its own in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`;
 }
-setInterval(drawCountdown, 1000);
+setInterval(() => { drawCountdown(); drawNotice(); }, 1000);
 
 // One open request the ear writes the picture down. The browser reconnects
 // by itself if the ear restarts; while it is gone the page says so.
@@ -629,6 +693,136 @@ stream.onerror = () => {
   picture = picture || { state: "stopped", draft: { text: "" }, entries: [] };
   draw();
 };
+
+// ---------------------------------------------------------------------------
+// The wave: the shape of whoever is talking, behind the cards.
+// ---------------------------------------------------------------------------
+
+// Her voice comes as `level` events (window.py), about ten a second while
+// she talks; the Keeper's is the loudness shape of its reply, in the picture
+// (speaking.levels), played from when the voice started. Every tenth of a
+// second the newest value joins the right end of a row of WAVE_POINTS and
+// the row moves left, so the screen holds the last few seconds of voice.
+// Each frame every point eases a little toward its value (slow easing, so
+// nothing jumps), and the shape is drawn as one soft, mirrored band: her
+// colour while she talks, the Keeper's while it speaks, settling to a still
+// line between. Its own animation loop, never draw(): a level never touches
+// the entries or the draft box. With "reduce motion" set it isn't drawn.
+const WAVE_POINTS = 64;
+const waveState = {
+  targets: new Array(WAVE_POINTS).fill(0), shown: new Array(WAVE_POINTS).fill(0),
+  her: 0, herAt: 0, colour: null, target: "hearing", lastStep: 0, running: false,
+};
+
+stream.addEventListener("level", (event) => {
+  const { levels } = JSON.parse(event.data);
+  waveState.her = Math.max(0, ...levels);
+  waveState.herAt = Date.now();
+});
+
+// Who is talking now, and how loudly: [level 0..1, colour name or null].
+function voiceNow() {
+  const speaking = picture && picture.speaking;
+  if (speaking && speaking.speaker === "keeper" && speaking.aloud && speaking.levels) {
+    const index = Math.floor((Date.now() / 1000 - speaking.started_at) * (speaking.levels_per_second || 20));
+    if (index >= 0 && index < speaking.levels.length) return [speaking.levels[index], "accent"];
+  }
+  if (Date.now() - waveState.herAt < 400) return [waveState.her, "hearing"];
+  return [0, null];
+}
+
+// A theme colour as [r, g, b], looked up once per name (and again after a
+// switch between light and dark), so the animation loop never restyles the page.
+const colourCache = {};
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  Object.keys(colourCache).forEach((name) => delete colourCache[name]);
+});
+
+function cssColour(name) {
+  if (colourCache[name]) return colourCache[name];
+  const probe = document.createElement("span");
+  probe.style.color = `var(--${name})`;
+  document.body.append(probe);
+  const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+  probe.remove();
+  colourCache[name] = [r, g, b];
+  return colourCache[name];
+}
+
+function sizeWave(canvas) {
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(canvas.clientWidth * ratio);
+  canvas.height = Math.round(canvas.clientHeight * ratio);
+}
+
+function drawWave(time) {
+  const canvas = el("wave");
+  if (!waveState.running) return;
+  if (time - waveState.lastStep >= 100) {
+    waveState.lastStep = time;
+    const [level, colour] = voiceNow();
+    if (colour) waveState.target = colour;
+    waveState.targets.shift();
+    waveState.targets.push(level);
+  }
+  // Ease every point and the colour toward where they are going.
+  // Each point is also tapered by its place along the row (a sine arch), so
+  // the band swells in the middle and thins to nothing at both screen edges.
+  const shown = waveState.shown;
+  for (let i = 0; i < WAVE_POINTS; i += 1) {
+    const arch = Math.pow(Math.sin(Math.PI * i / (WAVE_POINTS - 1)), 0.8);
+    shown[i] += (waveState.targets[i] * arch - shown[i]) * 0.06;
+  }
+  const goal = cssColour(waveState.target);
+  waveState.colour = waveState.colour ? waveState.colour.map((c, i) => c + (goal[i] - c) * 0.04) : goal;
+
+  const context = canvas.getContext("2d");
+  const { width, height } = canvas;
+  const middle = height * 0.62;
+  const reach = height * 0.11;
+  const stepX = width / (WAVE_POINTS - 1);
+  context.clearRect(0, 0, width, height);
+  // The band: along the top edge from left to right, back along the bottom
+  // edge (the same shape, mirrored), with curves between the points.
+  context.beginPath();
+  context.moveTo(0, middle - shown[0] * reach);
+  for (let i = 1; i < WAVE_POINTS; i += 1) {
+    const x = i * stepX, previousX = (i - 1) * stepX;
+    context.quadraticCurveTo(previousX, middle - shown[i - 1] * reach, (x + previousX) / 2,
+                             middle - (shown[i] + shown[i - 1]) / 2 * reach);
+  }
+  context.lineTo(width, middle - shown[WAVE_POINTS - 1] * reach);
+  context.lineTo(width, middle + shown[WAVE_POINTS - 1] * reach);
+  for (let i = WAVE_POINTS - 2; i >= 0; i -= 1) {
+    const x = i * stepX, nextX = (i + 1) * stepX;
+    context.quadraticCurveTo(nextX, middle + shown[i + 1] * reach, (x + nextX) / 2,
+                             middle + (shown[i] + shown[i + 1]) / 2 * reach);
+  }
+  context.lineTo(0, middle + shown[0] * reach);
+  context.closePath();
+  const [r, g, b] = waveState.colour.map(Math.round);
+  context.fillStyle = `rgba(${r}, ${g}, ${b}, 0.14)`;
+  context.fill();
+  context.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.22)`;
+  context.lineWidth = Math.max(1, (window.devicePixelRatio || 1) * 1.5);
+  context.stroke();
+  requestAnimationFrame(drawWave);
+}
+
+// Run the wave only when motion is welcome; stop it if that changes.
+function startWave() {
+  const wanted = !reduceMotion.matches;
+  if (wanted && !waveState.running) {
+    waveState.running = true;
+    sizeWave(el("wave"));
+    requestAnimationFrame(drawWave);
+  } else if (!wanted) {
+    waveState.running = false;
+  }
+}
+window.addEventListener("resize", () => sizeWave(el("wave")));
+reduceMotion.addEventListener("change", startWave);
+startWave();
 
 // ---------------------------------------------------------------------------
 // The buttons.

@@ -210,8 +210,6 @@ def register(app):
     @app.route("/terrain")
     # The fairy cast, drawn (features/fairies).
     @app.route("/fairies")
-    # The journal's index of every thread and person (features/wiki).
-    @app.route("/wiki")
     # ...and the pages under it: /terrain/files (the heatmap, where /terrain
     # lands), /terrain/map and every other room — each a full page in the SPA,
     # not a child panel. Without this, a refresh or a pasted link inside any
@@ -236,6 +234,10 @@ def register(app):
     # to visitors (public_config.PUBLIC_PATHS); the page draws without the shell.
     @app.route("/share/recipes")
     @app.route("/share/r/<rest>")
+    # Ask, the plain claude.ai-style chat (routes/ask.py): a new chat, and one
+    # chat by its id.
+    @app.route("/ask")
+    @app.route("/ask/<rest>")
     def spa_shell(tab=None, slug=None, rest=None):
         return _spa_response()
 
