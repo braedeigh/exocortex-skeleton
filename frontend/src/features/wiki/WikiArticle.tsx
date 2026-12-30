@@ -94,7 +94,12 @@ export function WikiArticle({ index, article }: { index: WikiIndex; article: Wik
         );
       })}
 
-      {article.updated ? <p className={styles.updated}>Article last written {article.updated}.</p> : null}
+      {article.updated ? (
+        <p className={styles.updated}>
+          Article last written {article.updated}
+          {article.checked && article.checked > article.updated ? `, last checked ${article.checked}` : ''}.
+        </p>
+      ) : null}
     </article>
   );
 }

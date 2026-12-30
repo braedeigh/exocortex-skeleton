@@ -64,7 +64,10 @@ export interface WikiSection {
 /** The front-page article, read from the owner's `wiki/me.md`. */
 export interface WikiArticleData {
   title: string;
+  /** The day the article's words last changed (YYYY-MM-DD), or ''. */
   updated: string;
+  /** The day it was last looked over for out-of-date facts, or '' / absent. */
+  checked?: string;
   lead: string[];
   sections: WikiSection[];
   /** What each `[[slug]]` in the prose points at; a slug not here is no link. */

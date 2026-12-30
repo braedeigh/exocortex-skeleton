@@ -12,8 +12,10 @@ links out to everything under it. This file feeds the Wiki pages
     fronts it covers (a `Fronts: health, appearance` line under its heading),
     and the page lists those fronts' threads beneath it. Inside the prose,
     `[[slug]]` or `[[slug|words]]` is a link to a thread or person; `links`
-    says which each one is, so the page knows where to send a tap. `null`
-    when the file doesn't exist yet.
+    says which each one is, so the page knows where to send a tap. `updated`
+    is the day its words last changed and `checked` the day it was last
+    looked over for out-of-date facts (both from the file's own header).
+    `null` when the file doesn't exist yet.
   - `fronts` — the life fronts in `fronts.json` order, each holding the threads
     whose FIRST listed front it is (a thread appears once, under its main
     front; its other fronts ride along as `also`). Threads with no front, or a
@@ -32,7 +34,8 @@ cards only — a label taken off, or a deleted card, doesn't count) and
 `thread_summaries`.
 
 The article file is the owner's own content, so it lives in the vault, never
-in this repo; who rewrites it and when is not decided here.
+in this repo. This file only reads it; keeping it current is the install's
+own business (a scheduled helper, or the owner's hand).
 
 Touches: routes/threads.py (the thread files), routes/entities.py (the people
 files and the frontmatter reader), fronts.json through store.py, exo.db
@@ -159,6 +162,7 @@ def read_article(thread_files, person_names):
     return {
         "title": str(meta.get("title") or "").strip(),
         "updated": str(meta.get("updated") or "").strip(),
+        "checked": str(meta.get("checked") or "").strip(),
         "lead": _paragraphs(lead_lines),
         "sections": [{"heading": section["heading"], "fronts": section["fronts"],
                       "paragraphs": _paragraphs(section["lines"])} for section in sections],

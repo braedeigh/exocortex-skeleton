@@ -26,6 +26,7 @@ ARTICLE = """\
 ---
 title: The Owner
 updated: 2026-08-07
+checked: 2026-09-01
 ---
 
 **The Owner** keeps a journal. She knows [[alex-baker|a second Alex]].
@@ -121,6 +122,7 @@ def test_article_is_cut_into_sections_and_links_only_to_real_pages(index):
     data = index()
     article = data["article"]
     assert article["title"] == "The Owner" and article["updated"] == "2026-08-07"
+    assert article["checked"] == "2026-09-01"
     assert article["lead"] == [
         "**The Owner** keeps a journal. She knows [[alex-baker|a second Alex]].",
         "A second opening paragraph, broken across two lines."]
