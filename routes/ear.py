@@ -47,7 +47,8 @@ listener speaks it.
 
 A third kind, `house`, is the owner talking to her home ("hi house, dim the
 lamp … send it"). It goes to the house fairy (claude-commands/house.md), a
-pinned session of its own in the Personal room whose only hands are
+session of its own in the Personal room (never pinned: the app treats the one
+pinned session as the Keeper's, and opens it as the Keeper tab) whose only hands are
 scripts/house.py, and is answered through the same polled reply door. It
 is **never journaled**: no B card when it is heard, no K card when House
 answers (the session is not a journaling one, and the vault's capture hook
@@ -226,18 +227,27 @@ def _house_prompt():
 
 
 def _house_conversation(create: bool = True):
-    """The house fairy's session — open, pinned, bot "house", newest first —
-    made the first time it's needed: in the Personal room (never idle-checked,
-    no asking gate), on the fast model, allowed to read and to run
-    scripts/house.py and nothing else."""
+    """The house fairy's session — open, bot "house", newest first — made the
+    first time it's needed: in the Personal room (never idle-checked, no
+    asking gate), on the fast model, allowed to read and to run
+    scripts/house.py and nothing else.
+
+    Never pinned. The app takes "the pinned session" to mean the Keeper's
+    (the Keeper tab opens it, the roster hoists it as the Keeper), so a
+    pinned House took over her Keeper tab. One made pinned before that was
+    known is unpinned here the first time it is found."""
     def find(index):
         candidates = [(cid, meta) for cid, meta in index.items()
                       if isinstance(meta, dict) and meta.get("bot") == "house"
-                      and meta.get("pinned") and not meta.get("archived")]
+                      and not meta.get("archived")]
         candidates.sort(key=lambda c: c[1].get("last_at", ""), reverse=True)
         return candidates[0][0] if candidates else None
 
-    found = find(store.read("bot_chats/index", {}))
+    index = store.read("bot_chats/index", {})
+    found = find(index)
+    if found and index[found].get("pinned"):
+        with store.mutate("bot_chats/index", {}) as stored:
+            stored[found]["pinned"] = False
     if found or not create:
         return found
     from routes import observatory
@@ -245,7 +255,7 @@ def _house_conversation(create: bool = True):
     conv_id = observatory.new_session("House", "personal", journal=False, model=HOUSE_MODEL)
     with store.mutate("bot_chats/index", {}) as index:
         index[conv_id].update({
-            "bot": "house", "pinned": True, "system_prompt_file": str(prompt),
+            "bot": "house", "system_prompt_file": str(prompt),
             "allowed_tools": ["Read", f"Bash({_house_command()}:*)"],
         })
     return conv_id
@@ -324,6 +334,67 @@ def _record_reply(reply: str, answering: str, tags: list) -> None:
         pass
 
 
+# ---------------------------------------------------------------------------
+# What happens to a finished entry, whichever listener sent it. The room's
+# listener reaches these through the secret doors below; the phone page
+# (routes/ear_phone.py) through its own logged-in doors. One body, so a new
+# kind added here reaches every listener at once.
+# ---------------------------------------------------------------------------
+
+def receive(data: dict, device) -> tuple:
+    """Take one finished entry — {text, kind, closed_by, heard_at} — and send
+    it where it belongs. Returns (answer, status): {ok, id, reply} or
+    {ok, id, pending: {conv, offset, card}} for a reply still being made."""
+    text = str(data.get("text") or "").strip()
+    kind = data.get("kind") if data.get("kind") in KINDS else "note"
+    if not text and kind == "note":
+        return {"error": "text required"}, 400
+    # A house request is never journaled: straight to the house fairy,
+    # off the record, with no card.
+    if kind == "house":
+        answer = {"ok": True, "id": None, "kind": "house", "closed_by": "command", "reply": ""}
+        how, what = _ask_house(text)
+        if how == "pending":
+            answer["pending"] = {**what, "card": None, "kind": "house"}
+        else:
+            answer["reply"] = what
+        return answer, 200
+    tags = ["voice", _device_tag(device)] + (["exo-command"] if kind == "command" else [])
+    body = text or "(hey exo, then nothing)"
+    try:
+        cid = stream.record(who="B", body=body, tags=tags, ts=_parse_heard_at(data.get("heard_at")))
+    except stream.StreamError as exc:
+        return {"error": str(exc)}, 400
+    closed_by = data.get("closed_by") if data.get("closed_by") in ("command", "silence") else None
+    answer = {"ok": True, "id": cid, "kind": kind, "closed_by": closed_by, "reply": ""}
+    if _route(kind, closed_by) == "earbot":
+        answer["reply"] = _answer_command(text)
+    elif closed_by == "command":
+        how, what = _ask_keeper(text)
+        if how == "pending":
+            answer["pending"] = {**what, "card": cid}
+        else:
+            answer["reply"] = what
+    return answer, 200
+
+
+def reply(data: dict, device) -> tuple:
+    """Whether the reply to an entry sent earlier — {conv, offset, card} — has
+    been made yet: ({done: false}, 200) or ({done: true, reply}, 200)."""
+    conv_id = str(data.get("conv") or "")
+    card = str(data.get("card") or "")
+    if not conv_id:
+        return {"error": "conv required"}, 400
+    words = _keeper_reply(conv_id, data.get("offset") or 0)
+    if words is None:
+        return {"done": False}, 200
+    # Keep the Keeper's answer under the entry — never House's: the
+    # house conversation stays out of the journal.
+    if words and card and not _is_house_conversation(conv_id):
+        _record_reply(words, answering=card, tags=["voice", _device_tag(device)])
+    return {"done": True, "reply": words}, 200
+
+
 def register(app):
 
     @app.route("/api/ear/heard", methods=["POST"])
@@ -333,37 +404,8 @@ def register(app):
         data = request.get_json(silent=True) or {}
         if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
             return jsonify({"error": "forbidden"}), 403
-        text = str(data.get("text") or "").strip()
-        kind = data.get("kind") if data.get("kind") in KINDS else "note"
-        if not text and kind == "note":
-            return jsonify({"error": "text required"}), 400
-        # A house request is never journaled: straight to the house fairy,
-        # off the record, with no card.
-        if kind == "house":
-            answer = {"ok": True, "id": None, "kind": "house", "closed_by": "command", "reply": ""}
-            how, what = _ask_house(text)
-            if how == "pending":
-                answer["pending"] = {**what, "card": None, "kind": "house"}
-            else:
-                answer["reply"] = what
-            return jsonify(answer)
-        tags = ["voice", _device_tag(data.get("device"))] + (["exo-command"] if kind == "command" else [])
-        body = text or "(hey exo, then nothing)"
-        try:
-            cid = stream.record(who="B", body=body, tags=tags, ts=_parse_heard_at(data.get("heard_at")))
-        except stream.StreamError as exc:
-            return jsonify({"error": str(exc)}), 400
-        closed_by = data.get("closed_by") if data.get("closed_by") in ("command", "silence") else None
-        answer = {"ok": True, "id": cid, "kind": kind, "closed_by": closed_by, "reply": ""}
-        if _route(kind, closed_by) == "earbot":
-            answer["reply"] = _answer_command(text)
-        elif closed_by == "command":
-            how, what = _ask_keeper(text)
-            if how == "pending":
-                answer["pending"] = {**what, "card": cid}
-            else:
-                answer["reply"] = what
-        return jsonify(answer)
+        answer, status = receive(data, data.get("device"))
+        return jsonify(answer), status
 
     @app.route("/api/ear/reply", methods=["POST"])
     def ear_reply():
@@ -372,18 +414,8 @@ def register(app):
         data = request.get_json(silent=True) or {}
         if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
             return jsonify({"error": "forbidden"}), 403
-        conv_id = str(data.get("conv") or "")
-        card = str(data.get("card") or "")
-        if not conv_id:
-            return jsonify({"error": "conv required"}), 400
-        reply = _keeper_reply(conv_id, data.get("offset") or 0)
-        if reply is None:
-            return jsonify({"done": False})
-        # Keep the Keeper's answer under the entry — never House's: the
-        # house conversation stays out of the journal.
-        if reply and card and not _is_house_conversation(conv_id):
-            _record_reply(reply, answering=card, tags=["voice", _device_tag(data.get("device"))])
-        return jsonify({"done": True, "reply": reply})
+        answer, status = reply(data, data.get("device"))
+        return jsonify(answer), status
 
     @app.route("/api/ear/delete", methods=["POST"])
     def ear_delete():

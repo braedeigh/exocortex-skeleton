@@ -324,8 +324,10 @@ def test_a_house_request_goes_to_the_house_fairy_off_the_record_and_never_into_t
     assert house != keeper and second["pending"]["conv"] == house
     assert first["pending"]["kind"] == "house" and first["id"] is None
     entry = store.read("bot_chats/index")[house]
-    assert (entry["bot"], entry["pinned"], entry["lane"], entry["model"], entry["journal"]) == (
-        "house", True, "personal", "haiku", False)
+    assert (entry["bot"], entry["lane"], entry["model"], entry["journal"]) == ("house", "personal", "haiku", False)
+    assert not entry.get("pinned"), "the one pinned session is the Keeper's: the Keeper tab opens it"
+    pinned = [cid for cid, meta in store.read("bot_chats/index").items() if meta.get("pinned")]
+    assert pinned == [keeper]
     bash = [tool for tool in entry["allowed_tools"] if tool.startswith("Bash")]
     assert bash == [f"Bash({ear_route._house_command()}:*)"] and bash[0].endswith("scripts/house.py:*)")
     prompt = pathlib.Path(entry["system_prompt_file"]).read_text()
@@ -343,6 +345,16 @@ def test_a_house_request_goes_to_the_house_fairy_off_the_record_and_never_into_t
                                                "card": "", "device": "kitchen-mac"}).get_json()
     assert body == {"done": True, "reply": "Dimmed it."}
     assert stream.load_all_cards() == []
+
+
+def test_a_house_session_made_pinned_before_is_unpinned_so_the_keeper_tab_is_the_keepers_again(client, monkeypatch):
+    from routes import observatory
+    keeper = _pin_keeper()
+    with store.mutate("bot_chats/index", {}) as index:
+        index["2026-12-30.153758"] = {"bot": "house", "pinned": True, "last_at": "2026-12-30T15:40:00"}
+    assert ear_route._house_conversation(create=False) == "2026-12-30.153758"
+    pinned = [cid for cid, meta in store.read("bot_chats/index").items() if meta.get("pinned")]
+    assert pinned == [keeper]
 
 
 def test_when_the_house_cannot_take_it_she_hears_so_at_once(client, tmp_path, monkeypatch):
