@@ -36,6 +36,11 @@ Three things differ from fish:
      entry instead of minting a duplicate (see _ui_already_captured). This exists because
      hooks snapshot at claude-process launch: a stale process has a dead hook and was
      silently dropping the owner's app sends (root-caused 2026-07-13).
+     The check runs both ways. This hook is sometimes the first door, not the second:
+     a message that reaches the agent mid-turn is minted by the server only after the
+     agent has read it. So this hook leaves its own breadcrumb, .keeper/hook_captured.jsonl,
+     which the server consumes, and each door holds .keeper/capture.lock across its
+     check, mint and breadcrumb (see _capture_lock, _note_hook_capture).
 
   3. Manual K cards. This hook mints ONLY `B` cards. When the owner answers a question the
      Keeper asked, the Keeper mints the `K` card by hand — `stream.py record --who K`
@@ -129,7 +134,17 @@ THREAD_SENTINEL = "THREAD_SESSION_ACTIVE"
 SYNTHETIC_PREFIXES = (
     "<task-notification>", "<system-reminder>", "<local-command-stdout>",
     "<command-message>", "<command-name>", "<command-args>",
+    # A subagent's report handed back to the session, and the summary the
+    # harness writes when a conversation is carried over into a fresh context:
+    # both arrive as prompts, and both were being saved as the owner's words.
+    "<agent-message", "This session is being continued from a previous conversation",
 )
+
+# A slash command with nothing after it — `/endsession`, `/journalstart`, `/terra`.
+# It is a button press, not something she said: the 3 AM rollover alone sends
+# `/endsession` every night, and each one was becoming a card of hers. A command
+# followed by words ("/tiller please help") is still her talking, and still mints.
+_BARE_COMMAND = re.compile(r"/[A-Za-z][\w:-]*")
 
 # Full comment-form needles — only the slash-command expansions carry these, so a
 # backticked mention in prose (or this file's own source, or STREAM.md) can't arm a
@@ -149,28 +164,93 @@ def main() -> int:
         return 0
     if prompt.startswith(SYNTHETIC_PREFIXES):   # harness noise, not the operator
         return 0
+    if _BARE_COMMAND.fullmatch(prompt):         # a bare slash command: a button, not words
+        return 0
 
     sid = (data.get("session_id") or "").strip()
     transcript_path = (data.get("transcript_path") or "").strip()
     mode = _session_mode(sid, transcript_path)   # a dev session at the same root -> stay out
     if mode is None:
         return 0
-    if _ui_already_captured(prompt):            # the web app minted this send at the server
-        return 0
-    if _off_record_suppressed(prompt):          # she put this turn off the record
-        return 0
+    # One door at a time. The web app's server mints the same send, sometimes
+    # a second before this hook and sometimes a second after (a message that
+    # reaches the agent mid-turn is minted by the server only once the agent
+    # has read it). Each door holds this lock from its "did the other door
+    # already mint this?" check until it has minted and left its own
+    # breadcrumb, so whichever goes second always sees the first.
+    with _capture_lock():
+        if _ui_already_captured(prompt):        # the web app minted this send at the server
+            return 0
+        if _off_record_suppressed(prompt):      # she put this turn off the record
+            return 0
 
-    kind, slug = mode
-    # Thread mode only tags if the thread file still resolves at mint time — an alias
-    # the owner typed by hand or a truncated tmux session name must never cost the capture
-    # itself, just the tag.
-    tags = [slug] if (kind == "thread" and _thread_file_exists(slug)) else None
+        kind, slug = mode
+        # Thread mode only tags if the thread file still resolves at mint time — an alias
+        # the owner typed by hand or a truncated tmux session name must never cost the capture
+        # itself, just the tag.
+        tags = [slug] if (kind == "thread" and _thread_file_exists(slug)) else None
 
-    try:
-        stream.record(who="B", body=prompt, tags=tags, door="hook")  # mints, re-renders day + month
-    except Exception as e:                       # never BLOCK prompt submission, but never
-        _log_failure(prompt, repr(e))            # silently drop it either — leave a durable trace
+        try:
+            card_id = stream.record(who="B", body=prompt, tags=tags, door="hook")  # mints, re-renders day + month
+            _note_hook_capture(prompt, card_id)
+        except Exception as e:                   # never BLOCK prompt submission, but never
+            _log_failure(prompt, repr(e))        # silently drop it either — leave a durable trace
     return 0            # silent: no stdout -> no context injection
+
+
+# The breadcrumb this hook leaves for the web app's server, the mirror image of
+# ui_captured.jsonl: {ts, sha256-of-the-stripped-prompt, card}. The server's
+# mint (routes/terminal.py `_capture_journal`) consumes a matching entry instead
+# of minting the same message a second time. Without it the dedup only worked
+# one way round: when this hook ran first, the server knew nothing of it, and
+# every such message became two cards.
+def _hook_captured_path() -> pathlib.Path:
+    return _state_dir() / "hook_captured.jsonl"
+
+
+class _capture_lock:
+    """Hold `.keeper/capture.lock` for the length of one door's check-and-mint.
+    The server takes the same lock. Lock trouble fails open: the body runs
+    unlocked, and the worst case is the duplicate card this lock prevents."""
+
+    def __enter__(self):
+        self.handle = None
+        try:
+            _state_dir().mkdir(parents=True, exist_ok=True)
+            self.handle = open(_state_dir() / "capture.lock", "w")
+            fcntl.flock(self.handle, fcntl.LOCK_EX)
+        except OSError:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        if self.handle is not None:
+            self.handle.close()
+        return False
+
+
+def _note_hook_capture(prompt: str, card_id) -> None:
+    """Leave the breadcrumb that this hook minted `prompt` as `card_id`, dropping
+    entries older than the window on the way. Best-effort: the card is already
+    saved, so a write error only risks the duplicate."""
+    path = _hook_captured_path()
+    now = time.time()
+    kept = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                if now - float(json.loads(line).get("ts", 0)) < UI_CAPTURE_WINDOW_SEC:
+                    kept.append(line)
+            except Exception:
+                continue
+    except OSError:
+        pass
+    kept.append(json.dumps({"ts": now, "card": str(card_id or ""),
+                            "sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest()}))
+    try:
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _thread_file_exists(slug: str) -> bool:
