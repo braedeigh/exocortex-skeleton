@@ -15,8 +15,12 @@
   each word lighting as it is said (showAnswer). House's and Spark's the
   same. When it's done, the words glide up into the latest-reply card at the
   top of the window, shrinking as they go (settleAnswer). While a reply is
-  being made, that card shows what the fairy is doing, step by step, as a
-  rolling line (drawSteps).
+  being made, and after, what the fairy did is shown as a
+  small rolling window of its steps, their outputs and an edit's lines in
+  red and green (workWindow): inside the entry, between the reply and her
+  words, in the little panel; big on the left of the whole screen, with the
+  conversation on the right (drawActivity). Each entry reads newest first,
+  the reply above her words, the same way the list does.
 
   Talking to a mode ("hi house", "hey Spark", picture.mode; MODE_WORDS
   says what each is called): the state line says so the whole time
@@ -234,15 +238,42 @@
   .keeper-now b { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
   .keeper-now p { margin: 0; font-size: 20px; line-height: 1.5; white-space: pre-wrap; }
   .keeper-now p.waiting { color: var(--secondary); }
-  /* What it's doing while she waits, rolling: the newest step at the
-     bottom, easing in; the ones before it fade back. */
-  .steps { list-style: none; margin: 12px 0 0; padding: 0; font-size: 16px; line-height: 1.5; color: var(--secondary); }
-  .steps li { opacity: 0.5; transition: opacity 400ms ease; }
-  .steps li:last-child { opacity: 1; }
-  .steps li.new { animation: roll-in 400ms ease; }
-  .steps li.going::after { content: " …"; }
+  /* What a fairy is doing (entry.steps): a small rolling window of its
+     steps, each with a dot (green done, red failed, breathing while it
+     runs), a peek at what came back, and an edit's lines out and in, red
+     and green. In an entry it sits between the reply and her words; on the
+     whole screen the newest one fills the left side instead (#activity). */
+  .work { margin: 10px 0; padding: 12px 14px; border-radius: 14px; background: var(--bg);
+          border: 1px solid var(--border); border-left: 4px solid var(--work, var(--accent)); }
+  .work h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+  .work ol { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+  .work li.step { background: none; padding: 4px 0 6px; margin: 0; border-radius: 0; animation: none; }
+  .work li.step.new { animation: roll-in 400ms ease; }
+  .step .words { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--text); }
+  .step .words::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%;
+                         background: var(--sent); }
+  .step.going .words::before { background: var(--thinking); animation: breathe 1400ms ease-in-out infinite; }
+  .step.error .words::before { background: var(--offline); }
+  .step pre { margin: 3px 0 0 17px; font: 13px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap;
+              overflow-wrap: anywhere; color: var(--secondary); }
+  .step pre.add { color: var(--text); background: color-mix(in srgb, var(--sent) 18%, transparent); border-radius: 4px; padding: 0 6px; }
+  .step pre.cut { color: var(--text); background: color-mix(in srgb, var(--offline) 16%, transparent); border-radius: 4px; padding: 0 6px; }
   @keyframes roll-in { from { opacity: 0; transform: translateY(8px); } }
-  body.small .steps { font-size: 14px; }
+  /* The whole screen: the conversation on the right, the newest work window
+     big on the left. */
+  #activity { display: none; }
+  @media (min-width: 1000px) {
+    body:not(.small).has-work #activity {
+      display: block; position: fixed; z-index: 1; top: 32px; bottom: 32px; left: 24px; width: calc(42vw - 48px);
+      overflow-y: auto; margin: 0;
+    }
+    body:not(.small).has-work #activity ol { max-height: none; }
+    body:not(.small).has-work #activity .step .words { font-size: 18px; }
+    body:not(.small).has-work main { margin-left: 42vw; }
+    body:not(.small).has-work #entries .work { display: none; }
+  }
+  body.small .work { padding: 8px 10px; }
+  body.small .step .words { font-size: 14px; }
 
   /* Finished entries, newest first. */
   h2 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 16px; letter-spacing: 0.02em; }
@@ -329,6 +360,8 @@
 </head>
 <body>
 <canvas id="wave" aria-hidden="true"></canvas>
+<!-- The whole screen's left side: what the fairy is doing (drawActivity). -->
+<aside class="work" id="activity" aria-live="polite"></aside>
 <main>
   <header>
     <div class="dot" id="dot"></div>
@@ -343,7 +376,6 @@
   <section class="card keeper-now" id="keeperNow" hidden>
     <b id="keeperWho">Keeper</b>
     <p id="keeperSaid"></p>
-    <ul class="steps" id="keeperSteps" hidden></ul>
   </section>
 
   <section class="stage empty" aria-hidden="true"><div class="track" id="track"></div></section>
@@ -772,6 +804,7 @@ function draw() {
   drawNotice();
   drawKeeper();
   drawEntries();
+  drawActivity();
   if (typeof drawNotices === "function") drawNotices();   // the waiting-sessions block at the end of the page
 }
 
@@ -824,26 +857,70 @@ function drawKeeper() {
   el("keeperWho").textContent = answeredBy(latest);
   el("keeperSaid").textContent = latest.reply || "Thinking…";
   el("keeperSaid").classList.toggle("waiting", !latest.reply);
-  drawSteps(latest.reply ? [] : latest.steps || []);
 }
 
-// The rolling line of what it is doing (entry.steps, from the reply poll:
-// routes/ear.py working_steps). Redrawn only when the steps change; a step
-// that wasn't there before eases in.
-function drawSteps(steps) {
-  const list = el("keeperSteps");
-  const signature = JSON.stringify(steps);
-  if (list.dataset.signature === signature) return;
-  const before = new Set(JSON.parse(list.dataset.signature || "[]").map((step) => step.words));
-  list.dataset.signature = signature;
-  list.hidden = !steps.length;
-  list.replaceChildren(...steps.map((step) => {
+// What a fairy is doing, or did, for an entry: its steps as the reply poll
+// gave them (routes/ear.py working_steps). The ear clears them when the
+// reply lands, so the page keeps the last ones it saw for each entry
+// (stepsSeen) and the window stays, saying what was done.
+const stepsSeen = new Map();     // entry number -> its last non-empty steps
+
+function stepsOf(entry) {
+  if (entry.steps && entry.steps.length) stepsSeen.set(entry.n, entry.steps);
+  return stepsSeen.get(entry.n) || [];
+}
+
+function workWindow(entry, shownBefore) {
+  const steps = stepsOf(entry);
+  if (!steps.length) return null;
+  const box = document.createElement("section");
+  box.className = "work";
+  if (MODE_WORDS[entry.kind]) box.style.setProperty("--work", `var(--${entry.kind})`);
+  const title = document.createElement("h3");
+  title.textContent = `${answeredBy(entry) === "The Keeper" ? "The Keeper" : answeredBy(entry)} ${entry.awaiting ? "is" : "was"} working`;
+  const list = document.createElement("ol");
+  for (const step of steps) {
     const item = document.createElement("li");
-    item.textContent = step.words;
-    item.classList.toggle("going", !step.done);
-    if (!before.has(step.words) && !reduceMotion.matches) item.classList.add("new");
-    return item;
-  }));
+    item.className = "step" + (step.error ? " error" : step.done ? "" : " going");
+    const key = `${entry.n}|${step.words}`;
+    if (shownBefore && !shownBefore.has(key) && !reduceMotion.matches) item.classList.add("new");
+    if (shownBefore) shownBefore.add(key);
+    const words = document.createElement("div");
+    words.className = "words";
+    words.textContent = step.words;
+    item.append(words);
+    for (const line of step.diff || []) {
+      const pre = document.createElement("pre");
+      pre.className = line.sign === "+" ? "add" : "cut";
+      pre.textContent = `${line.sign === "+" ? "+" : "−"} ${line.text}`;
+      item.append(pre);
+    }
+    if (!(step.diff || []).length && (step.output || []).length) {
+      const pre = document.createElement("pre");
+      pre.textContent = step.output.join("\n");
+      item.append(pre);
+    }
+    list.append(item);
+  }
+  box.append(title, list);
+  return box;
+}
+
+// The whole screen's left side: the newest entry with steps, big, rolling to
+// its newest step.
+const stepsOnScreen = new Set();
+function drawActivity() {
+  const newest = picture.entries.slice().reverse().find((entry) => stepsOf(entry).length);
+  document.body.classList.toggle("has-work", Boolean(newest));
+  const pane = el("activity");
+  const signature = newest ? JSON.stringify([newest.n, newest.awaiting, stepsOf(newest)]) : "";
+  if (pane.dataset.signature === signature) return;
+  pane.dataset.signature = signature;
+  const box = newest ? workWindow(newest, stepsOnScreen) : null;
+  pane.replaceChildren(...(box ? box.children : []));
+  if (box) pane.style.setProperty("--work", box.style.getPropertyValue("--work"));
+  const list = pane.querySelector("ol");
+  if (list) list.lastElementChild?.scrollIntoView({ block: "nearest", behavior: reduceMotion.matches ? "auto" : "smooth" });
 }
 
 function drawEntries() {
@@ -882,7 +959,14 @@ function drawEntries() {
     when.textContent = new Date(entry.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     where.append(mark, words, when);
     // Nothing said to a mode is in the journal, so there is nothing to delete.
-    if (MODE_WORDS[entry.kind]) { item.append(said, where); appendReply(item, entry); list.append(item); continue; }
+    // Newest first, so within an entry too the latest thing is on top: the
+    // reply, then what was done to make it, then her words.
+    // [prompt: "i'm wanting the spark outputs and my texts to it to be in
+    //  their chronological order. they're currently off."]
+    if (MODE_WORDS[entry.kind]) {
+      appendReply(item, entry); appendWork(item, entry); item.append(said, where);
+      list.append(item); continue;
+    }
     // Delete: asked for from here, done by the ear (it knows which journal
     // card this became). Pressed once it asks; pressed again it sends.
     const remove = document.createElement("button");
@@ -907,6 +991,8 @@ function drawEntries() {
       cancel.onclick = () => { confirming = null; draw(); };
       where.append(cancel);
     }
+    appendReply(item, entry);
+    appendWork(item, entry);
     item.append(said, where);
     if (entry.status === "deleting") item.classList.add("going");
     // Why a delete didn't happen — the server unreachable, or a card too old
@@ -917,12 +1003,18 @@ function drawEntries() {
       trouble.textContent = entry.trouble;
       item.append(trouble);
     }
-    appendReply(item, entry);
     list.append(item);
   }
 }
 
-// The answer under an entry in the list, labelled with who gave it.
+// The work window in an entry, when there were steps (workWindow).
+const stepsInList = new Set();
+function appendWork(item, entry) {
+  const box = workWindow(entry, stepsInList);
+  if (box) item.append(box);
+}
+
+// The answer in an entry in the list, labelled with who gave it.
 function appendReply(item, entry) {
   if (!entry.reply) return;
   const answer = document.createElement("p");
@@ -1202,7 +1294,7 @@ document.addEventListener("keydown", (event) => {
   .waiting-card .kind { display: block; font-size: 14px; color: var(--secondary); }
   .waiting-card .about { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; }
   .waiting-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .waiting-head span { font-size: 13px; color: var(--muted); }
+  .waiting-head span { font-size: 13px; color: var(--muted); flex: 1; }
   .waiting-head button { min-height: 40px; font-size: 13px; }
   @keyframes waiting-in { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .waiting-card { animation: none; } }
@@ -1211,13 +1303,16 @@ document.addEventListener("keydown", (event) => {
   body.small .waiting-card .about { display: none; }
 </style>
 <section id="notices" aria-live="polite" hidden>
-  <div class="waiting-head"><span id="noticesCount"></span><button class="quiet" id="noticesHide">Hide</button></div>
+  <div class="waiting-head"><span id="noticesCount"></span>
+    <button class="quiet" id="noticesQuiet" aria-pressed="false">Silence</button>
+    <button class="quiet" id="noticesHide">Hide</button></div>
   <div id="noticesList"></div>
 </section>
 <script>
 // What each kind of notice says, in the same words the ear reads out.
 const NOTICE_WORDS = {
   questions: "has questions for you",
+  plan: "has a plan waiting for your Go",
   sudo: "needs your sudo password",
   file: "wants you to edit a file",
   approval: "is waiting for you to approve a command",
@@ -1235,6 +1330,11 @@ function drawNotices() {
   section.hidden = false;
   document.getElementById("noticesCount").textContent =
     list.length === 1 ? "A session is waiting on you" : `${list.length} things are waiting on you`;
+  // Silence: no chime, read-out or pop-up for notices, even in Spark's hour
+  // (the only time they make a sound at all). "Any notices?" still reads them.
+  const quietButton = document.getElementById("noticesQuiet");
+  quietButton.textContent = picture.notices_quiet ? "Silenced" : "Silence";
+  quietButton.setAttribute("aria-pressed", picture.notices_quiet ? "true" : "false");
   const holder = document.getElementById("noticesList");
   // Redrawn only when the list changes, so a card never restarts its fade.
   const drawn = keys + "|" + list.map((n) => (n.heard ? 1 : 0)).join("");
@@ -1259,6 +1359,9 @@ function drawNotices() {
     return card;
   }));
 }
+document.getElementById("noticesQuiet").onclick = () => {
+  press(picture && picture.notices_quiet ? "notices-quiet-off" : "notices-quiet-on");
+};
 document.getElementById("noticesHide").onclick = () => {
   noticesHiddenOn = noticeKeys((picture && picture.notices) || []);
   drawNotices();

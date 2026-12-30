@@ -86,6 +86,16 @@ def test_helpers_and_closed_sessions_never_wait_on_her(quiet):
     assert _kinds() == [(C, "questions")]
 
 
+def test_a_plan_waiting_for_her_go_is_a_notice_until_she_says_go(quiet):
+    _seed(A, spinoff_stage="plan")
+    observatory.mark_plan_ready(A, "Build the pond in two phases.")
+    [notice] = notices.waiting()
+    assert (notice["kind"], notice["about"]) == ("plan", "Build the pond in two phases.")
+    with store.mutate("bot_chats/index", {}) as index:
+        index[A].pop("plan_ready")
+    assert notices.waiting() == []
+
+
 def test_two_sessions_asking_for_the_same_sudo_are_two_notices(quiet):
     _seed(A)
     _seed(B)

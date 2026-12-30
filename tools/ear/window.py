@@ -40,6 +40,7 @@ Four doors, all refused without the key in the address:
                     pause, resume       stop and start recording
                     aloud-on, aloud-off read replies out loud, or don't
                     open-notice {key, url}  open a waiting session in her browser
+                    notices-quiet-on, -off  the notices' Silence switch
                     The ear gets (action, body) and does it on its own loop.
 
 Prompt that produced this (technical part): "a UI specifically for this ...
@@ -60,7 +61,7 @@ from urllib.parse import parse_qs, urlparse
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window.html"
 ACTIONS = ("send", "edit", "hold", "pause", "resume", "aloud-on", "aloud-off", "delete",
-           "open-window", "open-notice")
+           "open-window", "open-notice", "notices-quiet-on", "notices-quiet-off")
 BODY_LIMIT = 64 * 1024      # an entry is words, not a file
 ENTRIES_SHOWN = 40          # the page is today's talk, not the archive
 KEEPALIVE_SECONDS = 15.0    # a comment line this often keeps an idle stream open
@@ -136,6 +137,9 @@ class Window:
             # server's notice {key, conv, title, kind, about, url} marked
             # `heard` once she has heard or clicked it.
             "notices": [],
+            # Whether a new notice may pop the window and chime now (Spark's
+            # hour, Silence off), and whether the Silence switch is on.
+            "notices_sounding": False, "notices_quiet": False,
         }
         self._server = self._bind(port)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
@@ -210,9 +214,11 @@ class Window:
         going to the journal."""
         self._change(lambda picture: picture.update(mode=mode))
 
-    def set_notices(self, notices: list):
-        """The sessions waiting on her, as the ear has them now."""
-        self._change(lambda picture: picture.update(notices=list(notices)))
+    def set_notices(self, notices: list, sounding: bool = False, quiet: bool = False):
+        """The sessions waiting on her, as the ear has them now, and whether
+        they may pop the window (`sounding`) or are silenced by hand."""
+        self._change(lambda picture: picture.update(notices=list(notices), notices_sounding=sounding,
+                                                    notices_quiet=quiet))
 
     def set_aloud(self, aloud: bool):
         """The 'Read replies aloud' switch, as the ear has it now."""

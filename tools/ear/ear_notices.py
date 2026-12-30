@@ -14,10 +14,15 @@ the tests can drive it with a clock of their own:
                   sudo password." Sessions by title, never by id; at most
                   READ_AT_MOST, then "and N more"
   Bell            the heard set (kept in notices_heard.json, so a restart
-                  doesn't chime about what she already heard), the chime
-                  every CHIME_EVERY seconds while anything is unheard, and
-                  whether a read-out is owed: a chime went unanswered and
-                  she has spoken since
+                  doesn't chime about what she already heard; the very first
+                  list counts as heard, so the ear starts quiet), the chime
+                  every CHIME_EVERY seconds while anything it may sound for
+                  is unheard, and whether a read-out is owed: a chime went
+                  unanswered and she has spoken since
+  sounds_for(n)   which notices may make a sound at all: only Coding-room
+                  ones, and only during Spark's hour (ear.py decides the
+                  hour and the Silence switch). Every other notice is a
+                  quiet card on the page, and "any notices?" reads them all.
 
 Pure Python, safe on 3.9. tests/test_ear.py covers it.
 
@@ -38,6 +43,7 @@ READ_AT_MOST = 5          # sessions read out by name; the rest are counted
 # What each kind of notice says about its session, in words.
 KIND_WORDS = {
     "questions": "has questions for you",
+    "plan": "has a plan waiting for your Go",
     "sudo": "needs your sudo password",
     "file": "wants you to edit a file",
     "approval": "is waiting for you to approve a command",
@@ -57,6 +63,16 @@ ASKS = re.compile(
     re.IGNORECASE)
 
 _NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten")
+
+
+# The room whose notices may sound during Spark's hour. Prompt: "maybe just
+# when spark is activated, the spark ones can be notified within the hour
+# time frame and persist for that time".
+SOUNDING_ROOM = "coding"
+
+
+def sounds_for(notice: dict) -> bool:
+    return notice.get("room") == SOUNDING_ROOM
 
 
 def asks_for_notices(text: str) -> bool:
@@ -111,6 +127,9 @@ class Bell:
         self.unanswered = False       # a chime played and nothing has been read since
         self.spoke_since = False      # she has spoken since that chime
         self.current: list = []
+        # No heard file yet: this is the ear's first list, and everything in
+        # it counts as heard. Prompt: "start quiet".
+        self._first = path is not None and not path.exists()
         if path is not None:
             try:
                 self.heard = set(json.loads(path.read_text()))
@@ -124,6 +143,11 @@ class Bell:
         before = {n.get("key") for n in self.current}
         self.current = list(notices or [])
         keys = {n.get("key") for n in self.current}
+        if self._first:
+            self._first = False
+            self.heard = set(keys)
+            self._save()
+            return []
         if self.heard - keys:
             self.heard &= keys
             self._save()
@@ -132,8 +156,9 @@ class Bell:
             self.last_chime = None
         return [n for n in self.current if n.get("key") not in before and n.get("key") not in self.heard]
 
-    def unheard(self) -> list:
-        return [n for n in self.current if n.get("key") not in self.heard]
+    def unheard(self, only=None) -> list:
+        """What she hasn't heard; with `only`, just the notices it passes."""
+        return [n for n in self.current if n.get("key") not in self.heard and (only is None or only(n))]
 
     def marked(self) -> list:
         """The list with each notice marked `heard`, for the page."""
@@ -150,10 +175,11 @@ class Bell:
         if self.unanswered:
             self.spoke_since = True
 
-    def chime_due(self, now: float) -> bool:
-        """A chime is due: something is unheard, and none has played in the
-        last `every` seconds (the first plays as soon as there is one)."""
-        if not self.unheard():
+    def chime_due(self, now: float, only=None) -> bool:
+        """A chime is due: something (that `only` passes) is unheard, and
+        none has played in the last `every` seconds (the first plays as soon
+        as there is one)."""
+        if not self.unheard(only):
             return False
         return self.last_chime is None or now - self.last_chime >= self.every
 
@@ -161,10 +187,10 @@ class Bell:
         self.last_chime = now
         self.unanswered = True
 
-    def read_due(self) -> bool:
+    def read_due(self, only=None) -> bool:
         """A chime went unanswered and she has spoken since: read them the
         next time the ear is back to listening."""
-        return self.unanswered and self.spoke_since and bool(self.unheard())
+        return self.unanswered and self.spoke_since and bool(self.unheard(only))
 
     def _save(self):
         if self.path is None:

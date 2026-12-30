@@ -282,8 +282,8 @@ def _waiting_section(index, room=ROOM):
         out.append("")
     if not waiting:
         out.append("(nobody is waiting on her)")
-    # The other ways a session waits on her — a sudo password, a file to
-    # edit, a command to approve — from the same list the ear reads out
+    # The other ways a session waits on her — a plan for her Go, a sudo
+    # password, a file to edit, a command to approve — from the same list the ear reads out
     # (notices.py). She answers these on their cards, not through Spark, so
     # they are one line each: enough to tell her they are there. A failure
     # costs only these lines.
@@ -294,8 +294,9 @@ def _waiting_section(index, room=ROOM):
     except Exception:
         others = []
     if others:
-        out += ["", "## Also waiting on her, answered on their own cards (her roster, or the ear's"
-                " pop-up) rather than through you:"]
+        out += ["", "## Also waiting on her. A plan waits for her Go, which you may pass on when"
+                " she says it; the rest she answers on their own cards (her roster, or the ear's"
+                " pop-up), not through you:"]
         out += [f"- {n['title']} ({n['conv']}) {KIND_WORDS.get(n['kind'], n['kind'])}"
                 + (f": {_snippet(n['about'])}" if n["about"] else "") for n in others]
     return "\n".join(out).rstrip("\n") + "\n"
@@ -304,6 +305,7 @@ def _waiting_section(index, room=ROOM):
 # What each of those other waits is, in words (the ear's ear_notices.py says
 # the same).
 KIND_WORDS = {
+    "plan": "has a plan waiting for her Go",
     "sudo": "needs her sudo password",
     "file": "wants her to edit a file",
     "approval": "is waiting for her to approve a command",

@@ -1,11 +1,12 @@
 """notices.py — everything that is waiting on the owner right now, in one list.
 
-What this is, in plain English: sessions stop and wait for her in four ways.
-They ask her questions (scripts/request_input.py), ask for her sudo password
+What this is, in plain English: sessions stop and wait for her in five ways.
+They ask her questions (scripts/request_input.py), post a plan and wait for
+her Go (scripts/plan_ready.py), ask for her sudo password
 (sudo_requests.py), ask her to type something into a file (file_edits.py), or
 are blocked on a command she has to approve (the ask gate,
 tools/act_ask_gate.py). Each of those is already stored state. `waiting()`
-reads all four and returns one line per session per thing, oldest first, so
+reads all five and returns one line per session per thing, oldest first, so
 the ear in her room can pop up, chime and read them out, and Spark can see
 them too.
 
@@ -17,7 +18,7 @@ Each notice is {key, conv, title, room, kind, about, since, url}:
          new request), so the ear can tell a notice she's already heard from
          a fresh one. Questions carry no stamp of their own, so their key is
          a short hash of the questions.
-  kind   "questions" | "sudo" | "file" | "approval"
+  kind   "questions" | "plan" | "sudo" | "file" | "approval"
   url    where clicking it takes her: the session's chat beside its terrain
          (frontend route /observatory/ask).
 
@@ -38,7 +39,7 @@ import hashlib
 import lanes
 import store
 
-KINDS = ("questions", "sudo", "file", "approval")
+KINDS = ("questions", "plan", "sudo", "file", "approval")
 # How long an about line may be: one spoken sentence, one card line.
 ABOUT_CHARS = 200
 
@@ -91,6 +92,11 @@ def waiting(index=None):
             about = entry.get("awaiting_about") or questions[0]
             add(conv_id, "questions", about, entry.get("last_at"),
                 _stamp(entry.get("awaiting_about") or "", *questions))
+        # A plan waiting for her Go (the purple card): keyed on when it was
+        # marked, so a plan marked again is new.
+        plan = entry.get("plan_ready")
+        if isinstance(plan, dict) and plan.get("summary"):
+            add(conv_id, "plan", plan["summary"], plan.get("at"), _stamp(plan.get("at"), plan["summary"]))
         try:
             pending = observatory._pending_approval(conv_id)
         except Exception:

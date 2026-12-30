@@ -928,6 +928,8 @@ class Ear:
         # poll thread fetched (taken up by the loop), and what she has heard.
         self.bell = ear_notices.Bell(home / "notices_heard.json")
         self._fresh_notices = None
+        self.notices_quiet_flag = home / "notices_quiet"   # exists = the page's Silence switch is on
+        self._notices_sounding = False   # what the page was last told about notices_sound
 
     # --- state the loop asks about ---------------------------------------
 
@@ -1067,14 +1069,27 @@ class Ear:
         return (self.light.state in idle_lights and not self.draft.pending and not self._mode_open
                 and not self.awaiting and not self.is_speaking() and not self.cue_playing(now))
 
+    def notices_sound(self) -> bool:
+        """Whether notices may make a sound now: only during Spark's hour
+        (the ear is in Spark's mode), and not with the page's Silence switch
+        on. The rest of the time they are quiet cards on the page."""
+        return (self.mode is not None and self.mode.kind == "spark"
+                and not self.notices_quiet_flag.exists())
+
     def mind_notices(self, now: float):
         """Every frame (the loop calls it after maybe_chime): take up a
-        fresh list, then chime about what she hasn't heard, at most every
-        ear_notices.CHIME_EVERY seconds, or — once a chime has gone
-        unanswered and she has spoken since — read them out as the ear goes
-        back to listening. Neither plays while anything else is going on,
-        and the chime keeps to the Read-aloud switch (cues_allowed)."""
+        fresh list, then — only during Spark's hour, and only for Coding
+        notices (notices_sound, ear_notices.sounds_for) — chime about what
+        she hasn't heard, at most every ear_notices.CHIME_EVERY seconds, or,
+        once a chime has gone unanswered and she has spoken since, read them
+        out as the ear goes quiet again. Neither plays while anything else
+        is going on, and the chime keeps to the Read-aloud switch
+        (cues_allowed)."""
         fresh, self._fresh_notices = self._fresh_notices, None
+        sounding = self.notices_sound()
+        if sounding != self._notices_sounding:      # Spark's hour began or ended, or Silence was pressed
+            self._notices_sounding = sounding
+            self._show_notices()
         if fresh is not None:
             arrived = self.bell.update(fresh)
             if arrived:
@@ -1084,22 +1099,24 @@ class Ear:
         if self.light.state == "hearing":
             self.bell.she_spoke()
             return
-        if not self._quiet_for_notices(now):
+        if not self.notices_sound() or not self._quiet_for_notices(now):
             return
-        if self.bell.read_due():
-            self.read_notices()
-        elif self.bell.chime_due(now) and self.cues_allowed():
+        only = ear_notices.sounds_for
+        if self.bell.read_due(only):
+            self.read_notices(only=only)
+        elif self.bell.chime_due(now, only) and self.cues_allowed():
             self._cue("waiting")
             self.bell.chimed(now)
 
-    def read_notices(self, asked: bool = False):
-        """Read out who is waiting on her, in Spark's voice, and mark it all
-        heard. `asked`: she asked in so many words, so an empty list is
-        said too ("Nothing is waiting")."""
-        waiting = self.bell.unheard() if not asked else self.bell.current
+    def read_notices(self, asked: bool = False, only=None):
+        """Read out who is waiting on her, in Spark's voice, and mark what
+        was read heard. `asked`: she asked in so many words, so everything
+        is read, and an empty list is said too ("Nothing is waiting");
+        unasked, only what she hasn't heard that `only` passes."""
+        waiting = self.bell.current if asked else self.bell.unheard(only)
         if not waiting and not asked:
             return
-        self.bell.mark_heard()
+        self.bell.mark_heard(None if asked else [n.get("key") for n in waiting])
         self._show_notices()
         print(f"[{_clock()}] notices: reading {len(waiting)}", flush=True)
         # Off the loop, like a reply (await_reply's thread): making the voice
@@ -1151,7 +1168,8 @@ class Ear:
 
     def _show_notices(self):
         if self.window is not None:
-            self.window.set_notices(self.bell.marked())
+            self.window.set_notices(self.bell.marked(), sounding=self.notices_sound(),
+                                    quiet=self.notices_quiet_flag.exists())
 
     def idle_state(self) -> str:
         # What the light shows between utterances. The loop sets this on every
@@ -1915,6 +1933,12 @@ class Ear:
                 self.window.ask_to_open()
             elif action == "open-notice":
                 self.open_notice(payload)
+            elif action == "notices-quiet-on":
+                self.notices_quiet_flag.touch()
+                self._show_notices()
+            elif action == "notices-quiet-off":
+                self.notices_quiet_flag.unlink(missing_ok=True)
+                self._show_notices()
             elif action == "delete":
                 # Off the loop: it is a request to the server, and the loop
                 # must not stop listening while it waits for an answer.

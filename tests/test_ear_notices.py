@@ -8,8 +8,9 @@ plays when something new waits, then no more than every five minutes, never
 over her, and never with the Read-aloud switch off; a chime she doesn't
 answer is read out once she has spoken and the ear is back to listening;
 what she has heard stays heard across a restart, and something new asked by
-the same session is unheard again; a new notice pops the window; clicking
-one opens its session in her browser.
+the same session is unheard again; sound and pop-ups only in Spark's hour,
+for Coding notices, and never with Silence on; clicking
+one opens its session in her browser. The ear starts quiet: the first list is heard.
 """
 import time
 
@@ -17,13 +18,13 @@ import pytest
 
 from test_ear import ear  # noqa: F401  (the ear fixture, with fake sounds and sender)
 from tools.ear import ear as ear_tool
-from tools.ear import ear_notices
+from tools.ear import ear_notices, modes
 from tools.ear import popup as ear_popup
 
 
-def _notice(conv, kind="questions", title=None, key=None, about="about it"):
+def _notice(conv, kind="questions", title=None, key=None, about="about it", room="coding"):
     return {"key": key or f"{conv}|{kind}|1", "conv": conv, "title": title or f"Session {conv}",
-            "kind": kind, "about": about, "url": f"/observatory/ask?conv={conv}"}
+            "kind": kind, "about": about, "room": room, "url": f"/observatory/ask?conv={conv}"}
 
 
 @pytest.mark.parametrize("said", [
@@ -57,7 +58,9 @@ def test_the_read_out_names_sessions_by_title_joins_their_asks_and_stops_at_five
 
 def test_the_bell_chimes_on_something_new_then_every_five_minutes_until_heard(tmp_path):
     bell = ear_notices.Bell(tmp_path / "heard.json")
-    assert bell.update([_notice("a")]) == [_notice("a")]
+    # The first list ever counts as heard: the ear starts quiet.
+    assert bell.update([_notice("old")]) == [] and not bell.chime_due(0.0)
+    assert bell.update([_notice("old"), _notice("a")]) == [_notice("a")]
     assert bell.chime_due(0.0)
     bell.chimed(0.0)
     assert not bell.chime_due(299.0) and bell.chime_due(300.0)
@@ -96,6 +99,8 @@ def test_the_ear_chimes_reads_after_she_speaks_and_answers_when_asked(ear, spoke
 
     def waiting_chimes():
         return ear.player.cues.count("waiting")
+    ear.bell.update([])             # the ear's first list, heard as it starts
+    ear.mode = modes.SPARK          # notices only make a sound in Spark's hour
     ear.light.set("listening")
     ear._fresh_notices = [_notice("a", title="Lights fix", kind="sudo")]
     # Not over her: while she talks it waits.
@@ -118,16 +123,32 @@ def test_the_ear_chimes_reads_after_she_speaks_and_answers_when_asked(ear, spoke
     assert waiting_chimes() == 1, "heard: no more chimes"
 
 
-def test_the_chime_keeps_to_the_read_aloud_switch(ear):  # noqa: F811
-    ear.quiet_flag.touch()
+def test_notices_sound_only_in_sparks_hour_for_coding_and_never_when_silenced(ear):  # noqa: F811
+    base = time.monotonic() + 5
+    ear.bell.update([])
     ear.light.set("listening")
-    ear._fresh_notices = [_notice("a")]
-    ear.mind_notices(0.0)
+    ear._fresh_notices = [_notice("a"), _notice("b", room="personal")]
+    ear.mind_notices(base)
+    assert ear.player.cues.count("waiting") == 0, "journaling: a quiet card"
+    ear.mode = modes.SPARK
+    ear.notices_quiet_flag.touch()            # the page's Silence switch
+    ear.mind_notices(base + 1)
     assert ear.player.cues.count("waiting") == 0
+    ear.notices_quiet_flag.unlink()
+    ear.quiet_flag.touch()                    # Read replies aloud: off
+    ear.mind_notices(base + 2)
+    assert ear.player.cues.count("waiting") == 0
+    ear.quiet_flag.unlink()
+    ear.mind_notices(base + 3)
+    assert ear.player.cues.count("waiting") == 1
+    # Only the Coding one counts toward a chime.
+    ear.bell.mark_heard(["a|questions|1"])
+    assert ear.bell.chime_due(base + 1000, ear_notices.sounds_for) is False
 
 
 def test_asking_reads_them_in_any_mode_and_journals_nothing(ear, spoken):  # noqa: F811
-    ear.bell.update([_notice("a", title="Pond")])
+    ear.bell.update([])
+    ear.bell.update([_notice("a", title="Pond", room="personal")])
     ear.handle_utterance("Any notices?", now=0.0)
     assert spoken() == [("One session wants you. Pond has questions for you.", "spark")]
     assert ear.sender.sent == [] and not ear.draft.pending
@@ -142,6 +163,7 @@ def test_clicking_a_notice_opens_its_session_in_her_browser(ear, monkeypatch):  
     opened = []
     monkeypatch.setattr(ear_tool.webbrowser, "open_new", opened.append)
     notice = _notice("2026-12-30.100000")
+    ear.bell.update([])
     ear.bell.update([notice])
     ear.actions.put(("open-notice", {"key": notice["key"], "url": notice["url"]}))
     ear.do_actions(0.0, ear.home / "paused")
@@ -153,9 +175,13 @@ def test_clicking_a_notice_opens_its_session_in_her_browser(ear, monkeypatch):  
     assert len(opened) == 1
 
 
-def test_a_new_notice_pops_the_window_and_a_heard_one_does_not():
+def test_a_new_notice_pops_the_window_in_sparks_hour_and_a_heard_one_does_not():
     popper = ear_popup.Popper(idle=lambda: 999.0)
-    quiet = {"state": "listening", "draft": {}, "entries": [], "notices": []}
+    journaling = {"state": "listening", "draft": {}, "entries": [], "notices": []}
+    assert popper.feed(journaling, now=0.0) is None
+    assert popper.feed({**journaling, "notices": [_notice("z")]}, now=0.5) is None, "a quiet card"
+    popper = ear_popup.Popper(idle=lambda: 999.0)
+    quiet = {**journaling, "notices_sounding": True}
     assert popper.feed(quiet, now=0.0) is None
     assert popper.feed({**quiet, "notices": [{**_notice("a"), "heard": True}]}, now=1.0) is None
     assert popper.feed({**quiet, "notices": [{**_notice("a"), "heard": True}, _notice("b")]}, now=2.0) == "show"
