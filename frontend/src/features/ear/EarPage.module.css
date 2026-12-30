@@ -1,0 +1,253 @@
+/* The phone's ear: who you're talking to across the top, one big round
+   button in the middle, what was sent below. Built for a thumb: every
+   target is 40px or more, no text under 12px. */
+.page {
+  flex: 1;
+  overflow-y: auto;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) calc(96px + var(--safe-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-4);
+}
+
+/* Who the words go to: Journal, then each mode. */
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.chip {
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.chipOn {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+
+/* The button, with a ring behind it that swells with her voice. */
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: min(72vw, 300px);
+  margin: var(--space-3) 0;
+}
+
+.ring {
+  position: absolute;
+  width: min(64vw, 260px);
+  height: min(64vw, 260px);
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  transition: transform 0.08s linear, opacity 0.2s;
+}
+
+.ringOn {
+  opacity: 0.22;
+}
+
+.talk {
+  position: relative;
+  width: min(60vw, 240px);
+  height: min(60vw, 240px);
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--card-bg);
+  color: var(--text);
+  box-shadow: var(--shadow-card);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  /* A long press must not select text, open a menu or scroll the page. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.talkOn {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.talkTo {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.line {
+  min-height: 24px;
+  text-align: center;
+  font-size: var(--font-size-base);
+  color: var(--text-secondary);
+}
+
+.problem {
+  color: var(--red);
+  font-size: var(--font-size-sm);
+  margin-top: var(--space-2);
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+/* The entry being spoken while always on, with its own Send. */
+.gathering {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3) var(--space-4);
+}
+
+.gatheringHead {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.gatheringText {
+  margin: var(--space-2) 0;
+  color: var(--text);
+  font-size: var(--font-size-base);
+}
+
+.sendNow {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  border: none;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+  font-size: var(--font-size-base);
+}
+
+/* How to talk, and whether replies are read out. */
+.switches {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.segmented {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.segment {
+  min-height: 42px;
+  padding: 0 var(--space-4);
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-base);
+}
+
+.segmentOn {
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  font-size: var(--font-size-base);
+  color: var(--text);
+}
+
+.toggle input {
+  width: 22px;
+  height: 22px;
+}
+
+/* What was sent and what came back, newest first. */
+.entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.entry {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3) var(--space-4);
+}
+
+.entryOff {
+  opacity: 0.6;
+}
+
+.entryHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.entryKind {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.entryStatus {
+  flex: 1;
+}
+
+.remove {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.entryText {
+  margin: var(--space-2) 0 0;
+  color: var(--text);
+  font-size: var(--font-size-base);
+}
+
+.entryReply {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--accent);
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+}

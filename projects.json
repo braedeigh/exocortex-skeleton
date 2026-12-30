@@ -75,6 +75,7 @@
       "name": "Journal",
       "what": "The Keeper and the journal: capture of every turn as cards, the day view, threads, people and the wiki built over them, search, photos and recordings. Plus media and the ideas page.",
       "modules": [
+        "ear_hearing.py",
         "cardstore.py",
         "journalcards.py",
         "cardsearch.py",
@@ -101,6 +102,7 @@
         "media.py",
         "ideas.py",
         "ear.py",
+        "ear_phone.py",
         "notebooks.py"
       ],
       "frontend": [
@@ -113,7 +115,8 @@
         "personality",
         "media",
         "ideas",
-        "notebooks"
+        "notebooks",
+        "ear"
       ],
       "tools": [
         "stream",
@@ -122,6 +125,7 @@
         "ear"
       ],
       "scripts": [
+        "hearing_server.py",
         "update_cards.py",
         "journal_db_migrate.py",
         "context_loads.py",

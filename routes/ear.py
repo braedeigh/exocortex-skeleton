@@ -17,6 +17,11 @@ Four doors:
   GET  /api/ear/setup   (logged in) the url and secret to paste into the
                         listener — so setup is "open this page, copy two lines".
 
+The bodies of the heard, reply and delete doors are plain functions —
+receive(), reply(), delete() — so the phone's ear (routes/ear_phone.py),
+which is behind the normal login instead of the secret, sends its entries
+down exactly the same road.
+
 Every card is tagged `voice` (how it came in) and `via:<device>` (which
 machine heard it) — the journal shows those two as a source chip, so a spoken
 card reads differently from a typed one. A "hey exo …" command is also tagged
@@ -395,6 +400,35 @@ def reply(data: dict, device) -> tuple:
     return {"done": True, "reply": words}, 200
 
 
+def delete(data: dict) -> tuple:
+    """Take a spoken entry — {card} — back out of the journal, the Keeper's
+    answer to it along with it: left behind it would be a reply hanging
+    under nothing."""
+    card = str(data.get("card") or "").strip()
+    if not card:
+        return {"error": "card required"}, 400
+    try:
+        entry = stream.read_card(card)
+    except Exception:
+        # Already gone is the outcome she asked for, so it isn't an error.
+        return {"ok": True, "gone": True}, 200
+    # Only ever a card the ear itself made. The room ear's secret is the
+    # listening machine's, not the owner's, so this must not become a way
+    # to delete anything else in the journal.
+    if "voice" not in (entry.tags or []):
+        return {"error": "not an entry from the ear"}, 403
+    answers = [c.id for c in stream.load_day_cards(entry.ts[:10])
+               if c.reply_to == card and c.id != card]
+    try:
+        for answer in answers:
+            stream.delete_card(answer, by="ear")
+        stream.delete_card(card, by="ear")
+    except stream.StreamError as exc:
+        # A card older than a day is locked and cannot be taken back.
+        return {"error": str(exc)}, 409
+    return {"ok": True, "deleted": [card] + answers}, 200
+
+
 def register(app):
 
     @app.route("/api/ear/heard", methods=["POST"])
@@ -420,34 +454,12 @@ def register(app):
     @app.route("/api/ear/delete", methods=["POST"])
     def ear_delete():
         # Take an entry back out of the journal, asked for from the listening
-        # page's own list. Same secret as the heard door. The Keeper's answer
-        # goes with it: left behind it would be a reply hanging under nothing.
+        # page's own list. Same secret as the heard door.
         data = request.get_json(silent=True) or {}
         if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
             return jsonify({"error": "forbidden"}), 403
-        card = str(data.get("card") or "").strip()
-        if not card:
-            return jsonify({"error": "card required"}), 400
-        try:
-            entry = stream.read_card(card)
-        except Exception:
-            # Already gone is the outcome she asked for, so it isn't an error.
-            return jsonify({"ok": True, "gone": True})
-        # Only ever a card the ear itself made. The secret is the listening
-        # machine's, not the owner's, so this door must not become a way to
-        # delete anything else in the journal.
-        if "voice" not in (entry.tags or []):
-            return jsonify({"error": "not an entry from the ear"}), 403
-        answers = [c.id for c in stream.load_day_cards(entry.ts[:10])
-                   if c.reply_to == card and c.id != card]
-        try:
-            for answer in answers:
-                stream.delete_card(answer, by="ear")
-            stream.delete_card(card, by="ear")
-        except stream.StreamError as exc:
-            # A card older than a day is locked and cannot be taken back.
-            return jsonify({"error": str(exc)}), 409
-        return jsonify({"ok": True, "deleted": [card] + answers})
+        answer, status = delete(data)
+        return jsonify(answer), status
 
     @app.route("/api/ear/setup")
     def ear_setup():

@@ -476,3 +476,14 @@ MENTION_MEANING_SECONDS = float(os.environ.get("EXOCORTEX_MENTION_MEANING_SECOND
 MEANING_MODEL = os.environ.get("EXOCORTEX_MEANING_MODEL", "all-MiniLM-L6-v2")
 MEANING_MODEL_DIR = os.environ.get(
     "EXOCORTEX_MEANING_MODEL_DIR", os.path.expanduser("~/.cache/exocortex-models"))
+
+# The ear on her phone (routes/ear_phone.py) sends sound, not words, so this
+# machine does the hearing: ear_hearing.py starts scripts/hearing_server.py
+# the first time it's needed, on 127.0.0.1 only, and it stops itself after
+# EAR_HEARING_IDLE_HOURS with nothing to hear. The model is Parakeet (the
+# same one the room's listener uses), run on the processor through onnx; it
+# downloads once (about 650 MB) into the Hugging Face cache.
+# Prompt: "talk into the ear just from a button on my phone"
+EAR_HEARING_PORT = int(os.environ.get("EXOCORTEX_EAR_HEARING_PORT", "8768"))
+EAR_HEARING_MODEL = os.environ.get("EXOCORTEX_EAR_HEARING_MODEL", "nemo-parakeet-tdt-0.6b-v2")
+EAR_HEARING_IDLE_HOURS = float(os.environ.get("EXOCORTEX_EAR_HEARING_IDLE_HOURS", "2"))

@@ -98,6 +98,8 @@ export const VIEW_META = [
   { key: 'research', label: 'Research', icon: '🔎', to: '/research/claims' },
   // The home's lights, the LIFX app's adjuster for each bulb (features/home).
   { key: 'home', label: 'Lights', icon: '🏠', to: '/home' },
+  // The ear on her phone: hold to talk, or always on (features/ear).
+  { key: 'ear', label: 'Ear', icon: '👂', to: '/ear' },
   { key: 'settings', label: 'Settings', icon: '⚙️', to: '/settings' },
   { key: 'files', label: 'Files', icon: '🗂️', to: '/files' },
   // Notes, Build and Recordings are set down in shed/unvisited-2026-10-10.

@@ -197,6 +197,8 @@ def register(app):
     @app.route("/housing")
     # The home's lights (features/home, routes/home.py).
     @app.route("/home")
+    # The ear on her phone (features/ear, routes/ear_phone.py).
+    @app.route("/ear")
     @app.route("/people")
     @app.route("/travel")
     # Native standalone pages (ported from their Flask templates):

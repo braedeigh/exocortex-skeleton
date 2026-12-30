@@ -112,6 +112,8 @@ export const ALL_SECTIONS: Section[] = [
   { id: 'inventory', label: 'Inventory', icon: '📦', home: '/inventory', claims: ['/inventory'] },
   // The home's lights (features/home): one card per bulb, plus Both.
   { id: 'home', label: 'Lights', icon: '🏠', home: '/home', claims: ['/home'] },
+  // The ear on her phone (features/ear).
+  { id: 'ear', label: 'Ear', icon: '👂', home: '/ear', claims: ['/ear'] },
   { id: 'automations', label: 'Automations', icon: '⏰', home: '/automations', claims: ['/automations'] },
   // Ask, the plain claude.ai-style chat (features/ask) — its own app too.
   { id: 'ask', label: 'Ask', icon: '💬', home: '/ask', claims: ['/ask'] },
