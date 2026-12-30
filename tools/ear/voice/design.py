@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Design the Keeper's voice, once: make a few voices from its description,
+listen, and keep the one that sounds right.
+
+Run it from tools/ear with the voice's own python:
+
+    voice/venv/bin/python3 voice/design.py
+
+The description and the sample sentence are in voices.json (under "keeper");
+`--description "…"` tries different words without editing the file. Each
+round makes four candidates of the sample sentence with the VoiceDesign
+model and plays each one with macOS `afplay`. Then it asks: a number keeps
+that one, p plays them again, r makes four more, q stops without keeping
+anything.
+
+The one kept is written to ~/.local/share/exo-ear/voice/:
+
+  keeper.wav    the clip; every reply is cloned from it (serve.py), which is
+                what keeps the voice the same from one day to the next
+  keeper.json   what it says (the clone needs the exact words), the
+                description, the model, and when it was made
+
+Doing this again replaces both. The design model is big (1.7B): on a Mac
+with 8 GB of memory, next to the ear's Whisper, it may not fit, so it says
+so first and suggests pausing the ear (`ear.py --uninstall`, then
+`ear.py --install` after). It touches engine.py, voices.json, ../sounds.py.
+
+Prompt that produced this (technical part): "How do I design one for you?";
+"Design from scratch as your voice" — designed from a description, not
+cloned from a person.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import sounds  # noqa: E402
+
+CANDIDATES = 4
+
+
+def voice_home() -> pathlib.Path:
+    path = pathlib.Path(os.environ.get("EXO_EAR_HOME") or "~/.local/share/exo-ear").expanduser() / "voice"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def parse_choice(answer: str, count: int = CANDIDATES):
+    """What she typed at the prompt: a candidate's number (1-based, as an
+    int), "again" (r), "replay" (p), "quit" (q), or None for anything else."""
+    answer = (answer or "").strip().lower()
+    if answer.isdigit() and 1 <= int(answer) <= count:
+        return int(answer)
+    return {"r": "again", "p": "replay", "q": "quit"}.get(answer[:1] if answer else "")
+
+
+def memory_advice(memory_bytes, ear_running: bool):
+    """A warning to show before loading the design model, or None. The 1.7B
+    design model wants several GB; with 8 GB or less and the ear (Whisper)
+    running beside it, the Mac may grind or the model fail to load."""
+    if not memory_bytes or memory_bytes > 8 * 2**30 or not ear_running:
+        return None
+    return ("This Mac has 8 GB of memory or less and the ear is running. The design model may not "
+            "fit beside it. To stop the ear for now: ./venv/bin/python3 ear.py --uninstall "
+            "(and ./venv/bin/python3 ear.py --install afterwards).")
+
+
+def keeper_record(sample: str, description: str, model: str, language: str, when: datetime) -> dict:
+    """keeper.json: everything needed to clone from keeper.wav later."""
+    return {"sample": sample, "description": description, "model": model,
+            "language": language, "made_at": when.isoformat(timespec="seconds")}
+
+
+def ear_is_running(home: pathlib.Path) -> bool:
+    try:
+        pid = int((home.parent / "ear.pid").read_text().strip())
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def memory_bytes():
+    try:
+        out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout.strip()
+        return int(out)
+    except (OSError, ValueError):
+        return None
+
+
+def play(path: pathlib.Path):
+    if shutil.which("afplay"):
+        subprocess.run(["afplay", str(path)])
+    else:
+        print(f"  (no afplay here; the clip is at {path})")
+
+
+def main(argv=None):
+    keeper = json.loads((HERE / "voices.json").read_text())["keeper"]
+    parser = argparse.ArgumentParser(description="Design the Keeper's voice and keep the one you like.")
+    parser.add_argument("--description", default=keeper["description"], help="the voice, in words")
+    parser.add_argument("--sample", default=keeper["sample"], help="the sentence each candidate says")
+    parser.add_argument("--model", default=keeper["design_model"])
+    args = parser.parse_args(argv)
+    language = keeper.get("language", "English")
+    home = voice_home()
+
+    warning = memory_advice(memory_bytes(), ear_is_running(home))
+    if warning:
+        print(warning)
+        if input("Go on anyway? (y/n) ").strip().lower()[:1] != "y":
+            return 1
+    import engine
+    model = engine.load(args.model)
+    print(f"the voice: {args.description}\nthe sentence: {args.sample}\n", flush=True)
+    folder = home / "candidates"
+    folder.mkdir(exist_ok=True)
+    while True:
+        made = []
+        for number in range(1, CANDIDATES + 1):
+            print(f"making {number} of {CANDIDATES}…", flush=True)
+            samples, rate = engine.design(model, args.sample, args.description, language)
+            made.append(sounds.write_wav(folder / f"candidate-{number}.wav", samples, rate))
+        choice = "replay"
+        while choice == "replay":
+            for number, path in enumerate(made, 1):
+                print(f"  {number}", flush=True)
+                play(path)
+            choice = None
+            while choice is None:
+                choice = parse_choice(input(f"1-{CANDIDATES} keeps that one, p plays them again, "
+                                            "r makes four more, q stops: "))
+        if choice == "quit":
+            print("nothing kept.")
+            return 0
+        if choice == "again":
+            continue
+        shutil.copyfile(made[choice - 1], home / "keeper.wav")
+        record = keeper_record(args.sample, args.description, args.model, language, datetime.now())
+        (home / "keeper.json").write_text(json.dumps(record, indent=2) + "\n")
+        print(f"kept number {choice}: {home / 'keeper.wav'}\n"
+              f"the ear uses it after a reinstall: ./venv/bin/python3 ear.py --install")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

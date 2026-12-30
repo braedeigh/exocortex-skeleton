@@ -900,3 +900,24 @@ def test_the_apps_program_is_a_compiled_stand_in_that_becomes_the_launcher(tmp_p
     program = tmp_path / "ear"
     assert subprocess.run(["cc", "-o", str(program), str(source)], capture_output=True).returncode == 0
     assert subprocess.run([str(program)], capture_output=True, text=True).stdout == "launched by the stand-in\n"
+
+
+# ---- the Keeper's voice: designing it once -----------------------------------
+
+from tools.ear import sounds as ear_sounds  # noqa: E402
+from tools.ear.voice import design as voice_design  # noqa: E402
+
+
+def test_designing_the_voice_keeps_what_the_clone_needs_and_warns_when_memory_is_tight():
+    # what she types at "1-4, p, r or q": a number keeps one, anything odd asks again
+    assert [voice_design.parse_choice(a) for a in ("2", " 4 ", "r", "P", "q", "5", "0", "", "yes")] == \
+        [2, 4, "again", "replay", "quit", None, None, None, None]
+    # an 8 GB Mac with the ear running is warned, with the way to stop the ear; more memory or no ear isn't
+    assert "--uninstall" in voice_design.memory_advice(8 * 2**30, ear_running=True)
+    assert voice_design.memory_advice(16 * 2**30, ear_running=True) is None
+    assert voice_design.memory_advice(8 * 2**30, ear_running=False) is None
+    # keeper.json carries the exact words of keeper.wav: cloning needs them
+    keeper = json.loads((ear_tool.pathlib.Path(voice_design.__file__).parent / "voices.json").read_text())["keeper"]
+    record = voice_design.keeper_record(keeper["sample"], keeper["description"], keeper["design_model"],
+                                        "English", datetime(2026, 12, 29, 21, 0))
+    assert record["sample"] == keeper["sample"] and record["made_at"] == "2026-12-29T21:00:00"

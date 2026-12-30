@@ -1,0 +1,8 @@
+# The Keeper's voice — its own venv, apart from the ear's (this one needs
+# Python 3.11 or newer; the ear's is 3.9). Apple silicon only: mlx is Apple's
+# machine-learning library for its own chips. Set up from tools/ear with
+#   sh voice/setup.sh
+# which makes voice/venv with uv and installs this list into it.
+# The models themselves download on first use (a few gigabytes, once).
+mlx-audio>=0.6.13
+numpy>=1.26
