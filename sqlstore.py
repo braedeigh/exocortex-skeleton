@@ -3596,8 +3596,9 @@ def _create_agent_messages(conn, name):
         "  held_reason TEXT,"
         "  delivered_at TEXT,"
         # 'handed' (written into a running agent, not read yet),
-        # 'injected' (read mid-turn) or 'batched' (started a turn of its
-        # own). delivered_at is when it was read or started the turn.
+        # 'injected' (read mid-turn), 'starting' (a turn is being started
+        # with it, not read yet) or 'batched' (read as that turn began).
+        # delivered_at is when it was read, or claimed if it isn't read yet.
         "  delivered_how TEXT,"
         # Owner messages only: journaled or said off the record.
         "  record INTEGER NOT NULL DEFAULT 1"

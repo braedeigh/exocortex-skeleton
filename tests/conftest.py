@@ -155,6 +155,7 @@ codestore.default_repos = lambda: ()
 # still sees none. Tests that are about the ladder itself opt out with
 # `@pytest.mark.fresh_db` and climb it for real.
 import shutil  # noqa: E402
+import uuid  # noqa: E402
 
 import sqlstore  # noqa: E402
 
@@ -183,7 +184,7 @@ def _connect_from_template():
     exactly one copy lands and nobody ever sees a half-written file."""
     path = sqlstore._db_path()
     if not path.exists():
-        side = path.with_name(f".exo.db.{os.getpid()}.{id(object())}")
+        side = path.with_name(f".exo.db.{uuid.uuid4().hex}")
         shutil.copyfile(_template_db(), side)
         try:
             os.link(side, path)

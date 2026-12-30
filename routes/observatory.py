@@ -1383,6 +1383,9 @@ class _TurnInput:
         # How many steps (top-level tool calls) this turn has taken, so a
         # message read mid-turn can say where it landed ("after step 14").
         self.steps = 0
+        # True once a message's interrupt is what stopped this turn, as
+        # opposed to her pressing Stop.
+        self.interrupted = False
 
     def hand_in(self, text, rows=()):
         """Write one message into the agent. Caller holds the lock. False if
@@ -1471,10 +1474,16 @@ def _deliver_lines(conv_id, log_path, rows, conv_journals, after_step=None):
 
     Called when the agent actually has the message: as a mailbox turn starts,
     or mid-turn when its echo shows it was read (`after_step` = the steps the
-    turn had taken by then)."""
+    turn had taken by then). A message whose first turn died before reading it
+    is already in the transcript (`mail_shown`), so a retry doesn't write or
+    journal it twice."""
     text = peermail.compose(rows)
-    notebook = _conv_notebook(store.read("bot_chats/index", {}).get(conv_id))
+    entry = store.read("bot_chats/index", {}).get(conv_id)
+    notebook = _conv_notebook(entry)
+    shown = (entry.get("mail_shown") or ()) if isinstance(entry, dict) else ()
     for r in rows:
+        if r.get("id") in shown:
+            continue
         if r["kind"] == "B":
             journaled = False
             slash = r["text"].lstrip().startswith("/")
@@ -1537,6 +1546,7 @@ def _deliver_midturn(proc, conv_id, log_path, turn_input):
     # deliberate rather than a crash (the same belt the Stop button uses).
     if rushed or "interrupt" in modes.values():
         _stop_requested.add(conv_id)
+        turn_input.interrupted = True
         turn_input.close()
         _kill_turn(proc)
         return True
@@ -1586,8 +1596,122 @@ def _record_read(conv_id, log_path, turn_input, echoed):
         peermail.mark_read(read)
         _deliver_lines(conv_id, log_path, read, _journals(conv_id),
                        after_step=turn_input.steps)
+        _forget_mail_trouble(conv_id, [r["id"] for r in read])
     except Exception as e:
         print(f"recording a read message failed for {conv_id}: {e}", file=sys.stderr)
+
+
+# --- Mail whose turn died before reading it ----------------------------------
+# A message that starts a turn is only READ once the agent answers or echoes
+# it. Until then its row says 'starting', and a turn that dies first puts it
+# back to waiting. Each failure waits longer before the next try — a backoff —
+# and after the last one the mail stays put, so a session that can't start
+# isn't relaunched every minute. Any turn that works clears the count, and the
+# mail goes out with it or right after it.
+#
+# Two notes on the session's index entry carry this: `mail_retry` (failures so
+# far, and when to try next; `after` None = stop trying) and `mail_shown` (the
+# messages already in the transcript, so a retry doesn't write them again).
+#
+# Prompt that produced it: "ok fix this bug yes" — mail that wakes an idle
+# session was marked delivered before the agent had read it, and was lost if
+# the turn failed to start.
+_MAIL_RETRY_MINUTES = (1, 5, 15)
+# How long a message may say 'starting' with no turn running before the launch
+# is presumed dead. Covers the moment between claiming it and `running` = True.
+_MAIL_LAUNCH_SEC = 60
+
+
+def _mail_on_hold(entry):
+    """True while this session's failed mail is waiting for its next try."""
+    retry = entry.get("mail_retry")
+    if not isinstance(retry, dict):
+        return False
+    return retry.get("after") is None or _now() < retry["after"]
+
+
+def _mail_failed(conv_id):
+    """Count one turn that died with its mail unread, and set the next try."""
+    with store.mutate("bot_chats/index", {}) as index:
+        entry = index.get(conv_id)
+        if not isinstance(entry, dict):
+            return
+        count = int((entry.get("mail_retry") or {}).get("count") or 0) + 1
+        after = None
+        if count <= len(_MAIL_RETRY_MINUTES):
+            after = (datetime.now() + timedelta(
+                minutes=_MAIL_RETRY_MINUTES[count - 1])).isoformat(timespec="seconds")
+        entry["mail_retry"] = {"count": count, "after": after}
+
+
+def _forget_mail_trouble(conv_id, read_ids=()):
+    """The agent is reading: clear the failure count, and drop the messages it
+    has now read from the already-shown list. Writes only if there's
+    something to clear."""
+    entry = store.read("bot_chats/index", {}).get(conv_id)
+    if not (isinstance(entry, dict) and (entry.get("mail_retry") or entry.get("mail_shown"))):
+        return
+    with store.mutate("bot_chats/index", {}) as index:
+        entry = index.get(conv_id)
+        if isinstance(entry, dict):
+            entry.pop("mail_retry", None)
+            left = [i for i in entry.get("mail_shown") or () if i not in read_ids]
+            if left:
+                entry["mail_shown"] = left
+            else:
+                entry.pop("mail_shown", None)
+
+
+def _turn_is_reading(conv_id, mail_ids):
+    """The agent's first sign of life: the mail that started this turn has
+    been read. Never lets its own error touch the turn — mail left 'starting'
+    is sent again, which beats losing it."""
+    try:
+        peermail.mark_started(mail_ids)
+        _forget_mail_trouble(conv_id, mail_ids)
+    except Exception as e:
+        print(f"marking mail read failed for {conv_id}: {e}", file=sys.stderr)
+
+
+def _note_mail_shown(conv_id, mail_ids):
+    """Remember these messages are in the transcript, in case they have to go
+    out again (`mail_shown`)."""
+    with store.mutate("bot_chats/index", {}) as index:
+        entry = index.get(conv_id)
+        if isinstance(entry, dict):
+            entry["mail_shown"] = sorted({*(entry.get("mail_shown") or ()), *mail_ids})
+
+
+def _put_mail_back(conv_id, mail_ids):
+    """What was started with these messages failed before reading them: count
+    the failure and return them to waiting. Safe to call twice — only the
+    ones still 'starting' are touched."""
+    rows = [r for r in peermail.starting(conv_id) if r["id"] in mail_ids]
+    if not rows:
+        return
+    # Counted first, so nothing can pick the mail up between the two writes
+    # and relaunch at once.
+    _mail_failed(conv_id)
+    peermail.unclaim(rows)
+
+
+def _settle_unread_mail(conv_id, mail_ids, turn_input):
+    """A turn ended before the agent read the mail that started it.
+
+    Interrupted by another message: put it back, to go out with that one. She
+    pressed Stop: it stays delivered, because sending it again would undo her
+    Stop. Anything else is a failed launch: put it back and count it."""
+    rows = [r for r in peermail.starting(conv_id) if r["id"] in mail_ids]
+    if not rows:
+        return
+    if turn_input.interrupted:
+        peermail.unclaim(rows)
+        return
+    entry = store.read("bot_chats/index", {}).get(conv_id)
+    if conv_id in _stop_requested or (isinstance(entry, dict) and entry.get("stop_requested")):
+        peermail.mark_started(mail_ids)
+        return
+    _put_mail_back(conv_id, mail_ids)
 
 
 def _note_model_call(event, open_calls, log, conv_id):
@@ -1656,7 +1780,7 @@ def _turn_companion(proc, conv_id, log_path, turn_input, done):
 
 
 def _run_turn(proc, stderr_f, conv_id, log_path, resume_sid, live_q=None,
-              live_path=None):
+              live_path=None, mail_ids=()):
     """Own one turn end-to-end, detached from any HTTP connection: keep the
     jsonl log, and persist the resume id the moment it exists — so a turn
     interrupted by anything (closed PWA, dropped proxy, worker recycle) is
@@ -1674,8 +1798,12 @@ def _run_turn(proc, stderr_f, conv_id, log_path, resume_sid, live_q=None,
     Every reply is logged, including the reply to an off-the-record turn.
     Journaling is decided at the send door, not here; dropping the reply too
     meant an off-record aside (or an approve-and-resume) tore a hole in the
-    chat that swallowed the answer as well as the question."""
+    chat that swallowed the answer as well as the question.
+
+    `mail_ids` = the mailbox messages this turn was started with, if any. They
+    count as delivered at the agent's first sign of reading, not before."""
     session_id = resume_sid
+    reading = False      # has the agent shown it read what started this turn?
     sid_saved = False
     cost = None
     # `last_at` means "this session was doing something at this moment", and
@@ -1773,6 +1901,12 @@ def _run_turn(proc, stderr_f, conv_id, log_path, resume_sid, live_q=None,
                 if not isinstance(event, dict):
                     continue
                 turn_input.last_event_at = time.monotonic()
+                # The agent has read its prompt: it echoed it back, or (with
+                # the open input turned off, so no echoes) began to answer.
+                if not reading and (event.get("type") == "assistant" or (
+                        event.get("type") == "user" and event.get("isReplay"))):
+                    reading = True
+                    _turn_is_reading(conv_id, mail_ids)
                 # The agent echoing a message it has just read. The echo
                 # itself isn't logged; what it means is: the handed-in
                 # messages it carried are read now, so they go into the
@@ -1883,6 +2017,13 @@ def _run_turn(proc, stderr_f, conv_id, log_path, resume_sid, live_q=None,
         except Exception as e:
             print(f"putting unread messages back failed for {conv_id}: {e}",
                   file=sys.stderr)
+        # The same for the mail that started this turn, if it died unread.
+        if mail_ids and not reading:
+            try:
+                _settle_unread_mail(conv_id, mail_ids, turn_input)
+            except Exception as e:
+                print(f"putting unread mail back failed for {conv_id}: {e}",
+                      file=sys.stderr)
         # One last fold into SQL, so the turn's final tool calls don't wait
         # for the hourly pass.
         try:
@@ -3541,12 +3682,14 @@ def after_turn(conv_id):
         print(f"swarm helper poke failed for {conv_id}: {e}", file=sys.stderr)
 
 
-def drain_inbox(conv_id, fallback=False):
+def drain_inbox(conv_id, fallback=False, now=False):
     """Start a turn with everything waiting for this session, if it's idle.
-    Returns True if a turn started."""
+    Returns True if a turn started. `now` = she asked for it herself, so try
+    even if earlier failures have this session's mail waiting (_mail_on_hold)."""
     rows = peermail.waiting(conv_id)
     stranded = peermail.handed(conv_id)
-    if not rows and not stranded:
+    unstarted = peermail.starting(conv_id, older_than=_MAIL_LAUNCH_SEC)
+    if not rows and not stranded and not unstarted:
         return False
     entry = store.read("bot_chats/index", {}).get(conv_id)
     if not isinstance(entry, dict):
@@ -3559,8 +3702,17 @@ def drain_inbox(conv_id, fallback=False):
         successor = continuation.successor(conv_id)
         if successor != conv_id:
             peermail.readdress(conv_id, successor)
-            return drain_inbox(successor, fallback=fallback)
+            return drain_inbox(successor, fallback=fallback, now=now)
     if _effective_running(conv_id, entry):
+        return False
+    # Messages a turn was started with, whose host died before the agent read
+    # them (_run_turn's finally puts them back, normally).
+    if unstarted:
+        _mail_failed(conv_id)
+        peermail.unclaim(unstarted)
+        rows = peermail.waiting(conv_id)
+        entry = store.read("bot_chats/index", {}).get(conv_id) or entry
+    if _mail_on_hold(entry) and not now:
         return False
     # Messages handed into a turn that is over now but never read — its host
     # died before it could put them back (_run_turn's finally does, normally).
@@ -3575,10 +3727,18 @@ def drain_inbox(conv_id, fallback=False):
     if entry.get("role") == "swarm_helper":
         import swarm_helper
         return swarm_helper.answer_mail(conv_id)
-    won = peermail.claim(rows, "batched")
+    won = peermail.claim(rows, "starting")
     if not won:
         return False            # someone else is delivering them
-    result = begin_turn(conv_id, None, batch=won, fallback=fallback)
+    # An error here is reported, not raised: the minute tick drains every
+    # session in one loop, and one bad session must not stop the rest.
+    try:
+        result = begin_turn(conv_id, None, batch=won, fallback=fallback)
+    except Exception as e:
+        print(f"starting a mailbox turn failed for {conv_id}: {e!r}", file=sys.stderr)
+        _mail_failed(conv_id)
+        peermail.unclaim(won)
+        return False
     if result["ok"]:
         peermail.note_delivered(conv_id, won)
         return True
@@ -3681,7 +3841,7 @@ def release_peer_message(message_id):
         peermail.append_line(_chats_dir() / f"{row['from_conv']}.jsonl",
                              {"type": "peer-status", "id": row["id"],
                               "status": "waiting", "ts": _now()})
-    drain_inbox(row["to_conv"])
+    drain_inbox(row["to_conv"], now=True)
     return row
 
 
@@ -4735,7 +4895,7 @@ def register(app):
             return jsonify({"error": "not found"}), 404
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
-        started = drain_inbox(conv_id, fallback=True)
+        started = drain_inbox(conv_id, fallback=True, now=True)
         return jsonify({"ok": True, "id": row["id"], "started": started})
 
     @app.route("/api/observatory/conversation/<conv_id>/inbox", methods=["GET"])
@@ -4773,7 +4933,7 @@ def register(app):
             return jsonify({"error": "already delivered"}), 409
         # Idle after all (the turn ended a moment ago): nothing to interrupt,
         # so start its turn now.
-        started = drain_inbox(conv_id, fallback=True)
+        started = drain_inbox(conv_id, fallback=True, now=True)
         return jsonify({"ok": True, "started": started})
 
     @app.route("/api/observatory/conversation/<conv_id>/inbox/<int:message_id>",
@@ -5336,6 +5496,11 @@ def begin_turn(conv_id, text, record=True, decision=None, operator=False,
     log_path = _chats_dir() / f"{conv_id}.jsonl"
     if batch is not None:
         _deliver_lines(conv_id, log_path, batch, conv_journals)
+        # Remember they're in the transcript, in case this turn dies before
+        # the agent reads them and they have to go out again.
+        _note_mail_shown(conv_id, [r["id"] for r in batch])
+        # The turn marks these read (_run_turn's `mail_ids`).
+        config["mail_ids"] = [r["id"] for r in batch]
         journaled = False
     with open(log_path, "a", encoding="utf-8") as log:
         if batch is not None:
@@ -5414,7 +5579,8 @@ def begin_turn(conv_id, text, record=True, decision=None, operator=False,
 
         def _turn_then_follow_up():
             _run_turn(proc, stderr_f, conv_id, log_path, resume_sid,
-                      live_path=_live_path(conv_id))
+                      live_path=_live_path(conv_id),
+                      mail_ids=config.get("mail_ids") or ())
             after_turn(conv_id)
             drain_followups(conv_id)
             drain_inbox(conv_id)

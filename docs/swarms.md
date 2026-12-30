@@ -84,6 +84,10 @@ lines say what exists *now*.
   "Make the helper summaries more separated and succinct ... They're too long.
   Labeled lines." `swarm_helper.py reshape <id>` rewrites a swarm's stored
   summaries into that shape without waiting for new activity.
+- **Who the helper's runs message.** Members still working, and whoever asked it
+  something, member or not. Never a finished member on its own initiative: a
+  message would bring that session back. Each run starts with no memory, so it is
+  shown the last messages it sent members, to keep it from repeating itself.
 - **One helper chat for the swarm's whole life.** The owner's chat with the
   helper is never handed off or archived while the swarm is active. Each turn
   in it is a fresh model session, seeded with **exactly three things** (her
