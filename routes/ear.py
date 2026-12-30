@@ -12,7 +12,7 @@ microphone; it transcribes locally and sends only text. This module touches
                            routes/push.py's hook door)
 
 Four doors:
-  POST /api/ear/heard   {secret, text, kind, closed_by, heard_at, device}
+  POST /api/ear/heard   {secret, text, kind (note|command|house), closed_by, heard_at, device}
                         -> {ok, id, reply} or {ok, id, pending: {conv, offset}}
   GET  /api/ear/setup   (logged in) the url and secret to paste into the
                         listener — so setup is "open this page, copy two lines".
@@ -43,7 +43,16 @@ takes longer than a request should wait:
                         answer to it along with it
 
 When it lands, the reply is kept as a K card answering the entry, and the
-listener speaks it. A "hey exo" command goes to the ear bot instead, which
+listener speaks it.
+
+A third kind, `house`, is the owner talking to her home ("hi house, dim the
+lamp … send it"). It goes to the house fairy (claude-commands/house.md), a
+pinned session of its own in the Personal room whose only hands are
+scripts/house.py, and is answered through the same polled reply door. It
+is **never journaled**: no B card when it is heard, no K card when House
+answers (the session is not a journaling one, and the vault's capture hook
+only records sessions armed by /journalstart). It lives only in the house
+session's own chat and the listening machine's local log. A "hey exo" command goes to the ear bot instead, which
 today only acknowledges; the trigger-word and model router it should become
 is in the build log. Owner's words: "I want keeper to be responsible for
 journaling. So keeper is who responds in a session when I'm journaling. I
@@ -120,12 +129,15 @@ def _answer_command(text: str) -> str:
     return "Got it."
 
 
+KINDS = ("note", "command", "house")
+
+
 def _route(kind: str, closed_by) -> str:
     """Where an utterance goes. A journal entry (a note) belongs to the
-    Keeper; a "hey exo" command belongs to the ear bot. Trigger words and a
-    model-based classifier for commands are the ear bot's next step; today
-    this is the whole table."""
-    return "earbot" if kind == "command" else "keeper"
+    Keeper; a "hey exo" command belongs to the ear bot; a "hi house" entry
+    belongs to the house fairy. Trigger words and a model-based classifier
+    for commands are the ear bot's next step; today this is the whole table."""
+    return {"command": "earbot", "house": "house"}.get(kind, "keeper")
 
 
 def _keeper_conversation():
@@ -165,6 +177,103 @@ def _ask_keeper(text: str):
         if (result.get("body") or {}).get("busy"):
             return "reply", "Saved. The Keeper is busy right now."
         return "reply", "Saved. The Keeper couldn't be reached."
+    return "pending", {"conv": conv_id, "offset": int(result.get("start_offset") or 0)}
+
+
+# ---------------------------------------------------------------------------
+# The house fairy: its session, made once, and how a request reaches it.
+# ---------------------------------------------------------------------------
+
+# How a spoken house request is handed to the house fairy.
+HOUSE_FRAME = (
+    "[Spoken aloud through the ear. Your reply will be read out loud: one or two "
+    "short plain sentences, no lists, no markdown.]\n\n{entry}"
+)
+HOUSE_MODEL = "haiku"         # fast: every request waits on this turn
+
+
+def _house_command() -> str:
+    """The command the house fairy runs, by full path, so it works from the
+    Personal room's folder and the allowed-tools rule can name it exactly."""
+    from pathlib import Path
+    import sys
+    build = Path(store.BUILD_DIR)
+    python = build / "venv" / "bin" / "python3"
+    return f"{python if python.exists() else sys.executable} {build / 'scripts' / 'house.py'}"
+
+
+def _house_notes_path():
+    return store.DATA_DIR / "home" / "house.md"
+
+
+def _house_prompt():
+    """Write the house session's system prompt: the persona with this
+    install's command and the owner's home notes filled in. Written fresh
+    before every turn, so an edit to her notes is known on the next request.
+    Returns its path."""
+    from pathlib import Path
+    from routes import observatory
+    persona = (Path(store.BUILD_DIR) / "claude-commands" / "house.md").read_text(encoding="utf-8")
+    persona = persona.split("---", 2)[2] if persona.startswith("---") else persona
+    try:
+        notes = _house_notes_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        notes = "(She hasn't written any notes about her home yet.)"
+    text = persona.replace("{HOUSE_COMMAND}", _house_command()).replace("{HOME_NOTES}", notes)
+    path = observatory._chats_dir() / "house_prompt.md"
+    path.write_text(text.strip() + "\n", encoding="utf-8")
+    return path
+
+
+def _house_conversation(create: bool = True):
+    """The house fairy's session — open, pinned, bot "house", newest first —
+    made the first time it's needed: in the Personal room (never idle-checked,
+    no asking gate), on the fast model, allowed to read and to run
+    scripts/house.py and nothing else."""
+    def find(index):
+        candidates = [(cid, meta) for cid, meta in index.items()
+                      if isinstance(meta, dict) and meta.get("bot") == "house"
+                      and meta.get("pinned") and not meta.get("archived")]
+        candidates.sort(key=lambda c: c[1].get("last_at", ""), reverse=True)
+        return candidates[0][0] if candidates else None
+
+    found = find(store.read("bot_chats/index", {}))
+    if found or not create:
+        return found
+    from routes import observatory
+    prompt = _house_prompt()
+    conv_id = observatory.new_session("House", "personal", journal=False, model=HOUSE_MODEL)
+    with store.mutate("bot_chats/index", {}) as index:
+        index[conv_id].update({
+            "bot": "house", "pinned": True, "system_prompt_file": str(prompt),
+            "allowed_tools": ["Read", f"Bash({_house_command()}:*)"],
+        })
+    return conv_id
+
+
+def _is_house_conversation(conv_id: str) -> bool:
+    entry = store.read("bot_chats/index", {}).get(conv_id)
+    return isinstance(entry, dict) and entry.get("bot") == "house"
+
+
+def _ask_house(text: str):
+    """Start the house fairy's turn on a request, off the record. Returns
+    ("pending", {conv, offset}) when the turn is away, or ("reply",
+    sentence) when it can't be asked, so she still hears something."""
+    if not text:
+        return "reply", "I'm here. What would you like?"
+    try:
+        conv_id = _house_conversation()
+        _house_prompt()
+    except Exception as exc:
+        print(f"ear: couldn't find or make the house session ({exc!r})", flush=True)
+        return "reply", "I couldn't wake the house."
+    from routes import observatory
+    result = observatory.begin_turn(conv_id, HOUSE_FRAME.format(entry=text), record=False)
+    if not result.get("ok"):
+        if (result.get("body") or {}).get("busy"):
+            return "reply", "The house is busy with the last thing. Try again in a moment."
+        return "reply", "The house couldn't be reached."
     return "pending", {"conv": conv_id, "offset": int(result.get("start_offset") or 0)}
 
 
@@ -225,9 +334,19 @@ def register(app):
         if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
             return jsonify({"error": "forbidden"}), 403
         text = str(data.get("text") or "").strip()
-        kind = "command" if data.get("kind") == "command" else "note"
-        if not text and kind != "command":
+        kind = data.get("kind") if data.get("kind") in KINDS else "note"
+        if not text and kind == "note":
             return jsonify({"error": "text required"}), 400
+        # A house request is never journaled: straight to the house fairy,
+        # off the record, with no card.
+        if kind == "house":
+            answer = {"ok": True, "id": None, "kind": "house", "closed_by": "command", "reply": ""}
+            how, what = _ask_house(text)
+            if how == "pending":
+                answer["pending"] = {**what, "card": None, "kind": "house"}
+            else:
+                answer["reply"] = what
+            return jsonify(answer)
         tags = ["voice", _device_tag(data.get("device"))] + (["exo-command"] if kind == "command" else [])
         body = text or "(hey exo, then nothing)"
         try:
@@ -260,7 +379,9 @@ def register(app):
         reply = _keeper_reply(conv_id, data.get("offset") or 0)
         if reply is None:
             return jsonify({"done": False})
-        if reply and card:
+        # Keep the Keeper's answer under the entry — never House's: the
+        # house conversation stays out of the journal.
+        if reply and card and not _is_house_conversation(conv_id):
             _record_reply(reply, answering=card, tags=["voice", _device_tag(data.get("device"))])
         return jsonify({"done": True, "reply": reply})
 

@@ -289,6 +289,59 @@ def test_an_entry_closed_by_silence_asks_nobody(client, monkeypatch):
     assert resp.get_json()["reply"] == "" and "pending" not in resp.get_json()
 
 
+def test_a_house_request_goes_to_the_house_fairy_off_the_record_and_never_into_the_journal(client, tmp_path, monkeypatch):
+    from routes import observatory
+    keeper = _pin_keeper()
+    chats = tmp_path / "chats"; chats.mkdir()
+    monkeypatch.setattr(observatory, "_chats_dir", lambda: chats)
+    (store.DATA_DIR / "home").mkdir(parents=True)
+    (store.DATA_DIR / "home" / "house.md").write_text("The lamp is by the bed.")
+    started = []
+    monkeypatch.setattr(observatory, "begin_turn",
+                        lambda cid, text, record=True, **kw: started.append((cid, text, record)) or {"ok": True, "start_offset": 77})
+    ask = {"secret": ear_route._secret(), "text": "dim the lamp", "kind": "house", "closed_by": "command",
+           "device": "kitchen-mac"}
+    first = client.post("/api/ear/heard", json=ask).get_json()
+    second = client.post("/api/ear/heard", json={**ask, "text": "now turn it off"}).get_json()
+
+    # One house session, made on first need and found again after, beside the
+    # Keeper's and never mistaken for it.
+    house = first["pending"]["conv"]
+    assert house != keeper and second["pending"]["conv"] == house
+    assert first["pending"]["kind"] == "house" and first["id"] is None
+    entry = store.read("bot_chats/index")[house]
+    assert (entry["bot"], entry["pinned"], entry["lane"], entry["model"], entry["journal"]) == (
+        "house", True, "personal", "haiku", False)
+    bash = [tool for tool in entry["allowed_tools"] if tool.startswith("Bash")]
+    assert bash == [f"Bash({ear_route._house_command()}:*)"] and bash[0].endswith("scripts/house.py:*)")
+    prompt = pathlib.Path(entry["system_prompt_file"]).read_text()
+    assert "The lamp is by the bed." in prompt and ear_route._house_command() + " set" in prompt
+    assert "{HOUSE_COMMAND}" not in prompt and "KEEPER_SESSION_ACTIVE" not in prompt
+
+    assert [(cid, record) for cid, _text, record in started] == [(house, False), (house, False)]
+    assert started[0][1].endswith("dim the lamp") and "read out loud" in started[0][1]
+    assert stream.load_all_cards() == [], "no B card for a house request"
+
+    # House's answer comes back through the reply door, and no K card is kept.
+    log = chats / f"{house}.jsonl"
+    log.write_text('{"type": "result", "result": " Dimmed it. "}\n')
+    body = client.post("/api/ear/reply", json={"secret": ear_route._secret(), "conv": house, "offset": 0,
+                                               "card": "", "device": "kitchen-mac"}).get_json()
+    assert body == {"done": True, "reply": "Dimmed it."}
+    assert stream.load_all_cards() == []
+
+
+def test_when_the_house_cannot_take_it_she_hears_so_at_once(client, tmp_path, monkeypatch):
+    from routes import observatory
+    (store.DATA_DIR / "bot_chats").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(observatory, "_chats_dir", lambda: tmp_path)
+    monkeypatch.setattr(observatory, "begin_turn", lambda *a, **kw: {"ok": False, "status": 409, "body": {"busy": True}})
+    body = client.post("/api/ear/heard", json={"secret": ear_route._secret(), "text": "lights off",
+                                               "kind": "house"}).get_json()
+    assert "pending" not in body and "busy" in body["reply"]
+    assert stream.load_all_cards() == []
+
+
 def test_empty_text_is_refused_unless_it_is_a_bare_wake_word(client):
     secret = ear_route._secret()
     assert client.post("/api/ear/heard", json={"secret": secret, "text": "  "}).status_code == 400
