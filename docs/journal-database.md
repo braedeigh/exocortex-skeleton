@@ -514,7 +514,13 @@ cards — 1,700 exact, 1,093 about, 1,151 date only; 408 from chats the pages
 didn't keep. After the fixes above (2026-12-30): 3,801 cards — 1,723 exact,
 944 about, 1,134 date only; 328 not on the page, 21 photo cards keeping the
 Keeper's reading, 8 covering several page lines; 38 Keeper-only lines set
-aside, 508 cards with Keeper tags or notes taken out. Time zone:
+aside, 508 cards with Keeper tags or notes taken out. Checked and loaded
+2026-12-30: 3,696 cards on 118 days — 1,714 exact, 860 about, 1,122 date only
+(324 not on the page). The checkers' 130 fixes (mostly duplicates the Keeper's
+typo-mending hid, screenshot readings joined to their photo cards, Keeper lines
+glued onto hers) are kept in `<data>/journal_backfill/fixes-checked.json`; the
+first staging is in `/var/tmp/journal_backfill_days_first_staging/`, the
+database before the load in `/var/tmp/exo-before-journal-backfill-20261230.db`. Time zone:
 card times are the machine's local time (America/Chicago), checked against the
 cutover cards: the chat stamp −5 h matches to the second.
 
