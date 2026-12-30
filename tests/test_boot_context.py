@@ -260,7 +260,7 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
     weekly, monthly = vault / "Journal" / "Weekly", vault / "Journal" / "Monthly"
     weekly.mkdir()
     monthly.mkdir()
-    for key in ("2026-08", "2026-09", "2026-10"):   # no paragraph for November yet
+    for key in ("2026-08", "2026-09", "2026-10", "2026-11"):
         (monthly / f"{key}.md").write_text(f"marker-month {key}")
     late_week = date(2026, 11, 16)                    # its summary lands Dec 7, not Nov 23
     _journal_manifest(data_dir)
@@ -298,15 +298,13 @@ def test_every_wake_holds_each_day_once_from_the_oldest_weekly_to_today(vault, d
         days = [d for d, kinds in held.items() if kinds == ["day"]
                 and date.fromisoformat(d) >= this_monday - timedelta(days=7)]
         assert len(days) == wake.weekday() + 8
-        assert len(regex.findall(r"marker-week ", out)) >= 4
-        # The weeks reach back to a 1st of the month, and the months behind
-        # start right there: no stretch between them is left out.
-        assert oldest.day == 1 or (oldest + timedelta(days=6)).month != oldest.month
+        assert len(regex.findall(r"marker-week ", out)) == 4
+        # The months behind start right where the weeks end: the newest one
+        # holds the day before the oldest week, and every one begins before it.
         months = regex.findall(r"marker-month (\S+)", out)
+        assert months and boot_context._month_end(max(months)) >= oldest - timedelta(days=1)
         for key in months:
-            assert boot_context._month_end(key) < oldest + timedelta(days=7)
-        if months:
-            assert boot_context._month_end(max(months)) >= oldest - timedelta(days=1)
+            assert date.fromisoformat(f"{key}-01") < oldest
         if "marker-day 2026-11-16" in out and wake >= date(2026, 12, 1):
             saw_late_as_days = True
         if "marker-week 2026-11-16" in out:

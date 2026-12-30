@@ -11,13 +11,13 @@ links:
   - calls keeper.coming-up: The package ends with the Coming up list.
   - calls recall.record: The cards it hands over go into the session's record.
   - reads data.tables: The weekly summaries, monthly paragraphs and diary entries come through the journal pages table.
-fingerprint: 0fdeb3ddb6ff
+fingerprint: 2a226d5b484f
 written: 2026-12-30
 ---
 
 This script builds the package a new Keeper wakes with. A small manifest in the owner's data folder lists what to load. The script gathers it in a fixed order: the standing rules, then the journal, then the Coming up list.
 
-The journal holds each stretch of time once. This week and last week come card by card. At least four earlier weeks come as their weekly summaries, reaching back to the 1st of a month, and a week whose summary is not written yet stays as its days. Behind that 1st come up to six monthly paragraphs. A size limit never cuts days out; the package says when it is large.
+The journal holds each stretch of time once. This week and last week come card by card. The four weeks before that come as their weekly summaries, and a week whose summary is not written yet stays as its days. Behind those come up to six monthly paragraphs, starting with the month the oldest week begins in. A size limit never cuts days out; the package says when it is large.
 
 A section can load one heading of a file, such as the owner's short list of who she is. A CLAUDE.md the package holds whole is excluded from the session's own loading, so it is not read twice.
 

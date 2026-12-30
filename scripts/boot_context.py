@@ -35,10 +35,10 @@ dir. Its shape:
   - `"journal": true` — the journal, each stretch of time held exactly once
     (the rule is `journal_coverage()` below; docs/keeper-boot.md says why).
     This week and last week come card by card. Each earlier week comes as
-    its weekly summary, at least `weeklies` of them and on back to the 1st of
-    the month the oldest falls in; a week whose summary hasn't been written
-    yet stays as its days until it is. Behind that 1st, up to `months` short
-    monthly paragraphs, one per month. A size limit never cuts days out: past `warn_chars`
+    its weekly summary, `weeklies` of them; a week whose summary hasn't been
+    written yet stays as its days until it is. Behind the oldest week, up to
+    `months` short monthly paragraphs, one per month, starting with the month
+    of the day before it. A size limit never cuts days out: past `warn_chars`
     the package says so instead. If the database can't be read, the section
     falls back to the newest `last` day files.
   - `"cards": true` — the older rule: recent days from the cards, newest
@@ -348,13 +348,14 @@ def journal_coverage(today, summarised, earliest, weeklies=4, months=6):
     The rule, one week at a time: this week and last week are always days.
     Walking back from there, a week with a summary is held as that summary,
     and a week without one stays as its days, until `weeklies` summaries are
-    held (or the journal's start, or MOST_WEEKS, is reached); then on back,
-    the same way, to the week holding the 1st of the month the oldest one is
-    in. Weeks run Monday to Sunday, as the weekly summaries do. Behind that
-    1st come up to `months` months, each wholly before it. Nothing older loads.
+    held (or the journal's start, or MOST_WEEKS, is reached). Weeks run Monday
+    to Sunday, as the weekly summaries do. Behind the oldest week come up to
+    `months` months, the newest being the month of the day before it. Nothing
+    older loads.
 
     Every week appears once, as one kind, so no day is held twice and none is
-    skipped between the oldest week held and today."""
+    skipped between the oldest week held and today. The one overlap is at the
+    seam: the newest month's paragraph may also cover days a weekly holds."""
     this_monday = _monday(today)
     units = [("days", this_monday), ("days", this_monday - timedelta(days=7))]
     held = 0
@@ -367,22 +368,17 @@ def journal_coverage(today, summarised, earliest, weeklies=4, months=6):
         else:
             units.append(("days", monday))
         monday -= timedelta(days=7)
-    # Reach back to the 1st of the month the oldest week falls in, so the
-    # months behind begin where the weeks end and no stretch between them is
-    # left out (Bradie, 2026-12-30: "Load extra weeklies back to the 1st of
-    # that month"). Up to four more weeks, held the same way. Weeks don't line
-    # up with months, so the week holding the 1st can also hold the last few
-    # days of the month before, which that month's paragraph covers too.
-    boundary = units[-1][1].replace(day=1)
-    while units[-1][1] > boundary and len(units) < MOST_WEEKS \
-            and monday + timedelta(days=6) >= earliest:
-        units.append(("week" if monday in summarised else "days", monday))
-        monday -= timedelta(days=7)
     units.reverse()
-    # The months: each wholly before that 1st, newest first, and none from
-    # before the journal began.
+    # The months: up to `months` of them behind the oldest week held, newest
+    # first, none from before the journal began. The newest is the month that
+    # holds the day before that week, so the months begin where the weeks end
+    # and no stretch between them is left out (Bradie, 2026-12-30: "4 total
+    # summaries ... Then I want 6 months past that"). Weeks don't line up with
+    # months, so that month's paragraph can also cover a week or so the
+    # weeklies hold.
+    oldest = units[0][1]
     keys = []
-    cursor = boundary - timedelta(days=1)   # last day of the month before
+    cursor = oldest - timedelta(days=1)   # the day before the oldest week
     while len(keys) < months and _month_end(_month_key(cursor)) >= earliest:
         keys.append(_month_key(cursor))
         cursor = cursor.replace(day=1) - timedelta(days=1)
