@@ -104,10 +104,11 @@
       "letter": "I",
       "color": "#8f5f2f",
       "start": "/inventory",
-      "pages": ["/inventory"],
+      "pages": ["/inventory", "/home"],
       "borrows": [],
       "tabs": [
         {"section": "inventory", "place": "bar"},
+        {"section": "home", "place": "bar"},
         {"section": "settings", "place": "more"},
         {"section": "based-foods", "place": "more"}
       ],
