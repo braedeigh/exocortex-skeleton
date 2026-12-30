@@ -528,7 +528,7 @@ class Voice:
 class Cues:
     """The ear's own sounds (sounds.py makes them): it speaks in these, not
     in a voice. play(name) plays one through afplay without waiting and
-    returns True if it did. A cue never makes the ear deaf: it is short and
+    returns how long it lasts (0 if it didn't play). A cue never makes the ear deaf: it is short and
     quiet, and the blip plays while she is still talking, so it is not
     `Ear.speaking`. `allowed()` is asked every time, so the page's
     Read-aloud switch silences the cues at once."""
@@ -537,15 +537,16 @@ class Cues:
         self.folder = folder
         self.allowed = allowed
 
-    def play(self, name: str) -> bool:
+    def play(self, name: str) -> float:
+        """Play a cue; returns how long it lasts in seconds, 0 if it didn't play."""
         if not self.allowed():
-            return False
+            return 0.0
         try:
             path = sounds.make_cue(name, self.folder)
         except OSError as exc:
             print(f"  sound '{name}' could not be made ({exc})", flush=True)
-            return False
-        return _play_file(path) is not None
+            return 0.0
+        return sounds.duration(path) if _play_file(path) is not None else 0.0
 
 
 class Ear:
@@ -567,6 +568,7 @@ class Ear:
         self._chime_owed = True         # the listening chime is owed at startup (see maybe_chime)
         self._last_chime = None
         self._was_paused = False
+        self._cue_until = 0.0           # a chime is playing until then (see cue_playing)
         self.heard_log = home / "heard.jsonl"
         self.transcriber = Transcriber(args.model, args.language)
         # The live words: a second, small model on two threads, so the words
@@ -609,6 +611,21 @@ class Ear:
         Read-aloud switch is off."""
         return bool(getattr(self.args, "sounds", True)) and self.aloud()
 
+    def _cue(self, name: str):
+        """Play a cue and remember until when a chime is sounding. The blip
+        is left out: it plays while she is already talking."""
+        seconds = self.cues.play(name)
+        if seconds and name != "blip":
+            self._cue_until = max(self._cue_until, time.monotonic() + seconds + 0.2)
+        return seconds
+
+    def cue_playing(self, now: float) -> bool:
+        """Whether one of the ear's chimes is sounding. The microphone hears
+        the speakers, so while one plays the loop doesn't let a NEW
+        utterance begin (the chime would open one and blip at itself); an
+        utterance already open carries on, so she is never cut off."""
+        return now < self._cue_until
+
     def _on_state(self, state: str):
         """Every change of the light: the page hears of it, and some changes
         have a sound. The blip when it starts hearing her (from listening
@@ -620,14 +637,14 @@ class Ear:
         if state == "hearing":
             self._chime_owed = False         # she is talking: she knows it works
             if previous in ("listening", "drafting"):
-                self.cues.play("blip")
+                self._cue("blip")
         elif state == "thinking":
             if not self._thinking_chimed:
                 self._thinking_chimed = True
-                self.cues.play("thinking")
+                self._cue("thinking")
         elif state in ("sent", "saved", "offline"):
             self._thinking_chimed = False
-            self.cues.play("notice" if state == "offline" else state)
+            self._cue("notice" if state == "offline" else state)
 
     def note_paused(self, paused: bool):
         """The loop says, every frame, whether the ear is paused; coming
@@ -650,7 +667,7 @@ class Ear:
         self._chime_owed = False
         if self._last_chime is not None and now - self._last_chime < self.LISTENING_CHIME_GAP:
             return
-        if self.cues.play("listening"):
+        if self._cue("listening"):
             self._last_chime = now
 
     def idle_state(self) -> str:
@@ -855,7 +872,7 @@ class Ear:
             return self._speak_keeper(text, shown, rate)
         print(f"[{_clock()}] ear: {text}", flush=True)
         if cue:
-            self.cues.play(cue)
+            self._cue(cue)
         self._show_speaking(shown, text, rate, False, speaker="ear")
 
     def _speak_keeper(self, text: str, shown, rate: int):
@@ -1444,7 +1461,9 @@ def listen(args):
                     ear.handle_segment(segment, now)
                 continue
             ear.tick(now)
-            segment = cutter.feed(frame)
+            # While a chime plays, the cutter is given silence until she is
+            # already talking, so the ear's own sound never starts an utterance.
+            segment = cutter.feed(frame * 0 if ear.cue_playing(now) and not cutter.listening else frame)
             ear.hear_live(cutter, now)
             ear.hear_level(frame, cutter, now)
             ear.light.set("hearing" if cutter.listening else ear.idle_state())

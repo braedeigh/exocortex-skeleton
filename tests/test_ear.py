@@ -1221,3 +1221,13 @@ def test_a_page_that_stops_reading_is_never_dropped_for_levels_and_still_gets_th
             break
     assert data["state"] == "hearing"
     connection.close()
+
+
+def test_the_ears_own_chimes_cannot_start_an_utterance_but_the_blip_does_not_hold_her_back(ear):
+    ear.light.set("listening")
+    ear.light.set("sent")                                    # the done sound plays
+    assert ear.cue_playing(time.monotonic()), "the microphone hears it: no new utterance may begin on it"
+    assert not ear.cue_playing(time.monotonic() + 1.5), "and only while it sounds"
+    ear._cue_until = ear.light._held_until = 0
+    ear.light.set("listening"); ear.light.set("hearing")     # the blip, while she talks
+    assert ear.player.cues[-1] == "blip" and not ear.cue_playing(time.monotonic())
