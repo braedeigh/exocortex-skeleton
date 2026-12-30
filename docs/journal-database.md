@@ -518,6 +518,11 @@ aside, 508 cards with Keeper tags or notes taken out. Time zone:
 card times are the machine's local time (America/Chicago), checked against the
 cutover cards: the chat stamp −5 h matches to the second.
 
-**Threads come after.** Once a day is loaded, `scripts/thread_tending.py <day>`
-files it the way the nightly run files yesterday. Nothing files old days by
-itself: the nightly run only ever tends yesterday.
+**Threads come after, as their own job.** The loaded old days are not filed
+into threads or people yet, and `scripts/thread_tending.py <day>` can't do it as
+it stands: each thread starts after its "judged through" date in `state.json`
+(all December), so an old day is skipped; a thread that did run would write the
+old date back into `state.json`; and status, summaries and person sheets would
+judge as if the old day were yesterday. What a backfill mode needs (no
+`state.json`, labels only, many days per session) is build-log item #98. Nothing
+files old days by itself: the nightly run only ever tends yesterday.
