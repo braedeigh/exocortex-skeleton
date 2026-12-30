@@ -186,3 +186,46 @@ def test_the_light_page_refuses_an_unknown_light_and_a_change_that_is_not_one(pa
     assert page.post("/api/home/lights/nosuchbulb", json={"power": True}).status_code == 404
     assert page.post("/api/home/lights/all", json={"brightness": "very"}).status_code == 400
     assert page.post("/api/home/lights/all", json={}).status_code == 400
+
+
+def test_a_scene_is_saved_once_and_sets_the_lights_whenever_it_is_asked_for(bulbs, capsys):
+    assert house.main(["scene", "save", "Home colour", "living room", "--colour", "amber", "--brightness", "50"]) == 0
+    assert house.main(["scene", "save", "Nonsense", "kitchen", "--on"]) == 1, "a light that isn't one is caught at once"
+    assert house.main(["scene", "apply", "home colour"]) == 0
+    living_room = home.find("living room")[0]
+    state = home.DRIVERS["lifx"].state(living_room)
+    # The pretend Living Room is a white-only bulb: it takes the brightness
+    # and turns on, and keeps its whites.
+    assert state["power"] is True and round(state["brightness"], 2) == 0.5
+    assert house.main(["scene", "apply", "movie night"]) == 1
+    assert "no scene called 'movie night'; there is Home colour" in capsys.readouterr().err
+
+
+def test_a_timer_turns_the_light_on_at_its_hour_and_off_after_and_leaves_her_changes_alone(bulbs, capsys):
+    from datetime import datetime
+    assert house.main(["schedule", "add", "lamp", "--on-at", "10am", "--hours", "7", "--colour", "daylight",
+                       "--brightness", "100"]) == 0
+    assert "#1 lamp: on at 10:00 for 7 hours" in capsys.readouterr().out
+    lamp = home.find("lamp")[0]
+    driver = home.DRIVERS["lifx"]
+
+    def at(hour, minute=0, day=30):
+        return home.run_schedules(datetime(2026, 12, day, hour, minute))
+
+    assert at(9, 59) == [] and driver.state(lamp)["power"] is False
+    assert at(10, 0) == ["#1 lamp: on at 10:00 for 7 hours: switched on"]
+    on = driver.state(lamp)
+    assert on["power"] is True and on["kelvin"] == 5500 and round(on["brightness"], 2) == 1.0
+
+    # Every minute after does nothing, even when she has switched it off herself.
+    home.change("lamp", power=False)
+    assert at(10, 1) == [] and at(13, 30) == []
+    assert driver.state(lamp)["power"] is False
+    home.change("lamp", power=True)
+    assert at(17, 0) == ["#1 lamp: on at 10:00 for 7 hours: switched off"]
+    assert driver.state(lamp)["power"] is False and at(17, 1) == []
+
+    # The next day it happens again; a day this machine woke too late to
+    # matter is skipped rather than lighting up in the evening.
+    assert at(10, 5, day=31) == ["#1 lamp: on at 10:00 for 7 hours: switched on"]
+    assert house.main(["schedule", "remove", "1"]) == 0 and home.schedules() == {}

@@ -15,9 +15,20 @@ protocol in tools/ear/lifx_light.py (the same file the ear's status light
 uses), over the local Wi-Fi, with no LIFX account or cloud. A second kind of
 device later is one more driver class and one more entry in DRIVERS.
 
+Two more things are kept beside the devices, each its own store:
+
+  home_scenes      named light settings ("home colour", "aquarium"): which
+                   light, and what to set it to. apply_scene() sets them.
+  home_schedules   timers: a light (or a scene) on at a time of day for so
+                   many hours, then off. run_schedules() is asked once a
+                   minute (cron runs `scripts/house.py tick`) and acts only
+                   at the edges — the switch-on and the switch-off — so a
+                   light she changes by hand in between is left as she put it.
+
 Who uses this:
   routes/home.py     the light page's doors (/api/home/lights)
-  scripts/house.py   the house fairy's only hands, from the command line
+  scripts/house.py   the house fairy's only hands, from the command line,
+                     and the minute tick that runs the timers
 
 Nothing here knows any room or bulb name: those come from the network (the
 labels set in the LIFX app) and the owner's own notes in the vault.
@@ -30,11 +41,18 @@ adjuster thingy as well for a page in the exocortex."
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 
 import store
 from tools.ear import lifx_light
 
 STORE_NAME = "home_devices"
+SCENES = "home_scenes"
+SCHEDULES = "home_schedules"
+# A switch-on missed while this machine was off still happens late, inside
+# the window; one missed by more than this is skipped (it isn't wanted at
+# midnight). A switch-off is always caught up: a light left on is the worse miss.
+LATE_START_HOURS = 3
 FADE_MS = 400            # a change eases in over this long unless asked otherwise
 
 # Colour names the fairy (and anyone typing) can use, as hue degrees and
@@ -231,3 +249,166 @@ def colour_from_name(word: str):
         return {"hue": float(word) % 360, "saturation": 1.0}
     except ValueError:
         return None
+
+
+# ---------------------------------------------------------------------------
+# Scenes: named light settings.
+# ---------------------------------------------------------------------------
+
+_CHANGE_KEYS = ("power", "hue", "saturation", "brightness", "kelvin")
+
+
+def _slug(name: str) -> str:
+    return _words(name).replace(" ", "-")
+
+
+def scenes() -> dict:
+    return (store.read(SCENES, {}) or {}).get("scenes") or {}
+
+
+def save_scene(name: str, light: str, **changes) -> dict:
+    """Remember a named setting: `light` (a name, or "all") and what to set
+    it to. The light must exist now, so a typo is caught when it's saved,
+    not the morning it's used."""
+    find(light)
+    kept = {key: changes[key] for key in _CHANGE_KEYS if changes.get(key) is not None}
+    if not kept:
+        raise DeviceError("a scene needs something to set: on/off, brightness, warmth or a colour")
+    scene = {"name": name.strip(), "light": light, "changes": kept}
+    with store.mutate(SCENES, {}) as data:
+        data.setdefault("scenes", {})[_slug(name)] = scene
+    return scene
+
+
+def remove_scene(name: str) -> bool:
+    with store.mutate(SCENES, {}) as data:
+        return data.setdefault("scenes", {}).pop(_slug(name), None) is not None
+
+
+def apply_scene(name: str, duration_ms: int = FADE_MS) -> list:
+    scene = scenes().get(_slug(name))
+    if scene is None:
+        known = ", ".join(s["name"] for s in scenes().values())
+        raise DeviceError(f"no scene called {name!r}" + (f"; there is {known}" if known else "; none saved yet"))
+    changes = dict(scene["changes"])
+    changes.setdefault("power", True)
+    return change(scene["light"], duration_ms=duration_ms, **changes)
+
+
+# ---------------------------------------------------------------------------
+# Schedules: on at a time of day for so many hours, then off.
+# ---------------------------------------------------------------------------
+
+def _clock_time(text: str):
+    """"10", "10:00", "10am", "9:30 pm" -> (hour, minute)."""
+    match = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?\s*", str(text).lower())
+    if not match:
+        raise DeviceError(f"don't understand the time {text!r}; try 10:00 or 10am")
+    hour, minute = int(match.group(1)), int(match.group(2) or 0)
+    if match.group(3):
+        hour = hour % 12 + (12 if match.group(3).startswith("p") else 0)
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise DeviceError(f"{text!r} isn't a time of day")
+    return hour, minute
+
+
+def schedules() -> dict:
+    return (store.read(SCHEDULES, {}) or {}).get("schedules") or {}
+
+
+def add_schedule(light: str, on_at: str, hours: float, scene: str | None = None, **changes) -> dict:
+    """A light on every day at `on_at` for `hours`, then off. What it is set
+    to when it comes on is a scene (by name) or the changes given here; with
+    neither, it just comes on as it last was. Returns the schedule."""
+    if scene is not None and _slug(scene) not in scenes():
+        raise DeviceError(f"no scene called {scene!r}")
+    find(light)
+    hour, minute = _clock_time(on_at)
+    if not 0 < float(hours) <= 24:
+        raise DeviceError("hours must be more than 0 and at most 24")
+    kept = {key: changes[key] for key in _CHANGE_KEYS if changes.get(key) is not None}
+    with store.mutate(SCHEDULES, {}) as data:
+        table = data.setdefault("schedules", {})
+        number = 1 + max([int(key) for key in table] or [0])
+        schedule = {"id": str(number), "light": light, "on_at": f"{hour:02d}:{minute:02d}", "hours": float(hours),
+                    "scene": scene, "changes": kept}
+        table[schedule["id"]] = schedule
+    return schedule
+
+
+def remove_schedule(schedule_id: str) -> bool:
+    with store.mutate(SCHEDULES, {}) as data:
+        data.setdefault("fired", {}).pop(str(schedule_id), None)
+        return data.setdefault("schedules", {}).pop(str(schedule_id), None) is not None
+
+
+def describe_schedule(schedule: dict) -> str:
+    """"#1 Lamp: on at 10:00 for 7 hours (scene aquarium)"."""
+    hours = schedule["hours"]
+    hours_text = f"{int(hours)}" if float(hours).is_integer() else f"{hours:g}"
+    what = f" (scene {schedule['scene']})" if schedule.get("scene") else ""
+    return f"#{schedule['id']} {schedule['light']}: on at {schedule['on_at']} for {hours_text} hours{what}"
+
+
+def _windows(schedule: dict, now: datetime):
+    """The on-off windows that could matter now: the one that began today
+    and yesterday's (which may run past midnight)."""
+    hour, minute = _clock_time(schedule["on_at"])
+    for days_back in (1, 0):
+        start = (now - timedelta(days=days_back)).replace(hour=hour, minute=minute, second=0, microsecond=0)
+        yield start, start + timedelta(hours=float(schedule["hours"]))
+
+
+def run_schedules(now: datetime | None = None) -> list:
+    """Do whatever a schedule says is due, once: switch a light on at the
+    start of its window and off at the end. Remembers what it has done (in
+    the same store, under "fired"), so asking every minute does each thing
+    once, and a light she changed by hand in between is left alone. Returns
+    one line per thing done."""
+    now = now or datetime.now()
+    done = []
+    data = store.read(SCHEDULES, {}) or {}
+    before = data.get("fired") or {}
+    fired = {key: dict(value) for key, value in before.items()}     # a copy, so a change shows against `before`
+    for schedule in (data.get("schedules") or {}).values():
+        marks = fired.get(schedule["id"]) or {}
+        for start, end in _windows(schedule, now):
+            key = start.date().isoformat()
+            if start <= now < end and not marks.get(f"on:{key}"):
+                marks[f"on:{key}"] = now.isoformat(timespec="seconds")
+                if now - start <= timedelta(hours=LATE_START_HOURS):
+                    done.append(_switch_on(schedule))
+            elif now >= end and marks.get(f"on:{key}") and not marks.get(f"off:{key}"):
+                marks[f"off:{key}"] = now.isoformat(timespec="seconds")
+                done.append(_switch_off(schedule))
+        # Only the last few days' marks are worth keeping.
+        cutoff = (now - timedelta(days=3)).date().isoformat()
+        fired[schedule["id"]] = {k: v for k, v in marks.items() if k.split(":", 1)[1] >= cutoff}
+    if fired != before:
+        with store.mutate(SCHEDULES, {}) as stored:
+            stored["fired"] = {key: value for key, value in fired.items() if key in (stored.get("schedules") or {})}
+    return done
+
+
+def _switch_on(schedule: dict) -> str:
+    try:
+        if schedule.get("scene"):
+            results = apply_scene(schedule["scene"], duration_ms=2000)
+        else:
+            results = change(schedule["light"], power=True, duration_ms=2000, **(schedule.get("changes") or {}))
+    except DeviceError as exc:
+        return f"{describe_schedule(schedule)}: couldn't switch on ({exc})"
+    missing = [light["label"] for light in results if not light.get("reachable")]
+    return f"{describe_schedule(schedule)}: switched on" + (f" (not answering: {', '.join(missing)})" if missing else "")
+
+
+def _switch_off(schedule: dict) -> str:
+    light = schedule["light"]
+    if schedule.get("scene"):
+        light = (scenes().get(_slug(schedule["scene"])) or {}).get("light", light)
+    try:
+        results = change(light, power=False, duration_ms=2000)
+    except DeviceError as exc:
+        return f"{describe_schedule(schedule)}: couldn't switch off ({exc})"
+    missing = [item["label"] for item in results if not item.get("reachable")]
+    return f"{describe_schedule(schedule)}: switched off" + (f" (not answering: {', '.join(missing)})" if missing else "")
