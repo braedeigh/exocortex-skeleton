@@ -616,9 +616,10 @@ class FakeSender:
     def send(self, payload, timeout=None, keep=True):
         self.sent.append((payload, timeout))
         self.kept.append(keep)
-        if payload["kind"] == "house":
-            return {"ok": True, "id": None, "kind": "house", "reply": "",
-                    "pending": {"conv": "house-conv", "offset": 0, "card": None, "kind": "house"}}
+        if payload["kind"] in ("house", "spark"):       # a mode's fairy: answered later, never a card
+            kind = payload["kind"]
+            return {"ok": True, "id": None, "kind": kind, "reply": "",
+                    "pending": {"conv": f"{kind}-conv", "offset": 0, "card": None, "kind": kind}}
         return {"ok": True, "id": "x", "reply": "I heard the bread rose." if payload.get("closed_by") == "command"
                 or payload["kind"] == "command" else ""}
 
@@ -912,6 +913,90 @@ def test_thanks_house_ends_the_conversation_at_once(ear):
     assert ear.mode is None and len(ear.sender.sent) == 1
     ear.handle_utterance("Hi, how's it going in here?", now=11.0)
     assert ear.draft.text == "Hi, how's it going in here?"
+
+
+# ---- coding mode: talking to Spark ---------------------------------------------
+
+def test_hey_spark_keeps_the_whole_hour_for_spark_until_she_says_back_to_journaling(windowed):
+    ear = windowed
+    house_answers(ear, "Passed it on to the phone session.", "Added that too.")
+    ear.handle_utterance("Something for the journal first.", now=1.0)
+    ear.handle_utterance("Hey Spark, the phone chip is too small", now=5.0)
+    assert ear.player.cues == ["spark"] and ear.idle_state() == "spark"
+    assert ear.look()["mode"]["kind"] == "spark"
+    ear.handle_utterance("send it", now=8.0)
+    (payload, _), = ear.sender.sent
+    assert (payload["kind"], payload["text"], payload["closed_by"]) == ("spark", "the phone chip is too small", "command")
+    assert ear.sender.kept == [False], "never spooled for later"
+
+    # Talking while Spark is still answering is for Spark, not the journal.
+    ear.handle_utterance("And make the label bigger too.", now=8.5)
+    assert ear.draft.text == "Something for the journal first."
+    ear.handle_utterance("send it", now=9.0)
+    assert [p["text"] for p, _ in ear.sender.sent][1] == "And make the label bigger too."
+    until(lambda: len(ear.say.said) == 2)
+    assert ear.say.voice == "Karen", "Spark's Mac voice is its own"
+    assert ear.look()["speaking"]["speaker"] == "spark"
+
+    # The hour starts when the reply has played, and runs out only after a
+    # whole hour of quiet.
+    ear.say.alive = False
+    ear.tick(12.0)
+    assert ear.follow_up_until == 12.0 + 3600
+    ear.tick(12.0 + 3599)
+    assert ear.mode is not None
+    ear.handle_utterance("Back to journaling.", now=12.0 + 3599.5)
+    assert ear.mode is None and ear.look()["mode"] is None
+    # The journal entry she had open underneath was saved quietly after its
+    # own minute, as always: it is in the journal, and nothing of Spark's is.
+    assert [(p["kind"], p["closed_by"]) for p, _ in ear.sender.sent] == [
+        ("spark", "command"), ("spark", "command"), ("note", "silence")]
+    assert ear.sender.sent[2][0]["text"] == "Something for the journal first."
+    ear.handle_utterance("Back to my day.", now=3700.0)
+    assert ear.draft.text == "Back to my day.", "and she is journaling again"
+
+
+def test_a_spark_entry_left_in_quiet_still_goes_and_its_reply_is_shown_not_spoken(windowed):
+    ear = windowed
+    house_answers(ear, "Want me to file that as an idea?")
+    ear.handle_utterance("Hey spark, maybe the ear should", now=5.0)
+    ear.tick(65.0)
+    (payload, _), = ear.sender.sent
+    assert (payload["kind"], payload["text"], payload["closed_by"]) == ("spark", "maybe the ear should", "silence")
+    until(lambda: ear.look()["speaking"] and ear.look()["speaking"]["text"] == "Want me to file that as an idea?")
+    assert ear.say.said == [] and ear.look()["speaking"]["aloud"] is False
+    assert ear.mode is not None, "still Spark's hour"
+
+
+def test_waking_spark_and_saying_nothing_still_leaves_its_hour_open(ear):
+    ear.handle_utterance("Hey Spark.", now=5.0)
+    ear.tick(66.0)
+    assert ear.mode is not None and ear.follow_up_until == 5.0 + 3600
+    ear.tick(5.0 + 3600)
+    assert ear.mode is None
+
+
+def test_back_to_journal_said_plainly_ends_any_mode_even_the_house(ear):
+    ear.handle_utterance("Hi house, dim the lamp", now=5.0)
+    ear.handle_utterance("Back to journal.", now=7.0)
+    assert ear.mode is None and ear.sender.sent == []
+    ear.handle_utterance("Hey Spark, look at this", now=9.0)
+    ear.handle_utterance("Take me back to the journal, please.", now=10.0)
+    assert ear.mode is None
+    ear.handle_utterance("I went back to my journal yesterday.", now=12.0)
+    assert ear.draft.text == "I went back to my journal yesterday.", "only the whole sentence is an exit"
+
+
+def test_a_fairy_that_hears_she_wants_the_journal_back_switches_the_ear_once_it_has_spoken(ear):
+    ear.POLL_SECONDS = 0
+    ear.sender.poll_reply = lambda pending, device: {"done": True, "reply": "Sure, back to your journal.", "leave": True}
+    ear.handle_utterance("Hey Spark, okay I'm done with code stuff, send it", now=5.0)
+    until(lambda: ear.say.said == ["Sure, back to your journal."])
+    ear.tick(6.0)
+    assert ear.mode is not None, "not while the goodbye is still playing"
+    ear.say.alive = False
+    ear.tick(7.0)
+    assert ear.mode is None
 
 
 def test_houses_reply_asks_for_its_own_designed_voice_and_falls_back_to_a_mac_voice_saying_why(

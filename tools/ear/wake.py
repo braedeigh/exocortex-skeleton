@@ -2,8 +2,8 @@
 
 ear.py runs every transcript through parse() before sending it: a line that opens
 with the wake phrase is a command (sent with kind "command", the phrase stripped),
-one that opens with a mode's wake phrase ("hi house", see modes.py) is that
-mode's kind ("house"), anything else is a note. Pure text, no audio — tests/test_ear.py covers the
+one that opens with a mode's wake phrase ("hi house", "hey Spark", see
+modes.py) is that mode's kind ("house", "spark"), anything else is a note. Pure text, no audio — tests/test_ear.py covers the
 spellings Whisper actually produces for the phrase.
 
 Why fuzzy: Whisper has never heard the word "exo", so it writes what it thinks it
@@ -32,7 +32,7 @@ _WAKE = re.compile(
 
 @dataclass(frozen=True)
 class Heard:
-    kind: str   # "note", "command", or a mode's kind ("house")
+    kind: str   # "note", "command", or a mode's kind ("house", "spark")
     text: str   # what to record (the wake phrase removed for a command)
 
 

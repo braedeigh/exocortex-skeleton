@@ -99,6 +99,11 @@ then, and let go once Parakeet is back.
   model) and `/speak` takes `"voice"`; with no `house.wav` it answers 404 and
   the ear uses the Mac voice Moira (`--house-voice`), logging why. A house
   request is never spooled (`Sender.send(keep=False)`) and never journaled.
+- **Spark has one too** (`speaker="spark"`, "hey Spark" coding mode, the SPARK
+  row in `modes.py`; `spark.wav`, Mac fallback Karen, `--spark-voice`). It
+  `stays` (the hour is its own, even while it answers) and `send_on_silence`.
+  "Back to journal" ends any mode (`modes.BACK_TO_JOURNAL`); a fairy's reply
+  with `leave: true` (routes/ear.py LEAVE_MARKER) ends it once it has played.
 - **The voice venv is separate** (`voice/venv`, Python 3.12 via `uv`,
   `sh voice/setup.sh`). `ear.py` never imports it; it starts `serve.py` as a
   subprocess (pid logged, stopped at exit, and `serve.py` exits when its

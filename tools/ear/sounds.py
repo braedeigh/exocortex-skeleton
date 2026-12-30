@@ -61,6 +61,9 @@ CUES = {
     "notice":    [(523.3, 0.00, 0.07, 0.15), (523.3, 0.16, 0.07, 0.15)],
     # house: a low, warm rising three — "you're talking to the house now".
     "house":     [(261.6, 0.00, 0.34, 0.16), (329.6, 0.12, 0.34, 0.15), (392.0, 0.24, 0.45, 0.14)],
+    # spark: a bright quick rising three, higher than the house's — "you're
+    # talking to Spark now".
+    "spark":     [(523.3, 0.00, 0.20, 0.14), (659.3, 0.09, 0.20, 0.13), (987.8, 0.18, 0.34, 0.12)],
     # error: three low falling notes — "something is wrong, look at the
     # screen". The one cue meant to be unmistakable, still never loud.
     "error":     [(392.0, 0.00, 0.20, 0.22), (329.6, 0.20, 0.20, 0.22), (261.6, 0.40, 0.32, 0.22)],

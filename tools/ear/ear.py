@@ -10,7 +10,7 @@ nothing in the Flask app imports this. It touches
   draft.py       holds utterances until the entry is done: "send it" or a
                  minute of quiet (pure, tested)
   wake.py        tells a "hey exo" command from a plain thought (pure, tested)
-  modes.py       the conversations the ear can switch into ("hi house"):
+  modes.py       the conversations the ear can switch into ("hi house", "hey Spark"):
                  who answers, how long it listens after, how it ends (pure)
   window.py      the live page on this machine: the state, the entry being
                  spoken (which she can edit there), the words as they come,
@@ -56,7 +56,11 @@ Flow, in one loop: microphone frames -> Segmenter -> an utterance -> Parakeet
 the ear into a conversation with the house (modes.py, Ear.feed_mode): words
 gather into a house entry until "send it", House answers in its own voice,
 and the ear listens for the house a little longer before going back to
-journaling; none of it goes in the journal. Anything else joins
+journaling; none of it goes in the journal. "Hey Spark" is coding mode, the
+same way for about an hour: everything she says is Spark's until she says
+"back to journaling" (or Spark understands she wants to), and an entry left
+in a minute's quiet still goes to Spark, its reply shown, not read out.
+Anything else joins
 the Draft (draft.py): pauses don't end an entry; "send it" does, and the
 Keeper answers out loud in its own voice (Voice; the Mac voice when that
 can't answer); a minute of silence does too, quietly. The ear itself has no
@@ -227,7 +231,7 @@ class Light:
     bulb, `shortcuts run "Exo {state}"`, anything. With no template it only
     prints, which is the dry-run light."""
     STATES = ("listening", "hearing", "drafting", "heard", "thinking", "sent", "saved", "offline", "paused",
-              "house")
+              "house", "spark")
 
     HOLD_SECONDS = {"sent": 2.0, "saved": 3.0, "offline": 3.0}
 
@@ -596,6 +600,7 @@ def _clock() -> str:
 
 DEFAULT_SPEECH_RATE = 185      # words per minute; `say` and the words on screen both keep this pace
 DEFAULT_HOUSE_MAC_VOICE = "Moira"   # House's Mac voice until its own is designed: a low woman's voice, unlike the Keeper's
+DEFAULT_SPARK_MAC_VOICE = "Karen"   # Spark's until its own is designed: a bright one, unlike the Keeper's or House's
 LEVELS_PER_SECOND = 20         # how finely a reply's loudness shape is sent to the page
 
 
@@ -738,7 +743,7 @@ class Voice:
                 pass
 
     def open_stream(self, text: str, voice: str = "keeper"):
-        """Ask the designed voice named `voice` ("keeper" or "house") for
+        """Ask the designed voice named `voice` ("keeper", "house", "spark") for
         `text` as it is being made. Returns (samples a second, the pieces of
         16-bit sound); raises if the first sound doesn't come in time."""
         request = urllib.request.Request(self.server_url.rstrip("/") + "/speak",
@@ -880,7 +885,9 @@ class Ear:
         self._mode_last = 0.0           # when she last said something into it
         self.follow_up_until = None     # the loop clock time the after-reply listening ends
         self._follow_up_owed = False    # a mode reply is on its way or playing: listen once it ends
+        self._leave_owed = False        # the fairy's reply said "back to the journal": go once it has played
         self.house_mac_voice = getattr(args, "house_voice", None) or DEFAULT_HOUSE_MAC_VOICE
+        self.spark_mac_voice = getattr(args, "spark_voice", None) or DEFAULT_SPARK_MAC_VOICE
         self.window = None        # the live page (window.py); listen() opens it
         self.popup = None         # the pop-up window's process (popup.py), when there is one
         self.actions: "queue.Queue" = queue.Queue()   # buttons pressed in the window, done by the loop
@@ -963,7 +970,7 @@ class Ear:
         self._show_state(state)
         if state == "hearing":
             self._chime_owed = False         # she is talking: she knows it works
-            if previous in ("listening", "drafting", "house"):
+            if previous in ("listening", "drafting") or previous in (m.light for m in modes.MODES):
                 self._cue("blip")
         elif state == "thinking":
             if not self._thinking_chimed:
@@ -1003,7 +1010,7 @@ class Ear:
         # from the waiting thread, "thinking" was painted over a frame later
         # and a reply on its way looked like nothing happening. An open draft
         # still wins, because she is mid-entry and that is what she is doing.
-        # In a mode (talking to the house), the mode's own colour, except
+        # In a mode (talking to the house, or Spark), the mode's own colour, except
         # while its reply is being thought of.
         if self.mode is not None:
             return "thinking" if self.awaiting else self.mode.light
@@ -1033,8 +1040,11 @@ class Ear:
         """Whether what she says now is for the mode: while an entry for it
         is open (woken, not yet sent), and in the follow-up listening after
         its reply has played. Between "send it" and the end of the reply it
-        isn't: what she says then is a journal thought."""
-        return self.mode is not None and (self._mode_open or self.follow_up_until is not None)
+        is a journal thought, except in a mode that `stays` (Spark), whose
+        whole window is its own."""
+        if self.mode is None:
+            return False
+        return self.mode.stays or self._mode_open or self.follow_up_until is not None
 
     def active_draft(self):
         """The draft the page shows and edits: the mode's while she is
@@ -1042,8 +1052,8 @@ class Ear:
         return self.mode_draft if self.listening_for_mode() else self.draft
 
     def enter_mode(self, mode, now: float):
-        """She said a mode's wake phrase. Switching into it plays the house
-        cue; saying it again while already in it just opens a new entry."""
+        """She said a mode's wake phrase. Switching into it plays the mode's
+        own cue (sounds.py: "house", "spark"); saying it again while already in it just opens a new entry."""
         if self.mode is not mode:
             self.mode = mode
             print(f"[{_clock()}] {mode.label.lower()}: talking to the {mode.label.lower()}; "
@@ -1077,13 +1087,18 @@ class Ear:
 
     def tick_mode(self, now: float):
         """Every frame while a mode is on: three ways the conversation ends.
-        An entry left in silence past the draft timeout is not sent (lights
-        shouldn't change unasked): it is kept in the local log, the notice
-        sound plays, and the ear goes back to journaling. A reply that has
-        finished playing starts the follow-up listening; the follow-up
-        running out with nothing said ends it."""
+        An entry left in silence past the draft timeout is not sent by House
+        (lights shouldn't change unasked): it is kept in the local log, the
+        notice sound plays, and the ear goes back to journaling. Spark's
+        (`send_on_silence`) is sent, marked as closed by silence. A reply
+        that has finished playing starts the follow-up listening; the
+        follow-up running out with nothing said ends it."""
         mode = self.mode
         closed = self.mode_draft.tick(now)
+        if closed is not None and mode.send_on_silence:
+            print(f"[{_clock()}] {mode.label.lower()}: quiet for {int(self.mode_draft.timeout_seconds)}s; "
+                  f"sent as it is", flush=True)
+            return self.send_mode_entry(closed)
         if closed is not None:
             print(f"[{_clock()}] {mode.label.lower()}: quiet for {int(self.mode_draft.timeout_seconds)}s; "
                   f"not sent: {closed.text}", flush=True)
@@ -1095,12 +1110,20 @@ class Ear:
             self._write_log(entry)
             self._cue("notice")
             return self.leave_mode("an entry left in silence is not sent")
+        if self._leave_owed and not self.is_speaking():
+            return self.leave_mode(f"{mode.name or mode.label} heard she wanted the journal back")
         if self._mode_open and not self.mode_draft.pending and now - self._mode_last >= self.mode_draft.timeout_seconds:
-            return self.leave_mode("woken, then nothing said")
+            if not mode.stays:
+                return self.leave_mode("woken, then nothing said")
+            # Woken and nothing said yet: a mode that stays just listens out
+            # its window, counted from when she woke it.
+            self._mode_open = False
+            self.follow_up_until = self._mode_last + mode.follow_up
+            self._show_mode()
         if self._follow_up_owed and not self.awaiting and not self.is_speaking():
             self._follow_up_owed = False
             self.follow_up_until = now + mode.follow_up
-            print(f"[{_clock()}] {mode.label.lower()}: listening for the {mode.label.lower()} "
+            print(f"[{_clock()}] {mode.label.lower()}: listening for {mode.name or mode.label} "
                   f"for {int(mode.follow_up)}s", flush=True)
             self._show_mode()
         if (self.follow_up_until is not None and now >= self.follow_up_until and not self._mode_open
@@ -1116,46 +1139,52 @@ class Ear:
         self._mode_open = False
         self.follow_up_until = None
         self._follow_up_owed = False
+        self._leave_owed = False
         self._chime_owed = True
         print(f"[{_clock()}] back to journaling ({why})", flush=True)
         self._show_mode()
         self._show_draft()
 
     def send_mode_entry(self, closed: drafting.Closed):
-        """A finished entry for the mode, closed by "send it": sent at once
-        (never spooled), and its reply awaited and spoken in the mode's own
-        voice. Kept in the local log; never in the journal."""
+        """A finished entry for the mode, closed by "send it" (or, for a mode
+        that sends on silence, by a minute of quiet): sent at once (never
+        spooled), and its reply awaited and spoken in the mode's own voice
+        — shown only, when silence closed it, the way a quiet journal entry
+        gets no voice. Kept in the local log; never in the journal."""
         mode = self.mode
+        closed_by = closed.closed_by
         heard = wake.Heard(kind=mode.kind, text=closed.text)
-        print(f"[{_clock()}] to the {mode.label.lower()}: {closed.text}", flush=True)
-        entry = self._log_entry(heard, closed_by="command")
+        print(f"[{_clock()}] to {mode.name or mode.label}: {closed.text}", flush=True)
+        entry = self._log_entry(heard, closed_by=closed_by)
         if closed.spoken is not None and closed.spoken != closed.text:
             entry["spoken"] = closed.spoken
         self._mode_open = False
         self._follow_up_owed = True
         self._show_draft()
         self._show_mode()
-        shown = self._show_entry(heard, closed_by="command")
+        shown = self._show_entry(heard, closed_by=closed_by)
         if not self.sender:
             self.light.set("sent")
             self.speak("Got it.", shown=shown)
             self._write_log(entry)
             return
         self.light.set("thinking")
-        payload = build_payload(heard, datetime.now(), self.args.device_name, self.args.secret, closed_by="command")
+        payload = build_payload(heard, datetime.now(), self.args.device_name, self.args.secret, closed_by=closed_by)
         reply = self.sender.send(payload, timeout=self.REPLY_TIMEOUT, keep=False)
         entry["sent"] = bool(reply and reply.get("ok"))
         if reply is None:
             self._show_change(shown, status="unsent")
             self.light.set("offline")
-            self.speak(f"The {mode.label.lower()} couldn't be reached. Nothing was changed.", shown=shown, cue="notice")
+            name = mode.name or mode.label
+            self.speak(f"{name[0].upper() + name[1:]} couldn't be reached. Nothing was sent.", shown=shown, cue="notice")
         elif not reply.get("ok"):
             self._show_change(shown, status="refused")
             self.light.set("offline")
         elif reply.get("pending"):
             self._show_change(shown, status="sent", awaiting=True)
             threading.Thread(target=self.await_reply, args=(reply["pending"],),
-                             kwargs={"shown": shown, "speaker": mode.speaker}, daemon=True).start()
+                             kwargs={"shown": shown, "speaker": mode.speaker,
+                                     "quietly": closed_by == "silence"}, daemon=True).start()
         else:
             # The server answered itself ("The house is busy…"): the ear's
             # own news, shown with the notice tap.
@@ -1313,41 +1342,57 @@ class Ear:
         self._write_log(entry)
 
     def await_reply(self, pending: dict, sleep=time.sleep, clock=time.monotonic, shown=None,
-                    speaker: str = "keeper"):
-        """Poll the reply door until the Keeper (or, with speaker "house",
-        House) has answered, then speak it in that voice. Gives up out loud
-        after KEEPER_WAIT so the loop always closes; a Keeper reply still
-        lands in the journal when it comes. While this runs the entry is
-        counted in `awaiting`, which is what keeps the light on "thinking"
-        (see idle_state)."""
-        who = "The house" if speaker == "house" else "The Keeper"
+                    speaker: str = "keeper", quietly: bool = False):
+        """Poll the reply door until the Keeper (or a mode's fairy, named by
+        its speaker: "house", "spark") has answered, then speak it in that
+        voice — or only show it, `quietly`, for an entry silence closed.
+        Gives up out loud after KEEPER_WAIT (a mode's own `wait`) so the loop
+        always closes; a Keeper reply still lands in the journal when it
+        comes. A reply marked `leave` (the fairy understood she wants to go
+        back to journaling) ends the mode once it has played. While this
+        runs the entry is counted in `awaiting`, which is what keeps the
+        light on "thinking" (see idle_state)."""
+        mode = next((m for m in modes.MODES if m.speaker == speaker), None)
+        who = "The Keeper"
+        if mode is not None:
+            name = mode.name or mode.label
+            who = name[0].upper() + name[1:]
         self.awaiting += 1
         self.light.set("thinking")
         print(f"[{_clock()}] {who.lower()} has it", flush=True)
-        if self.aloud():
+        if self.aloud() and not quietly:
             self.voice.warm()
         try:
-            deadline = clock() + self.KEEPER_WAIT
+            deadline = clock() + (mode.wait if mode is not None else self.KEEPER_WAIT)
             while clock() < deadline:
                 sleep(self.POLL_SECONDS)
                 answer = self.sender.poll_reply(pending, self.args.device_name)
                 if answer is None:
                     continue                 # unreachable for a moment; keep asking
                 if answer.get("done"):
-                    reply = answer.get("reply") or ("Done." if speaker == "house" else "Saved.")
+                    reply = answer.get("reply") or ("Done." if mode is not None else "Saved.")
                     print(f"[{_clock()}] {speaker}: {reply}", flush=True)
                     self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
                     self._log_change(pending.get("card"), reply=answer.get("reply") or "")
+                    if answer.get("leave") and mode is not None and self.mode is mode:
+                        print(f"[{_clock()}] {mode.label.lower()}: she wants the journal back; "
+                              f"going back once this has played", flush=True)
+                        self._leave_owed = True
                     self.light.set("sent")
-                    if answer.get("reply"):
+                    if answer.get("reply") and quietly:
+                        rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
+                        self._show_speaking(shown, reply, rate, False, speaker=speaker)
+                    elif answer.get("reply"):
                         self.speak(reply, shown=shown, speaker=speaker)
                     else:
                         self.speak(reply, shown=shown, cue="notice")     # the turn ended with no words
                     return
             self._show_change(shown, awaiting=False, late=True)
             self.light.set("sent")
-            if speaker == "house":
-                self.speak("The house didn't answer in time.", shown=shown, cue="notice")
+            if mode is not None and mode.stays:
+                self.speak(f"{who} is still on it. The answer will be in its chat.", shown=shown, cue="notice")
+            elif mode is not None:
+                self.speak(f"{who} didn't answer in time.", shown=shown, cue="notice")
             else:
                 self.speak("The Keeper is still thinking. The answer will be in the journal.", shown=shown, cue="notice")
         finally:
@@ -1367,7 +1412,8 @@ class Ear:
         microphone isn't allowed) is the error sound, played even with the
         Read-aloud switch off, and words that stay on the page.
 
-        `speaker="keeper"` is the Keeper's reply, `speaker="house"` House's:
+        `speaker="keeper"` is the Keeper's reply, `speaker="house"` House's,
+        `speaker="spark"` Spark's:
         played in its own voice while that is still being made, else in a Mac
         voice, and put on the page with the pace and loudness shape of that
         very sound, timed from when it starts playing (_speak_voice)."""
@@ -1382,7 +1428,7 @@ class Ear:
                 _play_file(sounds.make_cue("error", self.cues.folder))
             self._show_speaking(shown, text, rate, False, speaker="ear", warning=True)
             return
-        if speaker in ("keeper", "house"):
+        if speaker == "keeper" or speaker in (m.speaker for m in modes.MODES):
             return self._speak_voice(text, shown, rate, speaker)
         print(f"[{_clock()}] ear: {text}", flush=True)
         if cue:
@@ -1402,13 +1448,13 @@ class Ear:
         self._show_speaking(shown, text, rate, True, speaker=speaker, preparing=True)
         if self.voice.server_url and self._speak_streamed(text, shown, rate, speaker):
             return
-        mac_voice = self.house_mac_voice if speaker == "house" else self.voice.mac_voice
+        mac_voice = {"house": self.house_mac_voice, "spark": self.spark_mac_voice}.get(speaker, self.voice.mac_voice)
         if not self.voice.server_url:
             print(f"  {speaker} voice: no designed voice running; using the Mac voice "
                   f"({mac_voice or 'the default one'})", flush=True)
         rendering = self.voice.mac(text, mac_voice)
-        if rendering is None and mac_voice and speaker == "house":
-            print(f"  house voice: the Mac voice {mac_voice!r} didn't work; using the default one", flush=True)
+        if rendering is None and mac_voice and speaker != "keeper":
+            print(f"  {speaker} voice: the Mac voice {mac_voice!r} didn't work; using the default one", flush=True)
             rendering = self.voice.mac(text, None)
         playing = _play_file(rendering["path"]) if rendering else None
         if playing is None:
@@ -1770,8 +1816,8 @@ def earlier_entries(heard_log: pathlib.Path, spool: pathlib.Path, limit: int = 2
             if entry is not None:
                 entry.update({k: v for k, v in logged.items() if k not in ("heard_at", "card")})
             continue
-        # Something said to the house is never spooled: it went, or it didn't.
-        if logged.get("kind") == "house":
+        # Something said to a mode (House, Spark) is never spooled: it went, or it didn't.
+        if logged.get("kind") in (m.kind for m in modes.MODES):
             status = "dropped" if logged.get("dropped") else "sent" if logged.get("sent") else "unsent"
         elif logged.get("refused"):
             status = "refused"
@@ -1916,6 +1962,7 @@ def start_voice(ear: "Ear", args, home: pathlib.Path):
     python = VOICE_DIR / "venv" / "bin" / "python3"
     clip = home / "voice" / "keeper.wav"
     house_clip = home / "voice" / "house.wav"
+    spark_clip = home / "voice" / "spark.wav"
     if not getattr(args, "neural_voice", True):
         print("keeper voice: off (--no-neural-voice); replies use the Mac voice", flush=True)
         return None
@@ -1925,10 +1972,13 @@ def start_voice(ear: "Ear", args, home: pathlib.Path):
     if not house_clip.exists():
         print("house voice: not designed yet, so House speaks in a Mac voice "
               "(to design it: voice/venv/bin/python3 voice/design.py --voice house)", flush=True)
+    if not spark_clip.exists():
+        print("spark voice: not designed yet, so Spark speaks in a Mac voice "
+              "(to design it: voice/venv/bin/python3 voice/design.py --voice spark)", flush=True)
     if not clip.exists():
         print("keeper voice: not designed yet, so replies use the Mac voice "
               "(to design it: voice/venv/bin/python3 voice/design.py)", flush=True)
-        if not house_clip.exists():
+        if not house_clip.exists() and not spark_clip.exists():
             return None
     port = getattr(args, "voice_port", 8766)
     process = subprocess.Popen([str(python), str(VOICE_DIR / "serve.py"), "--port", str(port), "--home", str(home)])
@@ -2399,6 +2449,8 @@ def main(argv=None):
                         help="the Mac voice the Keeper falls back to when its own voice can't answer (default: --voice)")
     parser.add_argument("--house-voice", default=os.environ.get("EXO_EAR_HOUSE_VOICE"),
                         help=f"the Mac voice House uses until its own is designed (default {DEFAULT_HOUSE_MAC_VOICE})")
+    parser.add_argument("--spark-voice", default=os.environ.get("EXO_EAR_SPARK_VOICE"),
+                        help=f"the Mac voice Spark uses until its own is designed (default {DEFAULT_SPARK_MAC_VOICE})")
     parser.add_argument("--no-neural-voice", dest="neural_voice", action="store_false",
                         help="don't use the Keeper's designed voice (voice/); the Mac voice reads its replies")
     parser.add_argument("--voice-port", type=int, default=int(os.environ.get("EXO_EAR_VOICE_PORT", 8766)),

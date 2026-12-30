@@ -16,16 +16,18 @@ that one, p plays them again, r makes four more, q stops without keeping
 anything.
 
 The one kept is written to ~/.local/share/exo-ear/voice/ under the voice's
-name (keeper or house):
+name (keeper, house or spark):
 
   <name>.wav    the clip; every reply is cloned from it (serve.py), which is
                 what keeps the voice the same from one day to the next
   <name>.json   what it says (the clone needs the exact words), the
                 description, the model, and when it was made
 
-`--auto` makes the candidates without playing them or asking, and keeps the
-lowest-pitched one (median pitch, see pitch_of): for a voice described as low,
-a fair guess when nobody is there to listen. It prints each one's pitch.
+`--auto` makes the candidates without playing them or asking, and keeps one
+by its median pitch (pitch_of), as the voice's `auto_pick` in voices.json
+says: "lowest" (the default, for a voice described as low, like House's) or
+"middle" (the one nearest the others' median, the least extreme, for Spark's).
+A fair guess when nobody is there to listen. It prints each one's pitch.
 
 Doing this again replaces both. The design model is big (1.7B): on a Mac
 with 8 GB of memory, next to the ear's Whisper, it may not fit, so it says
@@ -134,6 +136,20 @@ def play(path: pathlib.Path):
         print(f"  (no afplay here; the clip is at {path})")
 
 
+def auto_choice(pitches, pick: str = "lowest"):
+    """Which candidate --auto keeps (numbered from 1), and how it was chosen.
+    A candidate with no pitch (silence, noise) is never kept unless all are.
+    "lowest" keeps the lowest; "middle" the one nearest the median of them."""
+    heard = [(pitch, number) for number, pitch in enumerate(pitches, 1) if pitch > 0]
+    if not heard:
+        return 1, "the first (none had a pitch)"
+    if pick == "middle":
+        ordered = sorted(pitch for pitch, _ in heard)
+        median = ordered[len(ordered) // 2]
+        return min(heard, key=lambda item: (abs(item[0] - median), item[1]))[1], "the middle one"
+    return min(heard)[1], "the lowest"
+
+
 def main(argv=None):
     voices = json.loads((HERE / "voices.json").read_text())
     parser = argparse.ArgumentParser(description="Design a voice (the Keeper's, or House's) and keep the one you like.")
@@ -142,7 +158,7 @@ def main(argv=None):
     parser.add_argument("--sample", help="the sentence each candidate says (default: from voices.json)")
     parser.add_argument("--model", help="the design model (default: from voices.json)")
     parser.add_argument("--auto", action="store_true",
-                        help="don't play or ask: keep the lowest-pitched candidate")
+                        help="don't play or ask: keep one by pitch (voices.json auto_pick)")
     args = parser.parse_args(argv)
     chosen = voices[args.voice]
     args.description = args.description or chosen["description"]
@@ -171,12 +187,11 @@ def main(argv=None):
             made.append(sounds.write_wav(folder / f"candidate-{number}.wav", samples, rate))
             pitches.append(pitch_of(samples, rate))
             print(f"  number {number}: median pitch {pitches[-1]:.0f} Hz", flush=True)
-        # Nobody listening: keep the lowest voice that has a pitch at all.
+        # Nobody listening: keep one by pitch, among those that have one.
         choice = "replay"
         if args.auto:
-            heard = [(pitch, number) for number, pitch in enumerate(pitches, 1) if pitch > 0]
-            choice = min(heard)[1] if heard else 1
-            print(f"--auto: keeping number {choice}, the lowest", flush=True)
+            choice, how = auto_choice(pitches, chosen.get("auto_pick", "lowest"))
+            print(f"--auto: keeping number {choice}, {how}", flush=True)
         while choice == "replay" and not args.auto:
             for number, path in enumerate(made, 1):
                 print(f"  {number}", flush=True)

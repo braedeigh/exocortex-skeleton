@@ -331,7 +331,7 @@ silence it says so out loud, and the log says why.
 
 `--light` takes a shell command run on every state change, with `{state}`
 replaced by one of `listening`, `hearing`, `drafting`, `heard`, `thinking`,
-`sent`, `saved`, `offline`, `paused`, `house`.
+`sent`, `saved`, `offline`, `paused`, `house`, `spark`.
 
 **A LIFX bulb** works over the local network, no account. With the Mac on
 the same Wi-Fi as the bulbs:
@@ -387,7 +387,9 @@ low rising notes), and the window says **Talking to the house**.
   finishes, the ear **listens for the house for 20 seconds**: just talk, no need to say "hi house" again,
   and finish with "send it".
 - Twenty seconds of quiet and it's back to journaling (the listening chime
-  plays). **"Thanks house"** or "bye house" goes back at once.
+  plays). **"Thanks house"**, "bye house" or **"back to journal"** goes back
+  at once. So does saying it any other way: House understands, says goodbye,
+  and the ear switches back.
 - Nothing you say to the house goes in the journal. It's in the house's own
   chat in the Observatory, and in `heard.jsonl` on this Mac.
 - A house request left without "send it" for a minute is **not** sent, so the
@@ -399,6 +401,37 @@ the Mac voice Moira (`--house-voice` picks another):
 
 ```
 voice/venv/bin/python3 voice/design.py --voice house
+```
+
+Then reinstall (`./venv/bin/python3 ear.py --install`).
+
+## Coding mode: talking to Spark
+
+Say **"hey Spark"** and the ear talks to Spark, your build partner, which
+passes what you say on to the coding sessions (it never builds anything
+itself). A bright rising cue plays, the window turns yellow-green and says
+**Talking to Spark**.
+
+- It works like the house, with "send it" at the end of each thing you say,
+  but it **stays for an hour**. Everything you say in that hour is Spark's,
+  even while Spark is still answering the last thing. If Spark is busy, it
+  gets your words as soon as it can.
+- The hour starts again after every reply. An hour of quiet and it's back
+  to journaling.
+- **"Back to journaling"** (or "back to journal", "journal mode", "thanks
+  Spark") goes back at once. So does saying it any other way: Spark
+  understands, says goodbye, and the ear switches back.
+- Something left without "send it" for a minute **still goes** to Spark,
+  which is told you didn't say "send it". Its answer is shown in the
+  window, not read out.
+- Nothing you say to Spark goes in the journal. It's in Spark's own chat in
+  the Observatory, word for word.
+
+Spark's voice is designed like House's. Until you do this, it speaks in the
+Mac voice Karen (`--spark-voice` picks another):
+
+```
+voice/venv/bin/python3 voice/design.py --voice spark
 ```
 
 Then reinstall (`./venv/bin/python3 ear.py --install`).
