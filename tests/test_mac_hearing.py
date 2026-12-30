@@ -83,3 +83,71 @@ def test_with_no_mac_set_up_nothing_is_tried(data_dir, monkeypatch):
                         lambda settings: pytest.fail("no Mac is set up, so no tunnel"))
     assert mac_hearing.hear_on_mac(bytes(320)) is None
     assert "no Mac" in mac_hearing.status()["why"]
+
+
+# ---- a room ear on Linux, hearing through the exocortex ---------------------
+
+@pytest.fixture
+def lennox_hearing(monkeypatch):
+    """This machine's own hearing server, with a fake model."""
+    import config
+    import ear_hearing
+    listener = hear.Listener(lambda sound: "Lennox heard it")
+    server = hear.make_server(listener, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(config, "EAR_HEARING_PORT", server.server_address[1])
+    monkeypatch.setattr(ear_hearing, "_start", lambda: pytest.fail("it is already running"))
+    yield
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def exocortex(data_dir, tmp_path, monkeypatch):
+    """The real app's ear doors on a real port, so the room ear's own
+    FastTranscriber can reach them the way it does from another machine."""
+    from flask import Flask
+    from werkzeug.serving import make_server
+    from routes import ear as ear_route
+    monkeypatch.setenv("TULKU_STREAM_ROOT", str(tmp_path / "stream"))
+    app = Flask(__name__)
+    ear_route.register(app)
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield {"url": f"http://127.0.0.1:{server.server_port}", "secret": ear_route._secret()}
+    server.shutdown()
+
+
+def _linux_ear(exocortex, tmp_path, secret=None):
+    """A room ear on a machine with no voice venv, set up the way start_hearing
+    leaves it, with Whisper as the backup that says so."""
+    import argparse
+    from tools.ear import ear as ear_tool
+
+    class Whisper:
+        def transcribe(self, samples): return "whisper"
+    ear = argparse.Namespace(transcriber=ear_tool.FastTranscriber(Whisper), live=None)
+    args = argparse.Namespace(url=exocortex["url"], secret=secret or exocortex["secret"],
+                              hearing="parakeet", live_words=False, dry_run=False)
+    ear_tool.VOICE_DIR = tmp_path / "no-voice-venv-here"
+    ear_tool.start_hearing(ear, args)
+    return ear.transcriber
+
+
+def test_a_linux_ear_hears_on_the_mac_and_on_lennox_once_the_mac_sleeps(mac, lennox_hearing, exocortex, tmp_path, monkeypatch):
+    from tools.ear import ear as ear_tool
+    monkeypatch.setattr(ear_tool, "VOICE_DIR", ear_tool.VOICE_DIR)    # put it back afterwards
+    fast = _linux_ear(exocortex, tmp_path)
+    assert fast.url.endswith("/api/ear/hearing") and fast.ready()
+    assert fast.transcribe([0.1] * 1600) == "the Mac heard 3200 bytes"
+
+    mac["server"].shutdown()
+    mac["server"].server_close()
+    assert fast.transcribe([0.1] * 1600) == "Lennox heard it", "the Mac asleep: Lennox hears, not Whisper"
+
+
+def test_a_linux_ear_with_the_wrong_secret_is_not_heard(mac, exocortex, tmp_path, monkeypatch):
+    from tools.ear import ear as ear_tool
+    monkeypatch.setattr(ear_tool, "VOICE_DIR", ear_tool.VOICE_DIR)
+    fast = _linux_ear(exocortex, tmp_path, secret="wrong")
+    assert not fast.ready() and fast.transcribe([0.1] * 1600) == "whisper"

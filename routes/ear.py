@@ -10,6 +10,9 @@ microphone; it transcribes locally and sends only text. This module touches
                            lets a cookie-less machine in; this route then
                            checks the shared secret itself (same pattern as
                            routes/push.py's hook door)
+  ear_hearing.py           the hearing doors' words: the listening Mac's
+                           Parakeet when it's awake (mac_hearing.py), else
+                           this machine's
 
 Four doors:
   POST /api/ear/heard   {secret, text, kind (note|command|house|spark), closed_by, heard_at, device}
@@ -46,6 +49,12 @@ takes longer than a request should wait:
                         -> {ok: true, deleted: [...]} — take an entry back out
                         of the journal from the listening page, the Keeper's
                         answer to it along with it
+
+and two for a room ear that can't hear for itself (on Linux), with the
+secret in an X-Ear-Secret header because the body is sound, not JSON:
+
+  GET  /api/ear/hearing/health  -> {ready, mac_ready, why}
+  POST /api/ear/hearing/hear    bare 16-bit sound, 16 kHz -> {text}
 
 When it lands, the reply is kept as a K card answering the entry, and the
 listener speaks it.
@@ -87,8 +96,12 @@ from flask import request, jsonify
 
 import json
 
+import ear_hearing
+import mac_hearing
 import store
 from tools.stream import stream
+
+HEARING_SOUND_LIMIT = 16000 * 2 * 120   # two minutes; the ear cuts a stretch at 30 s
 
 
 def _secret_path():
@@ -578,6 +591,34 @@ def register(app):
             return jsonify({"error": "forbidden"}), 403
         answer, status = delete(data)
         return jsonify(answer), status
+
+    @app.route("/api/ear/hearing/health")
+    def ear_hearing_health():
+        # Whether the hearing door below can answer now. Asking also starts
+        # this machine's model loading when the Mac can't hear, so the ear's
+        # first stretch doesn't wait for it. Same secret, in a header.
+        if not hmac.compare_digest(_secret(), request.headers.get("X-Ear-Secret") or ""):
+            return jsonify({"error": "forbidden"}), 403
+        ready = ear_hearing.ready()
+        if not ready:
+            ear_hearing.warm()
+        return jsonify({"ok": True, "ready": ready, **mac_hearing.status()})
+
+    @app.route("/api/ear/hearing/hear", methods=["POST"])
+    def ear_hearing_hear():
+        # Hear for a room ear that can't (one on Linux): the body is bare
+        # 16-bit sound, 16,000 samples a second, the same as the Mac's own
+        # hear.py takes. The Mac's Parakeet hears it when the Mac is awake,
+        # else this machine's (ear_hearing.hear decides).
+        if not hmac.compare_digest(_secret(), request.headers.get("X-Ear-Secret") or ""):
+            return jsonify({"error": "forbidden"}), 403
+        sound = request.get_data()
+        if not sound or len(sound) % 2 or len(sound) > HEARING_SOUND_LIMIT:
+            return jsonify({"error": "bad sound"}), 400
+        try:
+            return jsonify({"text": ear_hearing.hear(sound)})
+        except ear_hearing.HearingError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/ear/setup")
     def ear_setup():
