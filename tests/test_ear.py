@@ -20,6 +20,8 @@ No microphone, no Whisper: frames are synthetic, the network is a fake.
 """
 import json
 import math
+import pathlib
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -434,6 +436,22 @@ class FakeSay:
         return None if self.alive else 0
 
 
+class FakePlayer:
+    """Stands in for afplay: remembers each file played; `playing` is the
+    last one, still going until `.alive = False`."""
+    def __init__(self):
+        self.played = []
+        self.alive = False
+
+    def __call__(self, path):
+        self.played.append(pathlib.Path(path))
+        self.alive = True
+        return self
+
+    def poll(self):
+        return None if self.alive else 0
+
+
 @pytest.fixture
 def ear(tmp_path, monkeypatch):
     monkeypatch.setattr(ear_tool, "Transcriber", lambda model, language: None)
@@ -443,9 +461,12 @@ def ear(tmp_path, monkeypatch):
         light=None, model="small", language="en", dry_run=False, url="https://exo", secret="s",
         draft_timeout=60.0, close_phrase=[], device_name="kitchen-mac", speak=True, voice=None,
     )
+    player = FakePlayer()
+    monkeypatch.setattr(ear_tool, "_play_file", player)
     ear = ear_tool.Ear(args, tmp_path)
     ear.sender = FakeSender()
     ear.say = say
+    ear.player = player
     return ear
 
 
@@ -921,3 +942,117 @@ def test_designing_the_voice_keeps_what_the_clone_needs_and_warns_when_memory_is
     record = voice_design.keeper_record(keeper["sample"], keeper["description"], keeper["design_model"],
                                         "English", datetime(2026, 12, 29, 21, 0))
     assert record["sample"] == keeper["sample"] and record["made_at"] == "2026-12-29T21:00:00"
+
+
+# ---- the Keeper's voice: every reply in it, and the fallbacks ----------------
+
+from tools.ear.voice import serve as voice_serve  # noqa: E402
+
+
+def tone(seconds, rate=16000, level=0.3):
+    return [level * math.sin(2 * math.pi * 220 * i / rate) for i in range(int(seconds * rate))]
+
+
+@pytest.fixture
+def voice_server():
+    """The real voice server (voice/serve.py) on a free port, with a fake
+    model: every reply is two seconds of tone, unless `.slow` is set."""
+    made = []
+
+    def synthesize(text):
+        made.append(text)
+        if server.slow:
+            time.sleep(server.slow)
+        return tone(2.0), 16000
+    speaker = voice_serve.Speaker(synthesize)
+    server = voice_serve.make_server(speaker, port=0)
+    server.slow = 0
+    server.made = made
+    server.url = f"http://127.0.0.1:{server.server_address[1]}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def keeper_answers(ear, reply, shown=None):
+    """The Keeper answers on the first poll; await_reply speaks it."""
+    ear.sender.poll_reply = lambda pending, device: {"done": True, "reply": reply}
+    ear.await_reply({"conv": "c", "offset": 0, "card": "k"}, sleep=lambda s: None,
+                    clock=iter(range(0, 1000)).__next__, shown=shown)
+
+
+def test_a_keeper_reply_plays_in_its_own_voice_in_step_with_the_page(windowed, voice_server):
+    ear = windowed
+    ear.voice.server_url = voice_server.url
+    shown = ear.window.add_entry(kind="note", text="A long day.", closed_by="command")
+    keeper_answers(ear, "Rest now, the day is done.", shown)
+    assert voice_server.made == ["Rest now, the day is done."]
+    (played,) = ear.player.played
+    assert ear_sounds.duration(played) == pytest.approx(2.0)
+    assert ear.say.said == [], "the Mac voice isn't used when the Keeper's own answers"
+    assert ear.is_speaking(), "deaf while its own voice plays"
+    speaking = ear.look()["speaking"]
+    assert speaking["speaker"] == "keeper" and speaking["voice"] == "keeper" and speaking["n"] == shown
+    assert speaking["words_per_minute"] == pytest.approx(6 / 2.0 * 60), "the words keep the sound's pace"
+    assert len(speaking["levels"]) == 2.0 * speaking["levels_per_second"], "the wave covers the whole sound"
+    ear.player.alive = False
+    assert not ear.is_speaking()
+
+
+def fake_mac_render(monkeypatch):
+    """`say -o file` on a machine without say: write two seconds of tone where it was asked."""
+    rendered = []
+
+    def run(command, **kwargs):
+        rendered.append(command)
+        ear_sounds.write_wav(command[command.index("-o") + 1], tone(1.5, 22050), 22050)
+        return __import__("subprocess").CompletedProcess(command, 0, "", "")
+    real_which = ear_tool.shutil.which
+    monkeypatch.setattr(ear_tool.shutil, "which", lambda name: "/usr/bin/say" if name == "say" else real_which(name))
+    monkeypatch.setattr(ear_tool.subprocess, "run", run)
+    return rendered
+
+
+@pytest.mark.parametrize("trouble, logged", [
+    ("down", "isn't answering"),
+    ("slow", "took too long"),
+    ("broken", "answered 500"),
+])
+def test_when_the_keepers_voice_cannot_answer_the_mac_voice_reads_the_reply(
+        windowed, voice_server, monkeypatch, capsys, trouble, logged):
+    ear = windowed
+    rendered = fake_mac_render(monkeypatch)
+    ear.voice.server_url = voice_server.url
+    ear.voice.timeout = 0.3
+    if trouble == "down":
+        ear.voice.server_url = "http://127.0.0.1:9"          # nothing listens there
+    elif trouble == "slow":
+        voice_server.slow = 1.0
+    else:
+        voice_server.RequestHandlerClass.do_POST = lambda handler: handler._send(500, b"{}")
+    keeper_answers(ear, "Still here.")
+    out = capsys.readouterr().out
+    assert logged in out and "using the Mac voice instead" in out, "the log says why"
+    (command,) = rendered
+    assert command[:3] == ["say", "-r", "185"] and command[-1] == "Still here."
+    speaking = ear.look()["speaking"]
+    assert speaking["voice"] == "mac" and speaking["words_per_minute"] == pytest.approx(2 / 1.5 * 60)
+    assert ear.is_speaking() and ear.say.said == []
+
+
+def test_with_no_designed_voice_the_ear_says_which_step_is_missing_and_uses_the_mac_voice(ear, tmp_path, monkeypatch, capsys):
+    voice_dir = tmp_path / "voice-code"
+    (voice_dir / "venv" / "bin").mkdir(parents=True)
+    monkeypatch.setattr(ear_tool, "VOICE_DIR", voice_dir)
+    started = []
+    monkeypatch.setattr(ear_tool.subprocess, "Popen", lambda command, **kw: started.append(command))
+    args = __import__("argparse").Namespace(neural_voice=True, voice_port=8766)
+    assert ear_tool.start_voice(ear, args, tmp_path) is None
+    assert "not set up" in capsys.readouterr().out
+    (voice_dir / "venv" / "bin" / "python3").write_text("")
+    assert ear_tool.start_voice(ear, args, tmp_path) is None
+    assert "voice/design.py" in capsys.readouterr().out
+    assert started == [] and ear.voice.server_url is None
+    keeper_answers(ear, "Hello.")
+    assert ear.say.said == ["Hello."], "no file could be made here, so the Mac voice speaks it straight out"

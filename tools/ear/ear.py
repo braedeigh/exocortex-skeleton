@@ -81,7 +81,10 @@ from datetime import datetime
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import draft as drafting  # noqa: E402
 import segmenter as seg   # noqa: E402
+import sounds             # noqa: E402
 import wake               # noqa: E402
+
+VOICE_DIR = pathlib.Path(__file__).resolve().parent / "voice"   # the Keeper's voice: its own venv and server
 
 SAMPLE_RATE = 16000
 FRAME_SECONDS = 0.03
@@ -371,17 +374,132 @@ def _clock() -> str:
 
 
 DEFAULT_SPEECH_RATE = 185      # words per minute; `say` and the words on screen both keep this pace
+LEVELS_PER_SECOND = 20         # how finely a reply's loudness shape is sent to the page
 
 
 def _say(text: str, voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
-    """Speak a reply, on machines that have `say` (macOS), at `rate` words
-    a minute — the same pace the page plays the words at. Returns the
-    running process so the loop can stay deaf until it ends, or None."""
+    """Speak in the plain Mac voice, straight out (no file), at `rate` words
+    a minute. The microphone warning uses this, and it is the Keeper's last
+    fallback when no sound file could be made. Returns the running process
+    so the loop can stay deaf until it ends, or None."""
     if not shutil.which("say"):
         print("  (no `say` on this machine: the reply is shown, not spoken)", flush=True)
         return None
     command = ["say", "-r", str(int(rate))] + (["-v", voice] if voice else []) + [text]
     return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+_said_no_afplay = False
+
+
+def _play_file(path) -> "subprocess.Popen | None":
+    """Play a sound file with macOS `afplay`, without waiting for it.
+    Returns the running process, or None where there is no afplay (said in
+    the log once)."""
+    global _said_no_afplay
+    if not shutil.which("afplay"):
+        if not _said_no_afplay:
+            _said_no_afplay = True
+            print("  (no `afplay` on this machine: sounds and the Keeper's voice are not played)", flush=True)
+        return None
+    return subprocess.Popen(["afplay", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def words_per_minute(text: str, seconds: float) -> float:
+    """The pace of a sound that says `text` in `seconds`, so the page plays
+    the words in step with the voice whatever its speed."""
+    words = len(text.split())
+    if seconds <= 0 or not words:
+        return float(DEFAULT_SPEECH_RATE)
+    return round(words / seconds * 60.0, 1)
+
+
+class Voice:
+    """The Keeper's voice: turn a reply into a sound file to play.
+
+    First choice is the designed voice, asked of voice/serve.py over
+    127.0.0.1 (`server_url`, set when listen() has started it), with a
+    timeout so a slow model never holds a reply for long. If that is off,
+    not running, slow or fails, the reply is rendered with the Mac's own
+    `say` into a wav instead, in `mac_voice`, and the log says why. Either
+    way the result is a file, so its length and loudness shape can be read
+    (the page plays the words and the background wave from them).
+    render() returns {path, seconds, how}, or None when neither worked."""
+
+    KEEP_SECONDS = 600.0      # old reply files are deleted after ten minutes
+
+    def __init__(self, home: pathlib.Path, server_url: str | None = None, timeout: float = 12.0,
+                 mac_voice: str | None = None, rate: int = DEFAULT_SPEECH_RATE):
+        self.folder = home / "voice" / "replies"
+        self.server_url = server_url
+        self.timeout = timeout
+        self.mac_voice = mac_voice
+        self.rate = rate
+        self._made = 0
+
+    def render(self, text: str) -> dict | None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._tidy()
+        if self.server_url:
+            try:
+                return self._designed(text)
+            except Exception as exc:          # anything at all: the Mac voice still answers
+                print(f"  keeper voice: {self._why(exc)}; using the Mac voice instead", flush=True)
+        return self._mac(text)
+
+    def _designed(self, text: str) -> dict:
+        request = urllib.request.Request(self.server_url.rstrip("/") + "/speak",
+                                         data=json.dumps({"text": text}).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+        started = time.monotonic()
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            data = response.read()
+        path = self._new_file()
+        path.write_bytes(data)
+        seconds = sounds.duration(path)
+        if seconds <= 0:
+            raise ValueError("the voice server sent an empty sound")
+        print(f"  keeper voice: {seconds:.1f}s of speech, made in {time.monotonic() - started:.1f}s", flush=True)
+        return {"path": path, "seconds": seconds, "how": "keeper"}
+
+    def _mac(self, text: str) -> dict | None:
+        """The reply in the Mac voice, written to a wav (16-bit, 22 kHz)."""
+        if not shutil.which("say"):
+            return None
+        path = self._new_file()
+        command = (["say", "-r", str(int(self.rate)), "-o", str(path), "--file-format=WAVE",
+                    "--data-format=LEI16@22050"] + (["-v", self.mac_voice] if self.mac_voice else []) + [text])
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            if done.returncode != 0:
+                raise OSError(done.stderr.strip() or f"exit code {done.returncode}")
+            return {"path": path, "seconds": sounds.duration(path), "how": "mac"}
+        except Exception as exc:
+            print(f"  mac voice: could not render to a file ({self._why(exc)})", flush=True)
+            return None
+
+    @staticmethod
+    def _why(exc: Exception) -> str:
+        if isinstance(exc, urllib.error.HTTPError):
+            return f"the voice server answered {exc.code}"
+        if isinstance(exc, (TimeoutError,)) or "timed out" in str(exc):
+            return "the voice server took too long"
+        if isinstance(exc, urllib.error.URLError):
+            return f"the voice server isn't answering ({exc.reason})"
+        return f"{type(exc).__name__}: {exc}"
+
+    def _new_file(self) -> pathlib.Path:
+        self._made += 1
+        return self.folder / f"reply-{int(time.time() * 1000)}-{self._made}.wav"
+
+    def _tidy(self):
+        cutoff = time.time() - self.KEEP_SECONDS
+        for old in self.folder.glob("reply-*.wav"):
+            try:
+                if old.stat().st_mtime < cutoff:
+                    old.unlink()
+            except OSError:
+                pass
 
 
 class Ear:
@@ -408,7 +526,10 @@ class Ear:
         self.sender = None if args.dry_run else Sender(args.url, args.secret, home)
         self.draft = drafting.Draft(timeout_seconds=args.draft_timeout,
                                     close_phrases=tuple(args.close_phrase) or drafting.DEFAULT_CLOSE_PHRASES)
-        self.speaking = None      # the `say` process while the ear is talking
+        self.speaking = None      # the process playing the Keeper's voice (or the Mac's), while it talks
+        self.voice = Voice(home, timeout=getattr(args, "voice_timeout", 12.0),
+                           mac_voice=getattr(args, "keeper_voice", None) or args.voice,
+                           rate=getattr(args, "speech_rate", DEFAULT_SPEECH_RATE))
         self.awaiting = 0         # entries the Keeper has and hasn't answered yet
         self.window = None        # the live page (window.py); listen() opens it
         self.popup = None         # the pop-up window's process (popup.py), when there is one
@@ -559,7 +680,7 @@ class Ear:
                     print(f"[{_clock()}] keeper: {reply}", flush=True)
                     self._show_change(shown, awaiting=False, reply=answer.get("reply") or "")
                     self.light.set("sent")
-                    self.speak(reply, shown=shown)
+                    self.speak(reply, shown=shown, speaker="keeper" if answer.get("reply") else "ear")
                     return
             self._show_change(shown, awaiting=False, late=True)
             self.light.set("sent")
@@ -572,19 +693,65 @@ class Ear:
         while the page's switch is off (the `quiet` file exists)."""
         return bool(self.args.speak) and not self.quiet_flag.exists()
 
-    def speak(self, text: str, shown=None, warning: bool = False):
+    def speak(self, text: str, shown=None, warning: bool = False, speaker: str = "ear"):
         """Say something: out loud when the switch is on, and on the page as
         words played at the voice's pace either way. `shown` is the entry it
         answers in the window's list. With the voice off the ear is not
         deaf, because there is nothing for it to hear. A warning (the
-        microphone isn't allowed) is spoken unless --no-speak, switch or not."""
+        microphone isn't allowed) is spoken in the plain Mac voice unless
+        --no-speak, switch or not.
+
+        `speaker="keeper"` is the Keeper's reply: rendered to a file in its
+        own voice (Voice.render: the designed voice, else the Mac voice),
+        played with afplay, and put on the page with the pace and loudness
+        shape of that very sound, timed from when it starts playing."""
         rate = getattr(self.args, "speech_rate", DEFAULT_SPEECH_RATE)
+        if speaker == "keeper" and not warning:
+            return self._speak_keeper(text, shown, rate)
         aloud = bool(self.args.speak) if warning else self.aloud()
         if aloud:
             self.speaking = _say(text, self.args.voice, rate)
-        if self.window:
-            self.window.set_speaking({"n": shown, "text": text, "started_at": time.time(),
-                                      "words_per_minute": rate, "aloud": aloud})
+        self._show_speaking(shown, text, rate, aloud, speaker="ear")
+
+    def _speak_keeper(self, text: str, shown, rate: int):
+        # The Keeper's words, in its voice. Made before anything plays, so
+        # the ear keeps listening while the sound is being made; deaf only
+        # once it plays (self.speaking is the afplay process).
+        if not self.aloud():
+            self._show_speaking(shown, text, rate, False, speaker="keeper")
+            return
+        rendering = self.voice.render(text)
+        playing = _play_file(rendering["path"]) if rendering else None
+        if playing is None:
+            # Nothing to play from a file: the Mac voice straight out, at the
+            # usual pace, as the ear always could.
+            print("  keeper voice: no sound file to play; speaking with `say` directly", flush=True)
+            self.speaking = _say(text, self.voice.mac_voice, rate)
+            self._show_speaking(shown, text, rate, self.speaking is not None, speaker="keeper")
+            return
+        self.speaking = playing
+        try:
+            levels = sounds.envelope(rendering["path"], per_second=LEVELS_PER_SECOND)
+        except Exception as exc:
+            print(f"  keeper voice: couldn't read the sound's shape ({exc})", flush=True)
+            levels = []
+        self._show_speaking(shown, text, words_per_minute(text, rendering["seconds"]), True,
+                            speaker="keeper", levels=levels, voice=rendering["how"])
+
+    def _show_speaking(self, shown, text: str, pace: float, aloud: bool, speaker: str, levels=None, voice=None):
+        """Tell the page what is being said, from now, at `pace` words a
+        minute. `levels` is the sound's loudness shape (LEVELS_PER_SECOND
+        values a second) for the background wave; `voice` says whose voice
+        played it ("keeper" for the designed one, "mac" for the Mac's)."""
+        if not self.window:
+            return
+        speaking = {"n": shown, "text": text, "started_at": time.time(), "words_per_minute": pace,
+                    "aloud": aloud, "speaker": speaker}
+        if levels:
+            speaking.update(levels=levels, levels_per_second=LEVELS_PER_SECOND)
+        if voice:
+            speaking["voice"] = voice
+        self.window.set_speaking(speaking)
 
     # --- the window ----------------------------------------------------------
     # Tell the live page (window.py) what just happened. Every one of these
@@ -778,6 +945,40 @@ def open_window(ear: "Ear", args, home: pathlib.Path):
     else:
         print("  (pywebview isn't installed, so the window opens in the browser; "
               "`./venv/bin/pip install -r requirements.txt` adds the pop-up)", flush=True)
+
+
+def _report_voice_exit(process):
+    """Say so in the log when the voice server stops: like the pop-up, it
+    should run as long as the ear does."""
+    code = process.wait()
+    print(f"keeper voice: the voice server stopped (exit code {code}); replies use the Mac voice now", flush=True)
+
+
+def start_voice(ear: "Ear", args, home: pathlib.Path):
+    """Start the Keeper's voice server (voice/serve.py) beside the ear, in
+    the voice's own venv, and point the ear's Voice at it. Only when that
+    venv and the designed clip (keeper.wav) both exist; otherwise say which
+    step is missing, and replies use the Mac voice. Stopped with the ear the
+    same way as the pop-up: on exit here, and by itself if its parent goes."""
+    python = VOICE_DIR / "venv" / "bin" / "python3"
+    clip = home / "voice" / "keeper.wav"
+    if not getattr(args, "neural_voice", True):
+        print("keeper voice: off (--no-neural-voice); replies use the Mac voice", flush=True)
+        return None
+    if not python.exists():
+        print("keeper voice: not set up, so replies use the Mac voice (to set it up: sh voice/setup.sh)", flush=True)
+        return None
+    if not clip.exists():
+        print("keeper voice: not designed yet, so replies use the Mac voice "
+              "(to design it: voice/venv/bin/python3 voice/design.py)", flush=True)
+        return None
+    port = getattr(args, "voice_port", 8766)
+    process = subprocess.Popen([str(python), str(VOICE_DIR / "serve.py"), "--port", str(port), "--home", str(home)])
+    atexit.register(process.terminate)
+    print(f"keeper voice: started the voice server as process {process.pid}, on 127.0.0.1:{port}", flush=True)
+    threading.Thread(target=_report_voice_exit, args=(process,), daemon=True).start()
+    ear.voice.server_url = f"http://127.0.0.1:{port}"
+    return process
 
 
 # ---------------------------------------------------------------------------
@@ -1032,6 +1233,7 @@ def listen(args):
     ear = Ear(args, home)
     if args.window:
         open_window(ear, args, home)
+    start_voice(ear, args, home)
     if ear.sender:
         replayed = ear.sender.replay()
         if replayed:
@@ -1134,6 +1336,14 @@ def main(argv=None):
                         help="the macOS voice to speak with (`say -v '?'` lists them)")
     parser.add_argument("--no-speak", dest="speak", action="store_false",
                         help="never speak out loud (the page's 'Read replies aloud' switch can't turn it on)")
+    parser.add_argument("--keeper-voice", default=os.environ.get("EXO_EAR_KEEPER_VOICE"),
+                        help="the Mac voice the Keeper falls back to when its own voice can't answer (default: --voice)")
+    parser.add_argument("--no-neural-voice", dest="neural_voice", action="store_false",
+                        help="don't use the Keeper's designed voice (voice/); the Mac voice reads its replies")
+    parser.add_argument("--voice-port", type=int, default=int(os.environ.get("EXO_EAR_VOICE_PORT", 8766)),
+                        help="the port the Keeper's voice server uses, this machine only (default 8766)")
+    parser.add_argument("--voice-timeout", type=float, default=float(os.environ.get("EXO_EAR_VOICE_TIMEOUT", 12)),
+                        help="seconds to wait for the Keeper's voice before using the Mac voice (default 12)")
     parser.add_argument("--speech-rate", type=int, default=int(os.environ.get("EXO_EAR_SPEECH_RATE", DEFAULT_SPEECH_RATE)),
                         help=f"how fast replies are spoken and played on screen, words a minute (default {DEFAULT_SPEECH_RATE})")
     parser.add_argument("--no-window", dest="window", action="store_false",
