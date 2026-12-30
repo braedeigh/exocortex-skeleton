@@ -9,9 +9,16 @@ itself speaks only in soft sounds.
 
 Pieces: `ear.py` (the loop), `segmenter.py` (when speech starts and stops),
 `draft.py` (when an entry is done), `wake.py` (the "hey exo" test), `window.py`
-and `window.html` (the live page), `popup.py` (that page full screen, popping
+and `window.html` (the live page), `popup.py` (that page in a window, popping
 up when you talk), `sounds.py` (the ear's chimes), and `voice/` (the Keeper's
 voice, in its own venv). The server side is `routes/ear.py`.
+
+Everything heard is kept on the listening machine in
+`~/.local/share/exo-ear/heard.jsonl`, one line per entry. It is only ever
+appended to, so anything that becomes true about an entry afterwards — the
+Keeper's answer, which arrives a minute later, or that it was deleted — is a
+second line naming the same journal card, folded back onto the entry when the
+log is read.
 
 ## Install on the listening machine (a Mac)
 
@@ -54,14 +61,83 @@ is asleep or unreachable the thought is kept in `~/.local/share/exo-ear/spool.js
 and sent the next time one gets through. Everything heard is also appended
 to `~/.local/share/exo-ear/heard.jsonl` on the listening machine.
 
+## What it refuses to write down
+
+Whisper was trained largely on subtitles, so a quiet room doesn't decode to
+nothing — it decodes to the way a video ends. Left alone the ear writes
+"Thanks for watching. I will see you next time." into your journal, and a
+cough comes back honestly transcribed as "Cough, cough, cough." About a third
+of everything saved was this before it was dealt with.
+
+It isn't a confidence problem, which is why the model's own "was there speech
+here?" score doesn't catch it: Whisper is not unsure when it does this, it is
+confidently wrong. So the ear looks for the two things such a transcript has
+that a real one doesn't:
+
+- **every sentence is filler or a known sign-off** — "Oh", "Yeah ah",
+  "Cough, cough, cough.", "Well, that's it for today. Thanks for watching."
+- **one short sentence on a loop** — "Bye. Bye. Bye. Bye. Bye." Real speech
+  doesn't say a three-word sentence five times; a model that has run out of
+  audio does, every time.
+
+**The rule is deliberately one-sided.** Nothing is dropped unless the *whole*
+of it says nothing — one real sentence anywhere keeps the lot. A cough left in
+your journal is noise you can see and delete; a real thought dropped is gone
+and you'd never know it had been there. So "Thank you for sorting the lease
+out" and "Bye for now, I'll write more tomorrow" are kept, sign-off words and
+all.
+
+## Keeping the sound
+
+The transcript is a guess. The recording isn't — so by default the ear keeps
+the sound of what you actually said, one file per finished entry:
+
+```
+~/.local/share/exo-ear/audio/2026-12-30/14-05-09.m4a
+```
+
+The entry's line in `heard.jsonl` names its file, so a word the ear got wrong
+can always be checked against what you said, and a cough it claimed to hear
+can be settled either way. Only the utterances that became the entry are
+kept — anything the rules above threw away is not recorded, and neither is a
+"hey exo" command, which belongs to no entry.
+
+It's written as a wav and then squeezed with the Mac's own `afconvert`, which
+is about a twelfth the size with speech still clear: roughly **180KB a
+minute** of actual talking, so a quarter-hour a day is about 2.5MB a day. If
+`afconvert` isn't there or refuses, the wav stays and the log says so — it
+never silently fills the disk twelve times faster.
+
+`--no-audio` turns it off.
+
 ## The window
 
 While the ear runs it serves one page, on this machine only, that shows what
 it is doing. With `pywebview` installed (it is in `requirements.txt`) the
-page **covers the whole screen when you start talking** and puts itself away
-about twenty seconds after things settle. It comes up without taking the
-keyboard from whatever you're typing in; **click into it** to type there.
-It shows on every desktop and over apps in full screen.
+page **comes up when you start talking** and puts itself away about twenty
+seconds after things settle. It comes up without taking the keyboard from
+whatever you're typing in; **click into it** to type there. It shows on every
+desktop and over apps in full screen.
+
+**It comes up in one of two sizes, and it works out which from whether you're
+at the keyboard**:
+
+- **Little** — a panel about a third the width of the screen, off the right
+  edge and centred down it, so it sits beside what you're working in. This is
+  what you get while you're using the Mac.
+- **Big** — the whole screen, the across-the-room view, so the state colour
+  is readable from bed. This is what you get when you've been **away from the
+  keyboard for three minutes or more**.
+
+Talking isn't touching: speech is not a keyboard or mouse event, so narrating
+from the other side of the room keeps you counted as away, which is the point.
+Change the three minutes with `--big-after <seconds>`.
+
+The size is settled the moment the window appears and is **not** re-judged
+while it's up — a window that resized itself mid-reply would be horrible.
+There's one exception, in one direction only: **the big view drops to the
+little panel the moment you touch the keyboard**, because full screen is in
+the way once you start typing. Little never grows on its own.
 
 - **The background** lights up with the ear's state, strongly enough to see
   from bed: a steady glow from the top edge while it listens, a stronger
@@ -72,8 +148,9 @@ It shows on every desktop and over apps in full screen.
   while you speak, the Keeper's while it answers, a still line between.
   With "reduce motion" on (System Settings > Accessibility > Display) it is
   off.
-- **The words** appear one at a time in the middle of the screen and slide
-  left as you speak, and the same for what the Keeper says back. While you
+- **The words** land in the box as you speak, faint until they are settled,
+  and the box grows with them. In the big view they also appear one at a time
+  in the middle of the screen and slide left. While you
   talk these come from a small, fast model and can be rough; at each pause
   the proper transcript takes over. `--no-live-words` turns the rough ones
   off (words then come at each pause); `--live-model base` uses a bigger one.
@@ -82,15 +159,72 @@ It shows on every desktop and over apps in full screen.
   moving your cursor. While your cursor is in the box the quiet minute
   waits. **Send it** sends exactly what's in the box. The local log keeps
   what was actually heard as well, under `spoken`.
-- **The Keeper's reply** is shown in full under the entry.
+- **When the Keeper answers**, its words come up in the middle of the window
+  and light one by one as they are spoken. Click to put them aside; otherwise
+  they go a few seconds after the last word, or when you start talking.
+- **The Keeper's reply** is shown in full under the entry, and again under
+  that entry in the list below. They stay: the answer is written into the
+  local log beside the entry it answers, so a restart brings back the day's
+  exchanges rather than a list of entries with nothing under them.
+- **Delete** on any entry in the list takes it back out of the journal — the
+  Keeper's answer to it goes too, since a reply left behind would hang under
+  nothing. It asks first: pressed once it becomes "Delete it?", and only the
+  second press sends. The row only leaves once the server says the card is
+  really gone; refused — a card saved more than a day ago is locked — it stays
+  put and says why. Entries from before the ear began keeping track of which
+  card each one became can't be deleted from here, and say so instead of
+  pretending: they're still in the journal, where they can be deleted.
 - **Read replies aloud: on/off** — off, the reply plays on screen only, the
   sounds are quiet too, and the ear keeps listening (it's only deaf while
   the Keeper talks). It stays as you left it after a restart. The words on
   screen always keep the voice's pace.
 - **The ear's own words** ("Nothing to send.", "Saved. The Keeper is
   busy…") show under the state line, with a sound, instead of being said.
-- **Hide** or **Esc** puts the window away for the rest of that entry
-  (Cmd-W does too). **Pause** stops recording.
+- **Pause** stops recording. The window comes up for a moment when it does,
+  so **Resume** can be reached, and says so in the log — a pause outlives a
+  restart, so an ear that comes back at login recording nothing says why.
+
+### Opening it, putting it away
+
+Three ways it can be, and one rule between them: **what the ear opened it
+closes again once things go quiet, and what you opened stays until you put it
+away.**
+
+- **The red button** puts the window away (Esc, Cmd-W and Cmd-Q do too).
+  The ear keeps listening. Nothing is left on screen. Not for
+  good: the next entry pops it up again, which is how talking brings it back.
+  Put away part-way through an entry it stays away for the rest of that one,
+  so it never springs back a moment after you dismissed it.
+- **The yellow button** minimizes it into the Dock; click it there to bring
+  it back. Talking brings it back too, once the entry you minimized it on is
+  finished.
+- **Drag it by the title bar, or by an edge to resize it**, and it comes back
+  there next time. Until you move it, it sits on the right of the screen.
+- **The size button**, in the corner of the page, swaps between the little panel and the
+  whole screen by hand. A size you pick yourself is yours to keep — the rule
+  that shrinks the big view when you touch the keyboard leaves it alone —
+  until the window goes away and the next one works the size out afresh.
+- **The ear's dot in the Mac's menu bar** is what opens it when nothing is
+  happening — one click opens the window, the next puts it away, and its
+  colour is what the ear is doing. Its **Dock icon** opens it too.
+- **Opened by hand** — from the menu bar or the opener app — it comes up
+  little, because asking for it means you're right there, and it stays until
+  you put it away. You asked for it open, so the ear doesn't take it away
+  while you're reading.
+
+**"Open The Ear"**, installed in `~/Applications` beside the ear itself, is a
+little app that holds the window, which is why the window has an icon of its
+own in the Dock. **To keep it there, right-click the icon > Options > Keep in
+Dock**, or drag the app into the sidebar of a Finder window, and press it
+whenever you want the page.
+
+It exists because pressing the ear's *own* app does nothing: the ear is
+already running (launchd keeps it so), it has no Dock icon, and it has no
+window for macOS to bring forward. Opening it a second time would only give
+you two ears fighting over the microphone and over port 8765. So the opener
+doesn't launch anything — it asks the ear that's already there to put its
+window up, through the page's `open-window` door. If no ear answers, *then*
+it starts one.
 
 Without `pywebview` the page opens in your browser when you start an entry
 instead. The address is printed at start (`window: http://127.0.0.1:8765/?k=…`)
@@ -103,7 +237,7 @@ transcript needs a finished stretch of speech. The sliding words come sooner.
 ## The Keeper's voice
 
 The Keeper reads its replies in a voice of its own, designed from a
-description (low, warm, unhurried, a soft lilt; the words are in
+description (a young man, smooth, calm and dry; the words are in
 `voice/voices.json`) and made on this Mac by an open model, Qwen3-TTS,
 through `mlx-audio`. Nothing is sent anywhere. It needs an Apple-silicon
 Mac and lives in its own venv, because it needs a newer Python than the
