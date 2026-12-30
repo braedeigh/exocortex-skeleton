@@ -30,7 +30,7 @@ from routes import (
     entities, threads, person, shell, cards, notebooks, journal_search, journal_days, chat_search, photos, archivals, research,
     research_search, research_sources, research_import, research_text,
     annotations, spa, fronts, tags, profile, usage, streaks, spinoff,
-    observatory, swarms, swarm_demo, terrain, terrain_builds, terrain_map, terrain_mirror, terrain_tables, automations, nightcrew, push, claude_auth, run_queue,
+    observatory, swarms, swarm_demo, terrain, terrain_builds, terrain_map, project_history, terrain_mirror, terrain_tables, automations, nightcrew, push, claude_auth, run_queue,
     branches, worktree_map, sudo, file_edit, private_view, research_room, linear_room,
     sqlab, sandbox, pond, tabsets, creek, research_claims, research_tables, food, coming_up,
     exposure, nutrition, georegions, recipe_nutrition, recipe_share, fairies,
@@ -1145,6 +1145,9 @@ if features.enabled("observatory"):
     # Codebase maps drawn as boxes and named links, read from markdown in each
     # repo (routes/terrain_map.py, codemap.py). Owner only, like the builds.
     terrain_map.register(app)
+    # What was built when, by project: the Projects room's data
+    # (routes/project_history.py, projecthistory.py). Owner only, like the builds.
+    project_history.register(app)
     # The night crew rides the same flag: its UI lives inside the observatory,
     # and its merge endpoint runs git against the live checkout — with the
     # observatory off, that door must not answer either.

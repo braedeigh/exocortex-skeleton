@@ -519,6 +519,7 @@
         "room_helper.py",
         "spark_session.py",
         "projectlink.py",
+        "projecthistory.py",
         "project_rooms.py",
         "watches.py",
         "linear_feed.py",
@@ -653,6 +654,7 @@
       "routes": [
         "fairies.py",
         "terrain.py",
+        "project_history.py",
         "terrain_builds.py",
         "terrain_map.py",
         "terrain_mirror.py",

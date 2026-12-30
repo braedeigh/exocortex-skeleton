@@ -67,7 +67,11 @@ projects is an open question.
 adding what holds and removing what stopped holding. A project given by hand
 is never changed by it.
 
-`scripts/project_history.py` reads the result: `timeline` (work per project,
+The Terrain's **Projects room** (`/terrain/projects`, `TerrainProjectsView.tsx`,
+`routes/project_history.py`) shows the result: a grid of projects by month, and
+one project close up with its files, sessions and live build items; tapping a
+file lists the files that change with it. `projecthistory.py` works the numbers
+out, and `scripts/project_history.py` prints the same ones: `timeline` (work per project,
 month by month), `sessions --project <id>`, `together <path>` (the files
 that change in the same commits as a file), `project <id>`.
 

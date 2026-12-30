@@ -94,6 +94,26 @@ function GrowthMotif() {
   );
 }
 
+/** A grid of months shaded by how much was built — the Projects room's own table, in miniature. */
+function ProjectsMotif() {
+  const shades = [
+    [0.2, 0.5, 0.9, 0.35],
+    [0.9, 0.35, 0.2, 0.5],
+    [0.2, 0.2, 0.5, 0.9],
+  ];
+  return (
+    <svg viewBox="0 0 64 40" width="64" height="40" aria-hidden="true">
+      <g fill="currentColor">
+        {shades.map((row, y) =>
+          row.map((opacity, x) => (
+            <rect key={`${x}-${y}`} x={4 + x * 15} y={3 + y * 12} width="12" height="9" rx="2" opacity={opacity} />
+          )),
+        )}
+      </g>
+    </svg>
+  );
+}
+
 /** Code lines mid-arrival — the newest brightest, a caret still writing. */
 function FlowMotif() {
   return (
@@ -412,6 +432,13 @@ const ROOMS: ReadonlyArray<{
     name: 'Growth',
     line: 'The codebase and the vault along time, accumulating.',
     motif: GrowthMotif,
+  },
+  {
+    key: 'projects',
+    to: '/terrain/projects',
+    name: 'Projects',
+    line: 'What was built when, project by project, and which files change together.',
+    motif: ProjectsMotif,
   },
   {
     key: 'builds',
