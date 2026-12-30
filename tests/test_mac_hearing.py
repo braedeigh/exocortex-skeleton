@@ -151,3 +151,17 @@ def test_a_linux_ear_with_the_wrong_secret_is_not_heard(mac, exocortex, tmp_path
     monkeypatch.setattr(ear_tool, "VOICE_DIR", ear_tool.VOICE_DIR)
     fast = _linux_ear(exocortex, tmp_path, secret="wrong")
     assert not fast.ready() and fast.transcribe([0.1] * 1600) == "whisper"
+
+
+def test_a_check_that_breaks_is_not_left_running_forever(mac, monkeypatch):
+    """A fault while checking must still end the check, or this worker would
+    never ask the Mac again."""
+    ask_mac = mac_hearing._ask_mac
+    monkeypatch.setattr(mac_hearing, "_ask_mac", lambda: 1 / 0)
+    assert mac_hearing.hear_on_mac(bytes(320)) is None
+    assert not mac_hearing._known["checking"] and "failed" in mac_hearing.status()["why"]
+    monkeypatch.setattr(mac_hearing, "_ask_mac", ask_mac)
+    _forget()
+    mac_hearing.mac_can_hear()
+    mac_hearing._checked.wait(3)
+    assert mac_hearing.hear_on_mac(bytes(320)) == "the Mac heard 320 bytes", "the next check finds the Mac again"

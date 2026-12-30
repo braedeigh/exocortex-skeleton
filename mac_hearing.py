@@ -120,6 +120,17 @@ def _check():
     Runs on a background thread (see mac_can_hear). The Mac's hear.py
     runs only while its ear does (it stops with its parent), so a ready
     answer from it means the Mac is awake and its ear is running."""
+    try:
+        ready, why = _ask_mac()
+    except Exception as exc:    # an unexpected fault must not leave "checking" stuck on
+        ready, why = False, f"checking the Mac failed ({exc!r})"
+    with _known_lock:
+        _known.update(ready=ready, why=why, checked_at=time.monotonic(), checking=False)
+    _checked.set()
+
+
+def _ask_mac():
+    """(ready, why) for the Mac right now; opens the tunnel if it must."""
     settings = _settings()
     ready, why = False, "no Mac is set up (ear_mac.json)"
     if settings:
@@ -133,9 +144,7 @@ def _check():
             why = "the Mac's ear is up but its Parakeet is still loading"
         else:
             ready, why = True, "the Mac's ear is listening"
-    with _known_lock:
-        _known.update(ready=ready, why=why, checked_at=time.monotonic(), checking=False)
-    _checked.set()
+    return ready, why
 
 
 def mac_can_hear() -> bool:
