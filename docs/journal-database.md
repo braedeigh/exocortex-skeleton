@@ -454,22 +454,40 @@ Have other agents go back and backfill threads."*
    and writes what it would make into `<data>/journal_backfill/days/<day>.json`.
    Nothing touches the database. For each of her `B:` lines on a page:
    - if a message she typed in a chat says the same thing (the first 60
-     characters agree, or a photo message names the same file), the card takes
+     characters agree, compared without spaces or the Keeper's bracket and
+     italic notes; or a photo message names the same file), the card takes
      the message's **exact words and exact time**, door `backfill`, and
-     `session` = the transcript's id;
+     `session` = the transcript's id. Three looser pairings follow: a
+     message the Keeper wrote as two or more lines in a row (one card,
+     flagged `split-on-page`, `page_lines` lists them all), a photo line
+     followed by her words about it (the same), and a line the Keeper
+     trimmed or padded — one holds the other whole, 20+ characters;
+   - a message she sent while the Keeper was still answering is not a `user`
+     line in the transcript: it is a `queued_command` attachment, timed by its
+     `queue-operation` enqueue line (when she pressed enter). A long paste
+     (`[uploaded: …_paste.txt]`) is compared by its pasted words;
    - otherwise it keeps the page's words (Keeper's `[[links]]` unwrapped),
      placed **about** then by the page's clock marks and its order, door
      `backfill-page`; with no clock mark or earlier timed line, **the date only**,
      door `backfill-day` (the time part of `said_at` is an order counter).
+     Such a card loses the Keeper's tags at line ends (`#career #rumination`,
+     March–April) and its italic notes `*(…)*`, except a note copying out a
+     screenshot or text she showed. A line that was only the Keeper's note is
+     set aside into the day's `dropped` list (it stays on the page).
    - Messages from **journaling chats** the page never kept become cards too, at
      their exact time, flagged `not-on-page` (her answer: "Yes, all of them"). A
      chat is journaling when ≥ 2 and ≥ 30 % of its messages are page lines.
    - The Keeper's `K:` lines and its italic asides stay on the pages (her answer:
      "Leave them on the pages"). Slash commands, harness text and the long-chat
-     summaries are not her talking and never become cards. A pasted file's
+     summaries are not her talking and never become cards; nor are whole
+     messages that only start or end a Keeper session ("Journal start", "End
+     session ttyl" — 63 in the chats; her answer: "Drop them"). A pasted file's
      marker is replaced by the pasted text when the file is still in the uploads
      archive.
-2. **A fresh session checks every day:** `show <day>` puts the page's lines
+2. **A fresh session checks every day:** `audit` lists suspected faults (a
+   chat card repeating a page card, very short fragments, stray characters,
+   command-like or pasted bodies, page lines that made no card, cards off
+   their day); `show <day>` puts the page's lines
    beside the cards; `drop` / `body` / `time` fix one; `ok <day> --by <name>`
    marks it checked. Editing a day un-checks it.
 3. `load --checked` inserts checked days, one transaction per day, with
@@ -490,9 +508,13 @@ its cards (the day GET says `page_kept`), with a "The hand-written page" button 
 swaps in the page itself; nothing new can be added to the day (a later thought is a
 note, on today's page). Her answer, 2026-12-29: "Show the cards".
 
-**Measured at staging (2026-12-29):** chats on this machine begin 2026-05-10, so
-Feb 27 to May 9 come from the pages alone. 118 days, 3,944 cards: 1,700 exact,
-1,093 about, 1,151 date only; 408 from chats the pages didn't keep. Time zone:
+**Measured at staging:** chats on this machine begin 2026-05-10, so Feb 27 to
+May 9 come from the pages alone. First staging (2026-12-29): 118 days, 3,944
+cards — 1,700 exact, 1,093 about, 1,151 date only; 408 from chats the pages
+didn't keep. After the fixes above (2026-12-30): 3,801 cards — 1,723 exact,
+944 about, 1,134 date only; 328 not on the page, 21 photo cards keeping the
+Keeper's reading, 8 covering several page lines; 38 Keeper-only lines set
+aside, 508 cards with Keeper tags or notes taken out. Time zone:
 card times are the machine's local time (America/Chicago), checked against the
 cutover cards: the chat stamp −5 h matches to the second.
 
