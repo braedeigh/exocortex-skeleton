@@ -285,7 +285,7 @@ _WATCHED_LANES = ("personal", "coding", "research", "linear")
 # The helper sessions — a swarm's own, the room's and the Linear helper
 # (swarms.HELPER_ROLES). Whatever room they sit in, they only look things up
 # (tools/helper_gate.py).
-_HELPER_ROLES = ("swarm_helper", "room_helper", "project_helper", "linear_helper")
+_HELPER_ROLES = ("swarm_helper", "room_helper", "project_helper", "linear_helper", "spark_helper")
 
 
 def _root_dir():

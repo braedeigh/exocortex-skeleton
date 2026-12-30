@@ -107,10 +107,12 @@ _GIT_BRANCH = re.compile(
 # spinoff_brief.py writes, but only a new session's brief (briefstore.py).
 # plan_go.py presses a session's Go button, and only on her quoted words
 # (routes/spinoff.py go_by_word).
+# build_log.py writes, but only a build-log row: an item, a note under one, a
+# change of status (buildlog.py). Nothing there is ever deleted.
 _SCRIPTS = re.compile(
     r"^\S*python3? (?:\S*/)?scripts/"
     r"(peers|exo_query|request_input|spinoff_brief|spinoff_open|room_moves|helper_watch"
-    r"|helper_rule|linear_feed|plan_go)\.py\b")
+    r"|helper_rule|linear_feed|plan_go|build_log)\.py\b")
 _BRIEF_SCRIPT = re.compile(r"^\S*python3? (?:\S*/)?scripts/spinoff_brief\.py\b")
 
 # Pointing a script at a data dir is fine: `EXOCORTEX_DATA_DIR=/x ./venv/...`.

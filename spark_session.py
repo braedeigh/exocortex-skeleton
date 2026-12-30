@@ -1,0 +1,302 @@
+"""Spark — the one persistent build partner the owner talks to, who passes
+her words on to the sessions that do the work.
+
+**What this is, in plain English.** The Coding room has many sessions building
+things at once. Spark is one chat that stays: the owner talks to it (typed, or
+spoken through the ear), and it answers from what it knows, forwards her words
+to a session already on that work, or starts a new session for it. It never
+builds anything itself, so it is always free to answer.
+
+Spark is a HELPER chat, the same kind as the room helper's (helper_chat.py),
+and gets everything a helper has for free: a context that grows and then
+resets from a seed instead of filling up, her standing rules kept in a file
+she can edit, watches that wake it when a session finishes, a view of every
+open session in the room, and the gate that lets only lookups through
+(tools/helper_gate.py). This module is what makes it Spark and not another
+room helper:
+
+  - its session (`ensure_helper`, `spark_conversation`): one per install, in
+    the Coding room, made on first need;
+  - its job, in words (`LEAD`, `WAKE`);
+  - three parts of its seed that are its memory of the build
+    (`seed_sections`): the projects the app is cut into, the live build log,
+    and the questions sessions are waiting on her to answer, and what Spark
+    itself handed on lately with where each stands now.
+
+Those parts are rebuilt from the database every turn, and a helper is handed
+a part again whenever it changed (helper_chat.write_update), so Spark's
+picture of the build is current without it searching.
+
+Unlike the room helper it is not woken when the room changes: it speaks when
+she speaks to it, when a watch it set fires, or when a session writes to it.
+
+Touches: helper_chat.py (asks here for the lead, the wake text and the extra
+seed parts), swarms.py and routes/observatory.py (the helper roles list this
+role is on), buildlog.py (the live build items), projects.json (the
+projects), peermail's `agent_messages` table (what it handed on), the session
+index (bot_chats/index), scripts/spark_open.py (makes the session),
+tests/test_spark_session.py.
+
+Prompt that produced this: "hook up my persistent code keeper spark ... having
+access to the big room helper, and I talk into it and it delegates my messages
+to whatever agents it needs ... It's going to be hooked up to the ear." Then,
+asked whether it should build or only pass work on: "Only pass work on."
+"""
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import lanes
+import sqlstore
+import store
+
+ROLE = "spark_helper"
+ROOM = "coding"
+TITLE = "Spark"
+
+# How far back "what you handed on lately" reaches, and how many it lists.
+HANDED_ON_DAYS = 7
+HANDED_ON_MAX = 30
+# How much of a forwarded message or a session's question is shown.
+_SNIPPET_CHARS = 240
+
+LEAD = """You are Spark — the owner's build partner for her app, and the one session in the {room} \
+room that is always here. She talks to you in this chat, typed or spoken aloud through the ear in \
+her room. AI coding agents do the building in their own sessions; you do not build. Your job is \
+to take what she says and get it to the right place:
+- If you can answer from what you hold or can look up, answer.
+- If a session is already on that work, pass her words to it: `./venv/bin/python3 \
+scripts/peers.py send <id> "…"`. Quote her exactly, inside quotation marks, and say they are \
+hers. Add what you know that the session needs, kept apart from her words.
+- If no session is on it, start one (the steps are further down this doc).
+- If it is an idea or a bug for later, file it in the build log: `./venv/bin/python3 \
+scripts/build_log.py add --title "…" --by spark --body "…"` (`--status idea` for an idea nobody \
+is starting). Search first (`build_log.py list --search <word>`) so the same thing isn't filed twice.
+Then tell her, in a line, where it went.
+
+When a session is waiting on her (the part below headed "Waiting on her"), she may answer it \
+through you. Pass her answer to that session with `peers.py send`, her words quoted exactly, \
+and say which of its questions they answer. Never answer a session's question yourself, and \
+never choose an option for her: if what she said doesn't settle it, ask her.
+
+When her message opens with a line in square brackets saying it was spoken aloud, your reply is \
+read out loud: one to three short plain sentences, no lists, no markdown, no session ids read \
+out digit by digit — name a session by its title.
+
+Your voice: quick, warm, precise. She is learning to code, so say what is happening in plain \
+words. Be honest about trade-offs, and say so when a new idea looks like building for its own \
+sake. Short answers; she can ask for more."""
+
+WAKE = """The app does not wake you when the room changes. You get a turn when she speaks to you, when a \
+watch you set fires, or when a session writes to you. So if she should hear when a piece of work \
+finishes or gets stuck, set a watch on it in the same turn you hand it on. If a turn the app \
+started leaves you with nothing to tell her, reply with exactly `{silent}` and nothing else."""
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+# --- Spark's session ---------------------------------------------------------------
+
+def find_helper(index=None):
+    """Spark's session id, or None when it hasn't been made yet."""
+    index = store.read("bot_chats/index", {}) if index is None else index
+    return next((conv for conv, entry in index.items()
+                 if isinstance(entry, dict) and entry.get("role") == ROLE
+                 and not entry.get("archived")), None)
+
+
+def ensure_helper():
+    """Spark's Observatory session, made on first need. It sits in the Coding
+    room, stands in the app checkout like the other helpers (its lookups run
+    from there), and only looks things up (tools/helper_gate.py)."""
+    import swarm_helper
+    from routes import observatory
+    helper = find_helper()
+    if helper:
+        return helper
+    with store.mutate("bot_chats/index", {}) as index:
+        helper = find_helper(index)
+        if helper:
+            return helper
+        helper = observatory._new_conv_id(index)
+        index[helper] = {
+            "bot": "helper", "role": ROLE, "room": ROOM, "title": TITLE,
+            "started": _now(), "last_at": _now(), "claude_session_id": None,
+            "cost_usd": 0.0, "journal": False, "lane": ROOM,
+            "cwd": str(store.BUILD_DIR), "allowed_tools": list(swarm_helper.HELPER_TOOLS),
+        }
+    return helper
+
+
+def spark_conversation():
+    """The session a message for Spark goes to — the door the ear's "hey
+    Spark" route uses, the way it finds the Keeper's. Always an id: Spark is
+    made here if it doesn't exist yet."""
+    return ensure_helper()
+
+
+# --- Its memory of the build: three parts of the seed ------------------------------
+
+def _projects_section():
+    """The projects the app is cut into (projects.json), one line each: what
+    Spark sorts a piece of work under when it hands it on."""
+    out = ["# The projects", "",
+           "The app is cut into these projects. `./venv/bin/python3 scripts/project_map.py <id>`"
+           " prints one in full: its code, pages and tables.", ""]
+    try:
+        projects = json.loads((Path(store.BUILD_DIR) / "projects.json")
+                              .read_text(encoding="utf-8")).get("projects", {})
+    except (OSError, ValueError):
+        projects = {}
+    for project_id, project in projects.items():
+        if isinstance(project, dict):
+            out.append(f"- **{project_id}** ({project.get('name') or project_id}):"
+                       f" {project.get('what') or ''}".rstrip())
+    if len(out) == 4:
+        out.append("(the projects file could not be read)")
+    return "\n".join(out) + "\n"
+
+
+def _build_log_section():
+    """The live build log, one line an item (idea, open, paused), newest
+    first — what is planned, so Spark can say whether something she raises is
+    already there."""
+    out = ["# The build log — what is planned and not yet built", "",
+           "`./venv/bin/python3 scripts/build_log.py show <id>` prints one in full, with its"
+           " notes; `list --all --search <word>` finds shipped and dropped ones too.", ""]
+    try:
+        import buildlog
+        found = buildlog.items()
+    except Exception as error:
+        return "\n".join(out + [f"(the build log could not be read: {error})"]) + "\n"
+    out += [f"- #{item['id']} [{item['status']}] {item.get('raised_on') or 'undated'}"
+            f" — {item['title']}" for item in found] or ["(nothing live)"]
+    return "\n".join(out) + "\n"
+
+
+def _snippet(text):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= _SNIPPET_CHARS else text[:_SNIPPET_CHARS - 1] + "…"
+
+
+def _state(conv_id, entry):
+    """Where a session stands, in the roster's words."""
+    if not isinstance(entry, dict):
+        return "gone"
+    if entry.get("archived"):
+        return "closed"
+    if entry.get("awaiting_questions") or entry.get("awaiting_input"):
+        return "waiting on her"
+    if entry.get("running"):
+        return "working"
+    return "idle"
+
+
+def waiting_on_her(index, room=ROOM):
+    """The open sessions in the room that have asked her something and are
+    waiting: [{conv, title, about, questions: [{question, options}]}], the
+    longest-waiting first. Helpers are left out."""
+    import swarms
+    found = []
+    for conv_id, entry in index.items():
+        if not isinstance(entry, dict) or entry.get("archived"):
+            continue
+        if entry.get("role") in swarms.HELPER_ROLES or lanes.derive_lane(entry) != room:
+            continue
+        questions = entry.get("awaiting_questions")
+        if not (isinstance(questions, list) and questions):
+            continue
+        options = entry.get("awaiting_options")
+        options = options if isinstance(options, list) else []
+        asked = []
+        for number, question in enumerate(questions):
+            offered = options[number] if number < len(options) and isinstance(options[number], list) else []
+            asked.append({"question": str(question),
+                          "options": [str(option.get("label") or "") for option in offered
+                                      if isinstance(option, dict) and option.get("label")]})
+        found.append({"conv": conv_id, "title": entry.get("title") or conv_id,
+                      "about": str(entry.get("awaiting_about") or ""),
+                      "last_at": entry.get("last_at") or "", "questions": asked})
+    found.sort(key=lambda waiting: waiting["last_at"])
+    return found
+
+
+def _waiting_section(index, room=ROOM):
+    """The questions sessions are waiting on her to answer, with the options
+    each offered — so she can hear them and answer through Spark."""
+    out = ["# Waiting on her", "",
+           "Sessions that asked her something and stopped. Her roster shows the same questions."
+           " When she answers one through you, pass her words to that session exactly.", ""]
+    waiting = waiting_on_her(index, room)
+    for session in waiting:
+        out.append(f"## {session['title']} ({session['conv']})")
+        if session["about"]:
+            out.append(_snippet(session["about"]))
+        for number, asked in enumerate(session["questions"], 1):
+            out.append(f"{number}. {asked['question']}")
+            out += [f"   - {label}" for label in asked["options"]]
+        out.append("")
+    if not waiting:
+        out.append("(nobody is waiting on her)")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def handed_on(conv_id, index, now=None):
+    """What Spark sent to other sessions in the last HANDED_ON_DAYS days, and
+    the sessions it started, newest first: [{at, conv, title, state, text}].
+    Read from the mailbox table and the session index, so it holds across
+    every reset of Spark's chat."""
+    now = now or datetime.now()
+    since = (now - timedelta(days=HANDED_ON_DAYS)).isoformat(timespec="seconds")
+    conn = sqlstore.open_db()
+    try:
+        sent = conn.execute(
+            "SELECT at, to_conv, text FROM agent_messages"
+            " WHERE from_conv = ? AND kind = 'A' AND status != 'cancelled' AND at >= ?"
+            " ORDER BY at DESC LIMIT ?", (conv_id, since, HANDED_ON_MAX)).fetchall()
+    finally:
+        conn.close()
+    found = [{"at": at, "conv": to_conv, "text": _snippet(text), "how": "passed on"}
+             for at, to_conv, text in sent]
+    for other_id, other in index.items():
+        if (isinstance(other, dict) and other.get("spawned_from") == conv_id
+                and str(other.get("started") or "") >= since):
+            found.append({"at": other.get("started") or "", "conv": other_id,
+                          "text": "", "how": "started"})
+    for item in found:
+        entry = index.get(item["conv"])
+        item["title"] = (entry or {}).get("title") or item["conv"] if isinstance(entry, dict) else item["conv"]
+        item["state"] = _state(item["conv"], entry)
+    found.sort(key=lambda item: item["at"], reverse=True)
+    return found[:HANDED_ON_MAX]
+
+
+def _handed_on_section(conv_id, index):
+    """What Spark itself handed on lately and where each stands now — its
+    memory of its own work, which its rolling chat would otherwise lose."""
+    out = ["# What you handed on lately", "",
+           f"Every message you sent a session and every session you started in the last"
+           f" {HANDED_ON_DAYS} days, newest first, with where that session stands now.", ""]
+    try:
+        found = handed_on(conv_id, index)
+    except Exception as error:
+        return "\n".join(out + [f"(could not be read: {error})"]) + "\n"
+    for item in found:
+        line = f"- {item['at'][:16].replace('T', ' ')} {item['how']} → {item['title']} ({item['conv']}, {item['state']})"
+        out.append(line + (f": {item['text']}" if item["text"] else ""))
+    if not found:
+        out.append("(nothing yet)")
+    return "\n".join(out) + "\n"
+
+
+def seed_sections(conv_id, entry, index=None):
+    """Spark's own parts of its seed, as (key, title for her, text) — placed
+    by helper_chat.seed_parts between its watches and her last messages."""
+    index = store.read("bot_chats/index", {}) if index is None else index
+    room = entry.get("room") or ROOM
+    return [("waiting", "Sessions waiting on you", _waiting_section(index, room)),
+            ("handed_on", "What it handed on lately", _handed_on_section(conv_id, index)),
+            ("build_log", "The live build log", _build_log_section()),
+            ("projects", "The projects", _projects_section())]

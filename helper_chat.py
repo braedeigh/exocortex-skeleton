@@ -27,8 +27,11 @@ things:
      finds there what the swarm did: the closing summaries it wrote, kept
      in `swarm_closings` (swarm_helper.closings_text), so it can answer her
      questions about what happened. A project helper finds the room helper's
-     proposals waiting on it (room_helper.proposals_section). There is no
-     retelling of the chat.
+     proposals waiting on it (room_helper.proposals_section). Spark
+     (spark_session.py — the one chat she talks to, which passes her words
+     on to the sessions that build) finds its memory of the build there: who
+     is waiting on her, what it handed on, the live build log, the projects.
+     There is no retelling of the chat.
   2. HER LAST MESSAGES TO THE HELPER, EACH WITH ITS REPLY — the last
      config.HELPER_CHAT_EXCHANGES exchanges she started, whole, nothing cut.
      The reply is the helper's words, not its tool calls. Turns she didn't
@@ -296,7 +299,7 @@ You never build. You don't edit files, run builds or tests, commit, or reload th
 and the app enforces it: only lookups get through (reading, searching, reading and \
 searching the web, git's reading commands, peers.py, exo_query.py, request_input.py, \
 spinoff_brief.py, spinoff_open.py, room_moves.py, helper_watch.py, helper_rule.py, linear_feed.py, \
-plan_go.py). \
+plan_go.py, build_log.py). \
 You write no files; the only things you may save are a new session's brief, your watches \
 and her rules, each through its own script. When something needs \
 building — she asks for a change, or a fix she agreed to — start a new session to build it:
@@ -495,6 +498,8 @@ def rules_path(entry):
         name = f"project-{entry.get('project_room')}"
     elif entry.get("role") == "linear_helper":
         name = "linear"
+    elif entry.get("role") == "spark_helper":
+        name = "spark"
     else:
         name = f"swarm-{entry.get('swarm_id')}"
     return store.DATA_DIR / "helper_rules" / f"{re.sub(r'[^A-Za-z0-9_-]', '_', name)}.md"
@@ -533,6 +538,7 @@ def rules_text(entry):
                else f"the {entry.get('project_room')} project helper"
                if entry.get("role") == "project_helper"
                else "the Linear helper" if entry.get("role") == "linear_helper"
+               else "Spark" if entry.get("role") == "spark_helper"
                else f"swarm {entry.get('swarm_id')}'s helper")
         return (f"# Standing rules — {who}\n\nYour lasting instructions to this helper, in your"
                 " words, with the date you said them. It is handed this list at the start of"
@@ -613,7 +619,8 @@ def _watched_lines(entry, index):
     swarm helper watches its swarm's members; the Linear helper
     watches the open sessions that work in Linear, whatever room they are in
     (linear_feed.watched_lines). Helpers are never in it."""
-    if entry.get("role") == "room_helper":
+    # The room helper and Spark both see every open session in their room.
+    if entry.get("role") in ("room_helper", "spark_helper"):
         room = entry.get("room") or "coding"
         return edited_files.open_lines(room, index), [], f"the {room} room"
     # A project helper watches the open sessions in its project room.
@@ -854,9 +861,13 @@ def seed_parts(conv_id, entry, watched=None):
                                    scope=f"{room}:{project}")
     elif entry.get("role") == "linear_helper":
         lead = LINEAR_LEAD
+    elif entry.get("role") == "spark_helper":
+        import spark_session
+        lead = spark_session.LEAD.format(room=entry.get("room") or spark_session.ROOM)
     else:
         lead = SWARM_LEAD
     wake = (LINEAR_WAKE if entry.get("role") == "linear_helper"
+            else spark_session.WAKE.format(silent=SILENT) if entry.get("role") == "spark_helper"
             else ROOM_WAKE.format(silent=SILENT,
                                   members=_WAKE_MEMBERS.get(entry.get("role"), "your swarm's members")))
     world_line = (f"one entry per active session in {place} — its summary, every file it has"
@@ -904,6 +915,11 @@ def seed_parts(conv_id, entry, watched=None):
     if entry.get("role") == "linear_helper":
         import linear_feed
         parts.append(("linear", "The latest Linear news", linear_feed.seed_section()))
+    # Spark's doc carries its memory of the build: who is waiting on her, what
+    # it handed on and where that stands, the live build log, the projects.
+    # Its chat resets, and these are rebuilt from the database every turn.
+    if entry.get("role") == "spark_helper":
+        parts += spark_session.seed_sections(conv_id, entry)
     parts += [("exchanges", f"Your last messages to it, each with its reply"
                             f" (at most {config.HELPER_CHAT_EXCHANGES})",
                _exchanges_section(conv_id, since=stretch_began)),

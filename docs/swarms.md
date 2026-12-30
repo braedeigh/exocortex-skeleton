@@ -448,6 +448,29 @@ as a few sessions in the same files.
   helper may open rooms (floor 3); rooms are never merged, and `open` doesn't
   clone from GitHub (local folders and builds already listed).
 
+## Spark: the helper she talks to
+
+Spark (`role: "spark_helper"`, `spark_session.py`, made on first need) is a
+helper chat in the Coding room with a different job from the room helper's.
+The room helper sorts sessions into swarms. Spark is who the owner talks to
+about the build, typed or spoken through the ear: it answers, passes her words
+to a session already on that work (`peers.py send`, her words quoted), starts a
+new session, or files the idea in the build log. It never builds, and the
+helper gate enforces that as for every helper.
+
+- **Its seed** adds four parts to a helper's usual ones: the sessions waiting
+  on her with their questions and options, what Spark handed on in the last
+  week with where each session stands now, the live build log, and the
+  projects (`projects.json`). They are rebuilt from the database each turn, so
+  they hold across every reset of its chat.
+- **It is not woken by room changes** (it is not in `config.HELPER_WAKE_ROLES`).
+  It gets a turn when she speaks, when a watch it set fires, or when a session
+  writes to it.
+- **Its messages glue no swarm**, like every helper's.
+- **The door for the ear** is `spark_session.spark_conversation()`, which
+  returns Spark's session id and makes the session if there is none.
+- **Her standing rules for it** are in `helper_rules/spark.md`.
+
 ## The Linear feed and the Linear helper
 
 Her ask: "I want to create something that pushes linear stuff to my app. And

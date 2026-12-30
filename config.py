@@ -298,7 +298,7 @@ HELPER_CHAT_EXCHANGES = int(os.environ.get("EXOCORTEX_HELPER_CHAT_EXCHANGES", "1
 # this design for all helpers."
 HELPER_GROW_ROLES = tuple(
     role.strip() for role in os.environ.get(
-        "EXOCORTEX_HELPER_GROW_ROLES", "room_helper,project_helper,swarm_helper,linear_helper").split(",") if role.strip())
+        "EXOCORTEX_HELPER_GROW_ROLES", "room_helper,project_helper,swarm_helper,linear_helper,spark_helper").split(",") if role.strip())
 HELPER_RESET_TOKENS = int(os.environ.get("EXOCORTEX_HELPER_RESET_TOKENS", "300000"))
 # The helper's wake-up (helper_chat.wake_tick): the app starts a turn in a
 # helper's chat when the sessions it watches change, and the helper may stay
