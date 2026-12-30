@@ -25,7 +25,8 @@ room helper:
 
 How they reach it is paced, because a growing chat keeps every copy it is
 handed until its next reset. The tracker is given again at most every
-config.SPARK_TRACKER_MINUTES minutes, when it changed. The long lists are
+config.SPARK_TRACKER_MINUTES minutes, when it changed and only while some
+session in the room is working. The long lists are
 given only at a reset (Spark's comes sooner than other helpers',
 config.SPARK_RESET_TOKENS); between resets Spark runs scripts/spark_brief.py
 for this minute's picture. Its view of the room is short too: each session's
@@ -411,7 +412,8 @@ def _tracker_section(index, room=ROOM):
         states[session["state"]] = states.get(session["state"], 0) + 1
     out = ["# The build, in flight", "",
            f"As of {_now()[:16].replace('T', ' ')}. The app hands you this summary again at most"
-           f" every {config.SPARK_TRACKER_MINUTES} minutes, when it has changed; the newest copy"
+           f" every {config.SPARK_TRACKER_MINUTES} minutes, when it has changed and while some"
+           " session in the room is working; the newest copy"
            " above is the true one. For this minute's picture, or the detail behind a line:"
            " `./venv/bin/python3 scripts/spark_brief.py` (`waiting`, `handed`, `flight`, or all).", "",
            f"{len(flight['sessions'])} sessions open in the {room} room: "
@@ -452,8 +454,13 @@ def seed_sections(conv_id, entry, index=None):
     import config
     index = store.read("bot_chats/index", {}) if index is None else index
     room = entry.get("room") or ROOM
+    # Hand the tracker over again only while something is building. With no
+    # session mid-turn in the room it waits (0 = "only at a reset"), so a
+    # quiet evening adds nothing to Spark's chat.
+    # Prompt: "maybe every half hour that something is building, specifically"
+    building = any(session["state"] == "working" for session in in_flight(index, room)["sessions"])
     return [("tracker", "The build, in flight", _tracker_section(index, room),
-             config.SPARK_TRACKER_MINUTES),
+             config.SPARK_TRACKER_MINUTES if building else 0),
             ("waiting", "Sessions waiting on you", _as_of_reset(_waiting_section(index, room)), 0),
             ("handed_on", "What it handed on lately",
              _as_of_reset(_handed_on_section(conv_id, index)), 0),

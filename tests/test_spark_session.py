@@ -212,6 +212,10 @@ def test_the_tracker_is_handed_over_again_only_once_in_a_while(spark, monkeypatc
     with store.mutate("bot_chats/index", {}) as index:
         index[A]["awaiting_questions"] = ["Which colour for the pond?"]
 
+    # Nothing is building, so it waits however long it has been.
+    assert "# The build, in flight" not in helper_chat.write_update(conv_id, entry)
+    _seed(C, running=True)                        # a session starts working
+
     first = helper_chat.write_update(conv_id, entry)
     assert "# The build, in flight" in first and f"Waiting on her (1): title {A}" in first
 
