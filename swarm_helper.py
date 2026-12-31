@@ -350,7 +350,9 @@ def _member_activity(conv_id, since):
         if kind == "user" and isinstance(e.get("text"), str):
             items.append(f"owner asked: {_trim(e['text'])}")
         elif kind == "assistant" and not e.get("parent_tool_use_id"):
-            for block in (e.get("message") or {}).get("content") or []:
+            # Take `message` only when it is a dict (see _commit_calls).
+            message = e.get("message") if isinstance(e.get("message"), dict) else {}
+            for block in message.get("content") or []:
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "text" and block.get("text", "").strip():
@@ -904,7 +906,11 @@ def _commit_calls(raw):
             e = json.loads(line)
         except ValueError:
             continue
-        content = (e.get("message") or {}).get("content") if isinstance(e, dict) else None
+        # Take `message` only when it is a dict. A refused tool call is written
+        # as a system line ("permission_denied") whose message is a plain
+        # string, and it names its tool_use_id, so it passes the filter above.
+        message = e.get("message") if isinstance(e, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue

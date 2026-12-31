@@ -417,12 +417,18 @@ def _reconcile(conn, found, placed, index, dry):
         live[keep] = members
     # Dissolve any stored swarm no group covers any more. That's a
     # swarm formed by a handoff alone (before handoffs stopped making
-    # swarms), or one whose only message was cancelled: there was
-    # never a conversation, so its rows go, helper summaries and closing
-    # summaries with them.
+    # swarms), one whose only message was cancelled, or one a move left
+    # with a single placed session (the rest placed elsewhere): its rows
+    # go, helper summaries and closing summaries with them.
+    # The placements into it are released, not deleted: the swarm they
+    # point at is gone, so those sessions work alone, and the placement's
+    # time stays so their old messages still don't link them. A placement
+    # left pointing at it would refuse the delete (the foreign key), and
+    # every sync after with it.
     for gone in set(stored) - set(live):
         write("UPDATE swarms SET merged_into = NULL, updated_at = ?"
               " WHERE merged_into = ?", (now, gone))
+        write("UPDATE swarm_pins SET swarm_id = NULL WHERE swarm_id = ?", (gone,))
         write("DELETE FROM swarm_helper_runs WHERE swarm_id = ?", (gone,))
         write("DELETE FROM swarm_closings WHERE swarm_id = ?", (gone,))
         write("DELETE FROM swarm_members WHERE swarm_id = ?", (gone,))
@@ -778,7 +784,12 @@ def unplace(before, joined=None):
         if joined is not None:
             conn.executemany("DELETE FROM swarm_members WHERE swarm_id = ? AND conv = ?",
                              [(joined, conv) for conv in before])
+        # A placement back into a swarm that has since been dissolved can't
+        # point at it any more: it is put back as released, at its old time.
+        stored = {row[0] for row in conn.execute("SELECT id FROM swarms")}
         for conv, pin in before.items():
+            if pin and pin[0] is not None and pin[0] not in stored:
+                pin = [None, pin[1]]
             if pin:
                 conn.execute("INSERT OR REPLACE INTO swarm_pins (conv, swarm_id, at)"
                              " VALUES (?, ?, ?)", (conv, pin[0], pin[1]))

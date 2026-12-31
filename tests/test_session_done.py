@@ -210,6 +210,17 @@ def test_idle_check_never_wakes_a_personal_room_session(conv, queued):
     assert _entry().get("idle_check_at") is None
 
 
+def test_idle_check_never_wakes_a_helper(conv, queued):
+    # A helper can't close itself (its gate refuses session_done.py): a swarm
+    # helper ends through its swarm's closing, the others live on. Asking one
+    # whether it's done every day only costs a turn.
+    with store.mutate("bot_chats/index", {}) as index:
+        index["2026-09-27.130000"] = dict(index[CONV], title="coding")
+        index[CONV].update(role="swarm_helper", swarm_id=1)
+    week_later = datetime.now() + timedelta(days=7)
+    assert observatory.idle_check_sessions(week_later) == ["2026-09-27.130000"]
+
+
 def test_idle_check_wakes_only_a_few_per_tick_oldest_first(conv, queued):
     with store.mutate("bot_chats/index", {}) as index:
         for n in range(4):

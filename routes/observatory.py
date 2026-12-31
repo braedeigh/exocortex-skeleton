@@ -3184,6 +3184,14 @@ def close_done_sessions(now=None):
 # she closes them or when the session itself runs session_done.py.
 # Prompt: "i want the personal sessions to not have a 24 hour checker that
 # closes them automatically"
+#
+# Helper sessions are never idle-checked either (swarms.is_helper_session: a
+# swarm, room, project, Linear or Spark helper, or an old continuation of
+# one). A helper can't do what the check asks — its gate refuses
+# session_done.py on purpose. A swarm helper ends through its swarm's
+# closing (swarm_helper.close_out marks it done); the other helpers live on.
+# Asking one daily only spent a turn: a swarm helper whose closing kept
+# failing was asked about sixty times.
 
 IDLE_CHECK_HOURS = 24
 IDLE_CHECKS_PER_TICK = 2
@@ -3270,6 +3278,7 @@ def idle_check_sessions(now=None):
     """Wake sessions idle past IDLE_CHECK_HOURS with the idle-check question.
     Returns the ids woken. Called once a minute by
     scripts/coming_up_dispatcher.py."""
+    import swarms
     now = now or datetime.now()
     cutoff = now - timedelta(hours=IDLE_CHECK_HOURS)
     # Pick the sessions that are idle, unasked since, and could be done.
@@ -3280,6 +3289,9 @@ def idle_check_sessions(now=None):
             continue
         # Skip the rooms whose sessions are never idle-checked (Personal).
         if _conv_lane(entry) in IDLE_CHECK_EXEMPT_LANES:
+            continue
+        # Skip helpers: they can't close themselves (see the block above).
+        if swarms.is_helper_session(conv_id, index):
             continue
         last_seen = str(entry.get("last_at") or entry.get("started") or "")
         try:

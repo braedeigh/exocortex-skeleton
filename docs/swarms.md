@@ -204,6 +204,9 @@ lines say what exists *now*.
     the row keeps the reason. It is never tried again by itself: one
     retirement, one model call. `swarm_helper.py close <id>` by hand writes a
     closing for a swarm that is closed.
+  A helper is never asked by the daily idle check whether it's done: it can't
+  run `session_done.py` (its gate refuses it), and a swarm helper is closed
+  only by this closing.
   If two lines of work are going in the swarm again, the helper comes back. A
   closed swarm's helper isn't poked by member turns (`swarm_helper.poke`).
 - **A swarm closes when its work is over.** Her ask: "closes swarms on the
@@ -262,7 +265,11 @@ or move solo sessions out of a swarm into the layer above."
   disconnected swarms." A move is stored as a placement (`swarm_pins`): the
   messages a session exchanged at or before it no longer link it; newer ones
   do, so a released session that starts talking again is pulled back in
-  naturally. A session's continuations always move with it.
+  naturally. A session's continuations always move with it. When a move
+  leaves a swarm with nothing holding it together, sync dissolves it and its
+  placements are released, keeping their time (`swarms._reconcile`): the
+  sessions work alone, and their old messages still don't link them. An undo
+  that would put a session back into a swarm that's gone releases it instead.
 - **Every move is visible and undoable.** Posted in the room helper's chat
   with its reason and undo line, stored in `room_moves` with what it
   replaced; `scripts/room_moves.py undo <id>` (and `list`, and the four moves

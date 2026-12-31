@@ -613,6 +613,26 @@ def test_a_summary_that_cant_be_written_never_stops_the_closing(helper, monkeypa
     assert len(swarm_helper.closing_calls) == 1 and _entry(helper)["done_at"]
 
 
+def test_a_denied_tool_line_in_a_members_transcript_never_stops_the_closing(helper):
+    """Claude Code writes a refused tool call as a system line whose `message`
+    is a plain string. Reading it as a dict crashed every closing of swarm 33
+    for two months, so its helper was idle-checked daily and never closed."""
+    swarm_id = _entry(helper)["swarm_id"]
+    stamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    with store.mutate("bot_chats/index", {}) as index:
+        index[A]["done_at"] = index[B]["done_at"] = "2026-09-27T12:00:00"
+    _log(A, {"type": "assistant", "timestamp": stamp, "message": {"content": [
+             {"type": "tool_use", "id": "toolu_c", "name": "Bash",
+              "input": {"command": "git commit -q -m 'Pond'"}}]}},
+         {"type": "system", "subtype": "permission_denied", "tool_use_id": "toolu_c",
+          "message": "Permission for this action was denied."},
+         {"type": "user", "timestamp": stamp, "message": {"content": [
+             {"type": "tool_result", "tool_use_id": "toolu_c", "content": ""}]}})
+    swarm_helper.tick()
+    [closing] = swarm_helper.closings(swarm_id)
+    assert closing["summary"] and _entry(helper)["done_at"]
+
+
 def test_a_closing_process_that_dies_leaves_the_closing_check_and_no_second_call(
         helper, monkeypatch):
     with store.mutate("bot_chats/index", {}) as index:

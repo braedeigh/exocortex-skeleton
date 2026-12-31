@@ -300,6 +300,28 @@ def test_a_placement_overrides_old_messages_and_splits_a_swarm(data_dir):
     assert live == {old: {"a", "b"}, new: {"x", "y"}}
 
 
+def test_a_swarm_left_with_one_placed_session_dissolves_and_releases_its_pin(data_dir):
+    """Swarm 41: x and y were placed into A, then y was placed with z into B.
+    Nothing holds A together any more, and x's placement still pointed at it,
+    so deleting A broke the pin's reference and every sync failed. A goes,
+    x's placement stays (its old messages still don't link it) with no swarm,
+    and B stands. Undoing x's old placement can't point it back at A."""
+    import sqlstore
+    _seed("x", "y", "z")
+    a = swarms.new_swarm("coding")
+    swarms.place(["x", "y"], a)
+    b = swarms.new_swarm("coding")
+    before = swarms.place(["y", "z"], b)
+    live = swarms.sync()
+    assert live == {b: {"y", "z"}}
+    conn = sqlstore.open_db()
+    pin = conn.execute("SELECT swarm_id, at FROM swarm_pins WHERE conv = 'x'").fetchone()
+    conn.close()
+    assert pin[0] is None and pin[1]
+    swarms.unplace({"y": before["y"]}, joined=b)
+    assert swarms.swarm_of("y") is None
+
+
 def test_a_message_after_the_placement_links_again(data_dir):
     old = _bridged_swarm()
     new = swarms.new_swarm("coding")
