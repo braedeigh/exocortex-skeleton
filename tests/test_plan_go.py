@@ -13,7 +13,7 @@ import store
 from routes import observatory, spinoff
 from scripts import plan_go
 from tests.test_spinoff_routes import (  # noqa: F401  (spinoff_client is a fixture)
-    _index, _planned, spinoff_client)
+    _index, _offer_from, _planned, spinoff_client)
 
 HELPER = "2026-09-27.213703"
 
@@ -76,3 +76,58 @@ def test_only_a_helper_with_her_words_can_press_a_card_that_is_up(spinoff_client
     assert spinoff.go_by_word(other, HELPER, "make it go")[1] == 409
     log = store.DATA_DIR / "bot_chats" / f"{other}.jsonl"
     assert not log.exists() or "go-by-word" not in log.read_text()
+
+
+# --- The model a Go runs on ---------------------------------------------------
+# A helper may name the model (`--model fable`); a bad name leaves her card
+# alone; without one the builder runs on its planner's model. These planners
+# are in the Coding room, where Spark works: work born in the Personal room
+# keeps its parent's model whatever is named (open_spinoff's engine routing).
+
+def _coding_planner(spinoff_client, monkeypatch, slug="pond-colour"):
+    sender = _offer_from(monkeypatch, slug, lane="coding")
+    body = spinoff_client.post(f"/api/spinoff/offer/{sender}/go").get_json()
+    return body["spawned"][0]["conversation_id"]
+
+
+def _builder(planner):
+    index = _index()
+    [builder] = [entry for entry in index.values() if entry.get("planned_in") == planner]
+    return builder
+
+
+def test_a_go_on_her_word_can_name_the_model_the_builder_runs_on(spinoff_client, monkeypatch):
+    planner = _coding_planner(spinoff_client, monkeypatch)
+    _build_card(monkeypatch, planner)
+    _helper()
+    assert _press(monkeypatch, HELPER, planner, "--owner-said", "run it on Fable",
+                  "--model", "fable") == 0
+    assert _builder(planner)["model"] == "fable"
+    assert _index()[planner].get("archived")
+
+
+def test_an_unknown_model_leaves_the_card_up_and_nothing_on_the_record(spinoff_client, monkeypatch):
+    planner = _coding_planner(spinoff_client, monkeypatch)
+    _build_card(monkeypatch, planner)
+    _helper()
+    assert _press(monkeypatch, HELPER, planner, "--owner-said", "go", "--model", "gpt") == 1
+    entry = _index()[planner]
+    assert "spinoff_offer" in entry and not entry.get("archived")
+    assert not any(e.get("planned_in") == planner for e in _index().values())
+    log = store.DATA_DIR / "bot_chats" / f"{planner}.jsonl"
+    assert not log.exists() or "go-by-word" not in log.read_text()
+
+
+def test_a_builder_runs_on_its_planners_model_unless_it_had_none(spinoff_client, monkeypatch):
+    for slug, pinned in (("pond-colour", "fable"), ("pond-depth", None)):
+        planner = _coding_planner(spinoff_client, monkeypatch, slug=slug)
+        if pinned:
+            with store.mutate("bot_chats/index", {}) as index:
+                index[planner]["model"] = pinned
+        _build_card(monkeypatch, planner, slug=slug)
+        _helper()
+        assert _press(monkeypatch, HELPER, planner, "--owner-said", "make it go") == 0
+        builder = _builder(planner)
+        assert builder.get("model") == pinned
+        if pinned is None:
+            assert "model" not in builder

@@ -13,10 +13,10 @@ links:
   - reads data.mail: It reads the messages Spark sent, to list what it handed on.
   - calls swarms.mail: It passes the owner's words to a session as a message.
   - calls spinoffs.door: It starts a new session when no session is on the work.
-fingerprint: d704c5a26697
+fingerprint: 72369c742d5e
 written: 2026-12-30
 ---
 
-Spark is the one chat that stays in the Coding room. The owner talks to it, typed or spoken. It answers, passes her words to a session already on that work, starts a new session, or files the idea in the build log. It never builds.
+Spark is the one chat that stays in the Coding room. The owner talks to it, typed or spoken. It answers, passes her words to a session already on that work, starts a new session, or files the idea in the build log. It never builds. It chooses which model runs each session it starts or sends to build (Fable when she asks or the work is hard), and a builder it sends without naming one runs on its planner's model.
 
 Its seed holds its memory of the build: the sessions waiting on her with their questions, what it handed on and where each stands, the live build log, and the projects. These are rebuilt from the database on every turn.

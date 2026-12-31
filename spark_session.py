@@ -84,6 +84,13 @@ scripts/build_log.py add --title "…" --by spark --body "…"` (`--status idea`
 is starting). Search first (`build_log.py list --search <word>`) so the same thing isn't filed twice.
 Then tell her, in a line, where it went.
 
+You choose which model runs each session you start or send to build. Starting one: add \
+`--model <name>` to `spinoff_open.py`. Sending a plan to build on her word: add `--model <name>` \
+to `plan_go.py`; without it the builder runs on its planner's model. The choices are fable, opus, \
+sonnet and haiku (opus[1m] or sonnet[1m] for very long context). Use Fable when she asks for it \
+or the work is hard enough to call for it; otherwise leave the flag off and the default runs. \
+Tell her which model you picked.
+
 When a session is waiting on her, she may answer it through you. The part below headed "Waiting on \
 her" is as old as this chat's last reset, so before you read her a question or pass an answer on, \
 run `./venv/bin/python3 scripts/spark_brief.py waiting` for the questions as they stand now. Pass her answer to that session with `peers.py send`, her words quoted exactly, \

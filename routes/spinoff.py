@@ -738,7 +738,15 @@ def read_offer(conv_id):
     return found
 
 
-def go_offer(conv_id, skip_plan=False):
+def _unknown_model(model):
+    """The refusal for a model name that isn't one of the choices, or None."""
+    if model is not None and model not in _model_choices():
+        return {"error": f"unknown model {model!r} "
+                         f"(choices: {', '.join(_model_choices())})"}, 400
+    return None
+
+
+def go_offer(conv_id, skip_plan=False, model=None):
     """Her Go: spawn every offered spinoff. Returns (payload, status).
 
     An ordinary offer starts a PLANNING session for each slug; `skip_plan`
@@ -746,6 +754,12 @@ def go_offer(conv_id, skip_plan=False):
     instead. A planning session's own offer (`kind: "build"`) is her approval
     of the plan: it starts the build session on the brief the planner just
     saved, and then closes the planning session.
+
+    `model` runs every session it starts on that model (one of
+    _model_choices); an unknown name is refused before the card is touched,
+    so a typo never takes her Go button down. Left None, a builder runs on
+    its planner's own model when the planner has one still on the list, and
+    anything else runs on the default.
 
     The offer is TAKEN under the lock before anything spawns, so a double tap
     (or two open windows) can't start the work twice — the second Go finds
@@ -755,6 +769,9 @@ def go_offer(conv_id, skip_plan=False):
 
     One slug failing doesn't stop the rest; each comes back as spawned or with
     its error, and the client opens the first that spawned."""
+    refused = _unknown_model(model)
+    if refused:
+        return refused
     _chats_dir()
     with store.mutate("bot_chats/index", {}) as index:
         entry = index.get(conv_id)
@@ -766,6 +783,11 @@ def go_offer(conv_id, skip_plan=False):
         # waiting on her any more (routes/observatory.py mark_plan_ready).
         if isinstance(offer, dict) and offer.get("kind") == "build":
             entry.pop("plan_ready", None)
+            # The builder inherits its planner's model when none was named,
+            # so a plan made on Fable is built on Fable. A pin that has
+            # since left the list is dropped rather than refused.
+            if model is None and entry.get("model") in _model_choices():
+                model = entry["model"]
     if not isinstance(offer, dict) or not offer.get("slugs"):
         return {"error": "nothing offered here (already started?)"}, 409
     lane = offer.get("lane") or room
@@ -785,17 +807,18 @@ def go_offer(conv_id, skip_plan=False):
                                "ask the planning session to save and offer it again"})
                 continue
             payload, status = open_spinoff(slug, lane=lane, parent=conv_id, via="plan",
-                                           brief_id=plan["id"], stage="build")
+                                           brief_id=plan["id"], stage="build", model=model)
         else:
             payload, status = open_spinoff(slug, lane=lane, parent=conv_id, via="go",
-                                           stage=None if skip_plan else "plan")
+                                           stage=None if skip_plan else "plan", model=model)
         if status == 200:
             spawned.append({"slug": slug,
                             "conversation_id": payload["conversation_id"],
                             "lane": payload["lane"],
                             "newly_spawned": payload["newly_spawned"],
                             "started": payload.get("started", False),
-                            "stage": payload.get("stage")})
+                            "stage": payload.get("stage"),
+                            "model": payload.get("model")})
         else:
             errors.append({"slug": slug, "error": payload.get("error", "failed")})
     # Close the planning session once its builder exists. Its chat stays
@@ -826,23 +849,29 @@ def dismiss_offer(conv_id):
 # build card starts the builder and closes the planner, an ordinary card
 # starts planning sessions. Only a helper may, only with her words, and the
 # words are written into the target's chat first, so a Go she didn't tap
-# herself is always on the record there.
+# herself is always on the record there. The helper may also name the model
+# the new sessions run on (`--model fable`); without one a builder runs on
+# its planner's model, as with her tap.
 #
 # Prompt: "change it such thtaa i can tell you to make one go"
 
 _GO_WORDS_MAX = 500   # her words, quoted: a line or two
 
 
-def go_by_word(target_conv, caller_conv, words):
-    """A helper presses `target_conv`'s Go card because she said to. Returns
-    (payload, status): go_offer's own on success; 400 on a bad id or no
-    words, 403 when the caller isn't a helper, 404 on an unknown target,
-    409 when the target has no Go card up."""
+def go_by_word(target_conv, caller_conv, words, model=None):
+    """A helper presses `target_conv`'s Go card because she said to, the new
+    sessions running on `model` when one is named. Returns (payload,
+    status): go_offer's own on success; 400 on a bad id, no words or an
+    unknown model, 403 when the caller isn't a helper, 404 on an unknown
+    target, 409 when the target has no Go card up."""
     if not (target_conv and _CONV_ID_RE.match(str(target_conv))):
         return {"error": "invalid conversation id"}, 400
     words = str(words or "").strip()[:_GO_WORDS_MAX]
     if not words:
         return {"error": "quote her words: --owner-said \"<what she said>\""}, 400
+    refused = _unknown_model(model)
+    if refused:
+        return refused
     index = store.read("bot_chats/index", {})
     caller = index.get(caller_conv) if caller_conv else None
     if not (isinstance(caller, dict) and caller.get("role") in _HELPER_ROLES):
@@ -854,11 +883,14 @@ def go_by_word(target_conv, caller_conv, words):
             and target["spinoff_offer"].get("slugs")):
         return {"error": "that session has no Go button up"}, 409
     # Her words go on the record in the target's chat before anything starts.
+    # The model, when one was named, is on the record beside them.
     import peermail
-    peermail.append_line(_chats_dir() / f"{target_conv}.jsonl",
-                         {"type": "go-by-word", "words": words, "by": caller_conv,
-                          "by_title": caller.get("title") or caller_conv, "ts": _now()})
-    return go_offer(target_conv)
+    line = {"type": "go-by-word", "words": words, "by": caller_conv,
+            "by_title": caller.get("title") or caller_conv, "ts": _now()}
+    if model is not None:
+        line["model"] = model
+    peermail.append_line(_chats_dir() / f"{target_conv}.jsonl", line)
+    return go_offer(target_conv, model=model)
 
 
 # --- The family tree: who was spun off from whom ------------------------------
