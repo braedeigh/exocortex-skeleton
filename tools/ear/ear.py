@@ -309,6 +309,10 @@ class Sender:
         self.spool = home / "spool.jsonl"
         self.timeout = timeout
 
+    # How long a show request may take: when her words name no session,
+    # the server asks a small model, which takes about ten seconds.
+    SHOW_TIMEOUT = 60.0
+
     def send(self, payload: dict, timeout: float | None = None, keep: bool = True) -> dict | None:
         """Returns the server's reply, or None when it couldn't be reached
         (the payload is then spooled, unless `keep` is False: a request to
@@ -346,8 +350,9 @@ class Sender:
         """Which page to open for "pull up my coding sessions", and what to
         say: {ok, what, url, say} (the server's ear_show.py), or None when
         the server can't be reached or refused. Never spooled: a page opened
-        an hour late is worth nothing."""
-        answer = self._post({"text": text}, url=self.show_url)
+        an hour late is worth nothing. It waits up to SHOW_TIMEOUT: when her
+        words name no session, the server asks a small model to judge."""
+        answer = self._post({"text": text}, timeout=self.SHOW_TIMEOUT, url=self.show_url)
         if not isinstance(answer, dict) or not answer.get("url"):
             return None
         return answer
@@ -1155,9 +1160,15 @@ class Ear:
     def show_on_screen(self, text: str):
         """She asked to see something ("pull up all my coding sessions"):
         ask the server which page (ear_show.py), open it, and say what it
-        is. Never journaled, in any mode."""
+        is. Never journaled, in any mode. Asked off the loop, like a reply
+        (await_reply's thread): the server may ask a small model, which
+        takes seconds, and the loop must keep listening meanwhile."""
         print(f"[{_clock()}] show asked: {text}", flush=True)
         self._show_live("")
+        self.show_thread = threading.Thread(target=self._show_now, args=(text,), daemon=True)
+        self.show_thread.start()
+
+    def _show_now(self, text: str):
         if not self.sender:
             return self.speak("I can't reach the exocortex to find that.", warning=True)
         answer = self.sender.show(text)
@@ -1611,6 +1622,9 @@ class Ear:
                     steps_shown = answer["steps"]
                     self._show_change(shown, steps=steps_shown)
                 if answer.get("done"):
+                    # Spark put something on her screen ([[show: …]], routes/ear.py).
+                    if isinstance(answer.get("show"), dict):
+                        self.open_on_screen(answer["show"].get("url"), why="spark show")
                     reply = answer.get("reply") or ("Done." if mode is not None else "Saved.")
                     print(f"[{_clock()}] {speaker}: {reply}", flush=True)
                     self._show_change(shown, awaiting=False, reply=answer.get("reply") or "", steps=[])

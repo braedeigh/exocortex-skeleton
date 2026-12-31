@@ -4,8 +4,9 @@ into a page of the app and a sentence to say.
 What these pin, the way it's really used: her own spoken sentences, against a
 session index shaped like the live one, each land on the right page — one
 session by the words of its title, all of them, the Projects room, a project's
-newest session when no title matches — and words that name nothing open every
-session and say so. Closed sessions and helpers are never picked, and nothing
+newest session when no title matches, a small model's pick when the words name
+neither — and when the model can't tell either, every session opens and the ear
+says so. Closed sessions and helpers are never picked, and nothing
 from her words reaches an address but an id from the index. The door refuses
 a wrong secret.
 """
@@ -13,6 +14,7 @@ import pytest
 from flask import Flask
 
 import ear_show
+import llm
 import notices
 import projecthistory
 import store
@@ -51,7 +53,10 @@ def index(data_dir, monkeypatch):
         return [row for row in rows if project_id is None or project_id in row["projects"]]
     monkeypatch.setattr(projecthistory, "sessions", sessions)
     monkeypatch.setattr(observatory, "_effective_running", lambda conv, entry: bool(entry.get("running")))
+    asked = []
+    monkeypatch.setattr(llm, "ask", lambda prompt, **kw: asked.append(prompt) or "0")
     monkeypatch.setattr(notices, "waiting", lambda index=None: [{"conv": KITCHEN_OLD}])
+    seeded["_asked"] = asked
     return seeded
 
 
@@ -85,6 +90,22 @@ def test_words_that_name_nothing_open_every_session_and_say_so(index):
     assert shown["say"].startswith("I couldn't tell which session")
 
 
+def test_a_small_model_picks_when_the_words_name_no_title_or_project(index, monkeypatch):
+    def pick(prompt, **kw):
+        # It is shown the open sessions, numbered, with what each changed.
+        numbered = [line for line in prompt.splitlines() if line[:1].isdigit()]
+        assert all("Spark" not in line and "first try" not in line for line in numbered)
+        return next(line.split(".")[0] for line in numbered if "Grocery list fix" in line)
+    monkeypatch.setattr(llm, "ask", pick)
+    shown = ear_show.resolve("pull up the one about the shopping")
+    assert shown["url"] == f"/observatory/ask?conv={KITCHEN_NEW}"
+
+
+def test_a_model_answer_that_is_not_a_listed_number_opens_every_session(index, monkeypatch):
+    monkeypatch.setattr(llm, "ask", lambda prompt, **kw: "99, or maybe https://elsewhere.example")
+    assert ear_show.resolve("pull up the one about the shopping")["url"] == "/observatory"
+
+
 def test_closed_sessions_and_helpers_are_never_picked(index):
     assert ear_show.resolve("show me the spark chat")["url"] == "/observatory"
     assert ear_show.resolve("open the first try session")["url"] == "/observatory"
@@ -99,3 +120,15 @@ def test_the_door_answers_behind_the_secret(index, tmp_path, monkeypatch):
     body = client.post("/api/ear/show", json={"secret": ear_route._secret(),
                                               "text": "pull up the threads session"}).get_json()
     assert body["ok"] and body["url"] == f"/observatory/ask?conv={THREADS}"
+
+
+def test_spark_can_put_a_page_on_her_screen_but_never_an_address(index):
+    words, shown = ear_route._take_show(f"Here's that one. [[show: {CODING_MODE}]]")
+    assert words == "Here's that one."
+    assert shown["url"] == f"/observatory/ask?conv={CODING_MODE}"
+    assert ear_route._take_show("All of them. [[show: all sessions]]")[1]["url"] == "/observatory"
+    assert ear_route._take_show("[[show: projects]]")[1]["url"] == "/terrain/projects"
+    # A closed session, or an address, is only words: it opens the Sessions page.
+    assert ear_route._take_show(f"[[show: {OLD_EAR}]]")[1]["url"] == "/observatory"
+    assert ear_route._take_show("[[show: https://elsewhere.example/]]")[1]["url"] == "/observatory"
+    assert ear_route._take_show("No marker here.") == ("No marker here.", None)

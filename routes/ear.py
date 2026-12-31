@@ -44,7 +44,9 @@ comes back through a third door the listener polls, because a Keeper turn
 takes longer than a request should wait:
 
   POST /api/ear/reply   {secret, conv, offset, card, device}
-                        -> {done: false} | {done: true, reply}
+                        -> {done: false} | {done: true, reply}, with
+                        `show: {url, say}` when Spark's reply put a page on
+                        her screen ([[show: …]], SHOW_MARKER below)
   POST /api/ear/delete  {secret, card}
                         -> {ok: true, deleted: [...]} — take an entry back out
                         of the journal from the listening page, the Keeper's
@@ -197,6 +199,39 @@ def _take_leave(words: str):
     if LEAVE_MARKER not in words:
         return words, False
     return " ".join(words.replace(LEAVE_MARKER, " ").split()), True
+
+
+# How Spark puts something on her screen by itself: its reply carries
+# [[show: <what>]], where <what> is a session id, "all sessions" or
+# "projects". The reply door takes the marker off and answers `show: {url,
+# say}`, and the ear opens that page on her Mac. The page is worked out here
+# by ear_show.py from the marker's words, the same as when she asks, so the
+# model never writes an address. Prompt: asked "Should Spark be able to pull
+# things up on your screen itself, from what it says back?", she said "Yes".
+SHOW_MARKER = re.compile(r"\[\[show:\s*([^\]]{1,200})\]\]", re.IGNORECASE)
+SHOW_RULE = (
+    "If she asks to see something, or seeing it would help her, end your reply with "
+    "[[show: <session id>]] to open one session on her screen, [[show: all sessions]] for "
+    "every session, or [[show: projects]] for the Projects room. The ear opens it on her "
+    "Mac; the marker itself is never read out."
+)
+
+
+def _take_show(words: str):
+    """(the reply without any show marker, {url, say} for the first one, or None)."""
+    found = SHOW_MARKER.search(words or "")
+    if not found:
+        return words, None
+    import ear_show
+    asked = found.group(1).strip()
+    entry = store.read("bot_chats/index", {}).get(asked)
+    if isinstance(entry, dict) and not entry.get("archived"):
+        shown = {"url": f"/observatory/ask?conv={asked}",
+                 "say": f"Opening {entry.get('title') or 'that session'}."}
+    else:
+        resolved = ear_show.resolve(f"pull up {asked}", model=False)
+        shown = {"url": resolved["url"], "say": resolved["say"]}
+    return " ".join(SHOW_MARKER.sub(" ", words).split()), shown
 
 
 def _keeper_conversation():
@@ -355,7 +390,7 @@ def _ask_house(text: str):
 # unfinished, and its reply is shown, not read out.
 SPARK_FRAME = (
     "[Spoken aloud through the ear, in coding mode. {how} Her words follow exactly as "
-    "transcribed; quote them, not this note, when you pass them on. " + LEAVE_RULE + "]\n\n{entry}"
+    "transcribed; quote them, not this note, when you pass them on. " + LEAVE_RULE + " " + SHOW_RULE + "]\n\n{entry}"
 )
 SPARK_SENT = ("She said \"send it\". Your reply will be read out loud: one to three short "
               "plain sentences, no lists, no markdown.")
@@ -662,6 +697,7 @@ def reply(data: dict, device) -> tuple:
             waiting["steps"] = working_steps(conv_id, data.get("offset") or 0)
         return waiting, 200
     words, leave = _take_leave(words)
+    words, shown = _take_show(words)
     # Keep the Keeper's answer under the entry — never House's or Spark's:
     # those conversations stay out of the journal (a Spark entry has no card).
     if words and card and not _is_house_conversation(conv_id):
@@ -669,6 +705,8 @@ def reply(data: dict, device) -> tuple:
     answer = {"done": True, "reply": words}
     if leave:
         answer["leave"] = True
+    if shown:
+        answer["show"] = shown
     return answer, 200
 
 

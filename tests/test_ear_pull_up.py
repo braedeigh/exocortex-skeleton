@@ -6,7 +6,8 @@ verb, are caught as requests; the journal thoughts that share their words
 ("open up about my feelings", "a session with my therapist went well") stay
 thoughts. A request opens the page the server names on her own server, says
 what it is, and touches neither the draft nor a mode; a server that can't be
-reached is said out loud as a warning, and nothing opens.
+reached is said out loud as a warning, and nothing opens. A Spark reply that
+carries a page opens it.
 """
 import pytest
 
@@ -59,6 +60,14 @@ class ShowingSender:
         return {"ok": True, "id": "x", "reply": ""}
 
 
+def _ask(ear, said, now=0.0):
+    """Say it, and wait for the show request, which runs off the loop."""
+    ear.handle_utterance(said, now=now)
+    thread = getattr(ear, "show_thread", None)
+    if thread is not None:
+        thread.join(5)
+
+
 def _opened(monkeypatch):
     opened = []
     monkeypatch.setattr(ear_tool.webbrowser, "open_new", opened.append)
@@ -71,12 +80,12 @@ def test_a_request_opens_the_page_says_it_and_journals_nothing(ear, monkeypatch)
     monkeypatch.setattr(ear, "speak", lambda text, **kw: said.append((text, kw.get("warning", False))))
     ear.sender = ShowingSender({"ok": True, "what": "sessions", "url": "/observatory",
                                 "say": "Opening all your sessions."})
-    ear.handle_utterance("Pull up all of my coding sessions.", now=0.0)
+    _ask(ear, "Pull up all of my coding sessions.")
     assert opened == ["https://exo/observatory"]
     assert said == [("Opening all your sessions.", False)]
     assert ear.sender.sent == [] and not ear.draft.pending
     # After "hey exo" it is the same request, without the wake words.
-    ear.handle_utterance("Hey exo, show me my sessions.", now=1.0)
+    _ask(ear, "Hey exo, show me my sessions.", now=1.0)
     assert ear.sender.asked[-1] == "show me my sessions."
     assert ear.sender.sent == []
 
@@ -85,7 +94,7 @@ def test_a_page_off_her_server_is_never_opened(ear, monkeypatch):  # noqa: F811
     opened = _opened(monkeypatch)
     monkeypatch.setattr(ear, "speak", lambda text, **kw: None)
     ear.sender = ShowingSender({"ok": True, "url": "https://elsewhere.example/", "say": "Here."})
-    ear.handle_utterance("Pull up my sessions.", now=0.0)
+    _ask(ear, "Pull up my sessions.")
     assert opened == []
 
 
@@ -94,6 +103,20 @@ def test_no_server_is_said_as_a_warning_and_opens_nothing(ear, monkeypatch):  # 
     said = []
     monkeypatch.setattr(ear, "speak", lambda text, **kw: said.append((text, kw.get("warning", False))))
     ear.sender = ShowingSender(None)
-    ear.handle_utterance("What projects are being worked on?", now=0.0)
+    _ask(ear, "What projects are being worked on?")
     assert opened == []
     assert said == [("I can't reach the exocortex to find that.", True)]
+
+
+def test_a_spark_reply_that_carries_a_page_opens_it(ear, monkeypatch):  # noqa: F811
+    opened = _opened(monkeypatch)
+    monkeypatch.setattr(ear, "speak", lambda text, **kw: None)
+
+    class Answering(ShowingSender):
+        def poll_reply(self, pending, device):
+            return {"done": True, "reply": "Here it is.",
+                    "show": {"url": "/observatory/ask?conv=2026-12-30.154758", "say": "Opening it."}}
+    ear.sender = Answering(None)
+    ear.await_reply({"conv": "spark-conv", "offset": 0, "mail": 1, "kind": "spark"},
+                     sleep=lambda seconds: None, speaker="spark")
+    assert opened == ["https://exo/observatory/ask?conv=2026-12-30.154758"]

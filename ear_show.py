@@ -14,20 +14,24 @@ into a page of the app and one sentence for the ear to say:
   one session   "pull up the ear coding mode session" -> /observatory/ask?conv=<id>
                 (its chat beside its terrain). Found by the words of its
                 title; failing that, by a project's name, taking the newest
-                session filed under that project
+                session filed under that project; failing that, a small
+                model reads the open sessions (what each was asked, its
+                summary, the files it changed) and picks the one she means
   no match      anything else                         -> /observatory,
                 saying it couldn't tell which
 
-No model reads the words: it is word overlap with titles and project names,
-so it is quick and its mistakes are easy to see. The only thing from her
-words that can reach an address is a session id taken from the session
-index itself.
+Word overlap goes first because it is instant and its mistakes are easy to
+see; the model (llm.py, the fast tier) is only asked when the words named
+no title and no project. The only thing that can reach an address is a
+session id taken from the session index itself: the model answers with a
+number from the list it was shown, never an id or an address.
 
 A session's project comes from the tags table, which is brought up to date
 hourly (projectlink.py), so a session under an hour old is found by its
 title only.
 
-Touches: the session index (bot_chats/index), notices.py (who is waiting on
+Touches: llm.py (the small model), the session_summaries and session_files
+tables (what the model reads), the session index (bot_chats/index), notices.py (who is waiting on
 her), projecthistory.py (sessions by project), projectlink.py (the project
 names in projects.json), lanes.py (which room), swarms.HELPER_ROLES (helpers
 are never shown), routes/observatory.py (whether a session is working),
@@ -50,6 +54,12 @@ WEEK_DAYS = 7
 PROJECT_SESSION_DAYS = 14
 # How many projects the spoken answer names.
 PROJECTS_SAID = 3
+# What the small model is shown: the newest this many open sessions, each
+# with this much of its summary and last ask, and this many files it changed.
+MODEL_SESSIONS = 60
+MODEL_TEXT_CHARS = 240
+MODEL_FILES = 5
+MODEL_SECONDS = 45
 
 # Words that say how she asked, not what she wants: stripped before her
 # words are matched against titles. "spin" and "plan" are here because many
@@ -60,6 +70,12 @@ COMMAND_WORDS = frozenset("""
     please can could you i so them review see look at is are being worked working
     currently right now which what whatever im i'm hey exo okay ok spin plan
     window screen page with about
+""".split()) | frozenset("""
+    where when who why how we us our you your it its was were be been is am do did does
+    done made make making had have has and or but if then than there here as by from
+    into out up down over just only also some any last new old other another
+    thing things stuff where's that's it's what's they them their he she her his
+    we're were going go get got let lets
 """.split())
 
 _NUMBER_WORDS = ("no", "one", "two", "three", "four", "five", "six", "seven",
@@ -169,9 +185,88 @@ def _by_project(wanted, index):
     return None
 
 
-def resolve(text, index=None):
+def _short(text, limit=MODEL_TEXT_CHARS):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _model_candidates(sessions):
+    """The newest open sessions as the model sees them: [(conv, lines)],
+    each with its title, room, last ask, summary and the files it changed
+    most. A table that can't be read only costs its lines."""
+    import sqlstore
+    newest = sorted(sessions, key=lambda conv: str(sessions[conv].get("last_at") or ""),
+                    reverse=True)[:MODEL_SESSIONS]
+    summaries, files = {}, {}
+    try:
+        conn = sqlstore.open_db()
+        try:
+            marks = ",".join("?" * len(newest))
+            summaries = dict(conn.execute(
+                f"SELECT conv, summary FROM session_summaries WHERE conv IN ({marks})", newest).fetchall())
+            for conv, path in conn.execute(
+                    f"SELECT sf.session_id, f.path FROM session_files sf JOIN files f ON f.id = sf.file_id"
+                    f" WHERE sf.session_id IN ({marks}) AND sf.writes + sf.creates > 0"
+                    f" ORDER BY sf.writes + sf.creates DESC", newest):
+                files.setdefault(conv, [])
+                if len(files[conv]) < MODEL_FILES:
+                    files[conv].append(path)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    found = []
+    for conv in newest:
+        entry = sessions[conv]
+        lines = [f"title: {entry.get('title') or '(untitled)'} · room: {lanes.derive_lane(entry)}"
+                 f" · last active: {str(entry.get('last_at') or '')[:16]}"]
+        if entry.get("last_prompt"):
+            lines.append(f"last asked: {_short(entry['last_prompt'])}")
+        if summaries.get(conv):
+            lines.append(f"summary: {_short(summaries[conv])}")
+        if files.get(conv):
+            lines.append("files changed: " + ", ".join(files[conv]))
+        found.append((conv, lines))
+    return found
+
+
+MODEL_PROMPT = """She is asking the app, out loud, to open one of her agent sessions on her \
+screen. Her words were transcribed from speech, so a word may be misheard. Below are her open \
+sessions, numbered, each with what it was last asked, a summary of its work, and the files it \
+changed. Which one does she mean?
+
+Her words: "{text}"
+
+{listing}
+
+Answer with the number of the session she means and nothing else. If none of them clearly \
+fits, answer 0."""
+
+
+def _by_model(text, sessions):
+    """The open session a small model judges she means, or None when it
+    can't tell, can't be reached, or answers anything but a listed number."""
+    import llm
+    candidates = _model_candidates(sessions)
+    if not candidates:
+        return None
+    listing = "\n\n".join(f"{number}. " + "\n   ".join(lines)
+                           for number, (_, lines) in enumerate(candidates, 1))
+    try:
+        said = llm.ask(MODEL_PROMPT.format(text=_short(text, 300), listing=listing),
+                       tier="fast", timeout=MODEL_SECONDS)
+    except Exception as exc:
+        print(f"ear_show: the model couldn't be asked ({exc!r})", flush=True)
+        return None
+    picked = re.search(r"\d+", str(said or ""))
+    number = int(picked.group()) if picked else 0
+    return candidates[number - 1][0] if 1 <= number <= len(candidates) else None
+
+
+def resolve(text, index=None, model=True):
     """Her words -> {what, url, say} (and `conv` for one session). See the
-    top of the file for the four answers."""
+    top of the file for the four answers. `model=False` never asks the small
+    model (words only)."""
     index = store.read("bot_chats/index", {}) if index is None else index
     index = index if isinstance(index, dict) else {}
     said = _words(text)
@@ -197,6 +292,11 @@ def resolve(text, index=None):
                 return _session_answer(conv, index[conv], others)
             return {"what": "projects", "url": PROJECTS_URL,
                     "say": f"Nothing has worked on {name} in two weeks, so here are the projects."}
+        # Her words named no title and no project: a small model reads
+        # the sessions and judges which she means.
+        conv = _by_model(text, sessions) if model else None
+        if conv:
+            return _session_answer(conv, sessions[conv])
     if "projects" in words:
         return _projects_answer()
     return _all_sessions_answer(index, say="I couldn't tell which session, so here are all of them.")
