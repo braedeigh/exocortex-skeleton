@@ -232,3 +232,25 @@ def test_the_helpers_instructions_say_it_never_builds(data_dir):
     assert "You never build" in prompt and "BRIEF.md" not in prompt
     assert "scripts/spinoff_brief.py <slug> <<'BRIEF'" in prompt
     assert "scripts/spinoff_open.py <slug>" in prompt
+
+
+PLAN_GO_RULE = "Bash(./venv/bin/python3 scripts/plan_go.py * --owner-said *)"
+
+
+def test_only_a_helper_gets_the_one_allow_rule_for_pressing_go(data_dir):
+    """A helper's turn carries exactly one allow rule — plan_go.py with her
+    words — so the auto-mode classifier can't refuse a Go she asked for; it
+    sits beside the doc guard's deny rules, never in place of them. An ordinary
+    session and a planning session get no allow rule at all."""
+    def permissions(entry):
+        config = observatory._conv_config(entry)
+        return observatory._session_settings(config, config["allowed_tools"]) \
+            .get("permissions", {})
+    helper = permissions({"role": "spark_helper", "lane": "coding", "guard_docs": True})
+    assert helper["allow"] == [PLAN_GO_RULE]
+    assert helper["deny"] and all(not rule.startswith("Bash(") for rule in helper["deny"])
+    for entry in ({"lane": "coding", "allowed_tools": ["Read", "Edit", "Bash"],
+                   "guard_docs": True},
+                  {"lane": "coding", "spinoff_stage": "plan",
+                   "allowed_tools": ["Read", "Bash", "Write"], "guard_docs": True}):
+        assert "allow" not in permissions(entry)
