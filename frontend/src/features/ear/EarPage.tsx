@@ -13,6 +13,11 @@
  *   earApi.ts       routes/ear_phone.py: hear the sound, send the entry,
  *                   wait for the reply, take an entry back
  *
+ * Talking to the journal, an "Off the record" switch shows: on, the Keeper
+ * still hears and answers, but neither her words nor its reply go in the
+ * journal — the same as the Keeper chat's own switch. It starts off each
+ * time the page opens, so a private stretch never carries over unnoticed.
+ *
  * Replies are read with the phone's own voice (speechSynthesis), and the
  * ear is deaf while it speaks so it never hears itself.
  *
@@ -49,6 +54,7 @@ interface Entry {
   status: Status;
   card: string | null;
   reply: string;
+  offRecord?: boolean;
 }
 
 const HOW_KEY = 'ear.how';
@@ -71,6 +77,7 @@ export function EarPage() {
   const [hearing, setHearing] = useState(0);
   const [notice, setNotice] = useState('');
   const [problem, setProblem] = useState('');
+  const [offRecord, setOffRecord] = useState(false);
 
   // The loop's state lives in refs: the microphone calls in many times a
   // second, outside React, and must always see the latest of each.
@@ -78,6 +85,7 @@ export function EarPage() {
   const setupRef = useRef<EarSetup | null>(null);
   const howRef = useRef<How>(how);
   const aloudRef = useRef(aloud);
+  const offRecordRef = useRef(offRecord);
   const mic = useRef(new Mic());
   const cutter = useRef(new Cutter());
   const holdingRef = useRef(false);
@@ -92,6 +100,7 @@ export function EarPage() {
   const wakeLock = useRef<{ release: () => Promise<void> } | null>(null);
 
   useEffect(() => { howRef.current = how; localStorage.setItem(HOW_KEY, how); }, [how]);
+  useEffect(() => { offRecordRef.current = offRecord; }, [offRecord]);
   useEffect(() => { aloudRef.current = aloud; localStorage.setItem(ALOUD_KEY, aloud ? '1' : '0'); }, [aloud]);
 
   // Load the modes and timings; this also starts the hearing warming up.
@@ -156,9 +165,11 @@ export function EarPage() {
     const key = ++entryKey.current;
     const mode = (setupRef.current?.modes ?? []).find((m) => m.kind === entry.kind);
     if (mode) awaitingMode.current += 1;
-    setEntries((all) => [{ key, text: entry.text, kind: entry.kind, status: 'sending', card: null, reply: '' } as Entry, ...all].slice(0, 30));
+    // Off the record is the journal's switch: a mode's entries never go in the journal anyway.
+    const offTheRecord = !mode && offRecordRef.current;
+    setEntries((all) => [{ key, text: entry.text, kind: entry.kind, status: 'sending', card: null, reply: '', offRecord: offTheRecord } as Entry, ...all].slice(0, 30));
     try {
-      const answer = await sendEntry(entry);
+      const answer = await sendEntry(entry, !offTheRecord);
       changeEntry(key, { card: answer.id });
       let reply = answer.reply || '';
       let leave = false;
@@ -365,6 +376,8 @@ export function EarPage() {
   };
 
   const target = listeningForMode(view, modes) ? view.mode : null;
+  // Who the button says it's talking to; off the record shows on it too.
+  const talkingTo = target === null && offRecord ? 'the Keeper, off the record' : labelOf(target);
   const gathering = (target ? view.modeDraft : view.draft).join(' ');
   const statusWords: Record<Status, string> = {
     sending: 'Sending…', thinking: 'Thinking…', answered: '', saved: 'Saved', failed: 'Not sent', dropped: 'Not sent (left in silence)',
@@ -391,12 +404,12 @@ export function EarPage() {
             onPointerDown={pressStart} onPointerUp={pressEnd} onPointerCancel={pressEnd}
             onContextMenu={(event) => event.preventDefault()}>
             {holding ? 'Listening…' : 'Hold to talk'}
-            <span className={styles.talkTo}>to {labelOf(target)}</span>
+            <span className={styles.talkTo}>to {talkingTo}</span>
           </button>
         ) : (
           <button type="button" className={`${styles.talk} ${listening ? styles.talkOn : ''}`} onClick={toggleListening}>
             {listening ? 'Listening' : 'Start listening'}
-            <span className={styles.talkTo}>{listening ? 'tap to stop' : `to ${labelOf(target)}`}</span>
+            <span className={styles.talkTo}>{listening ? 'tap to stop' : `to ${talkingTo}`}</span>
           </button>
         )}
       </div>
@@ -424,6 +437,13 @@ export function EarPage() {
           <button type="button" role="radio" aria-checked={how === 'open'}
             className={`${styles.segment} ${how === 'open' ? styles.segmentOn : ''}`} onClick={() => switchHow('open')}>Always on</button>
         </div>
+        {target === null && (
+          <button type="button" aria-pressed={offRecord}
+            className={`${styles.offRecord} ${offRecord ? styles.offRecordOn : ''}`}
+            onClick={() => setOffRecord((on) => !on)}>
+            {offRecord ? 'Off the record — not saved to the journal' : 'Off the record'}
+          </button>
+        )}
         <label className={styles.toggle}>
           <input type="checkbox" checked={aloud} onChange={(event) => setAloud(event.target.checked)} />
           Read replies aloud
@@ -434,7 +454,7 @@ export function EarPage() {
         {entries.map((entry) => (
           <li key={entry.key} className={`${styles.entry} ${entry.status === 'failed' || entry.status === 'dropped' ? styles.entryOff : ''}`}>
             <div className={styles.entryHead}>
-              <span className={styles.entryKind}>{labelOf(entry.kind)}</span>
+              <span className={styles.entryKind}>{labelOf(entry.kind)}{entry.offRecord ? ' · off the record' : ''}</span>
               <span className={styles.entryStatus}>{statusWords[entry.status]}</span>
               {entry.card && (
                 <button type="button" className={styles.remove} aria-label="Take this entry out of the journal"

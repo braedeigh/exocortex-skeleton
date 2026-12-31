@@ -189,6 +189,23 @@
   height: 22px;
 }
 
+/* The journal's off-the-record switch: plain when off, unmistakable when on. */
+.offRecord {
+  min-height: 42px;
+  padding: 0 var(--space-4);
+  border-radius: 999px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+}
+
+.offRecordOn {
+  border: 2px solid var(--red);
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* What was sent and what came back, newest first. */
 .entries {
   list-style: none;

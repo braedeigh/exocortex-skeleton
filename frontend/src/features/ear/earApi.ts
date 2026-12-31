@@ -27,6 +27,7 @@ export interface SendAnswer {
   kind: string;
   reply: string;
   pending?: Pending;
+  off_record?: boolean;
 }
 
 export function getSetup(): Promise<EarSetup> {
@@ -50,12 +51,15 @@ export async function hearSound(sound: ArrayBuffer): Promise<Heard> {
   return body as Heard;
 }
 
-export function sendEntry(send: Send): Promise<SendAnswer> {
+/** `record: false` is off the record: the Keeper hears it and answers, and
+ * nothing goes in the journal (routes/ear.py receive). */
+export function sendEntry(send: Send, record: boolean): Promise<SendAnswer> {
   return api.post('/api/ear/phone/send', {
     text: send.text,
     kind: send.kind,
     closed_by: send.closedBy,
     heard_at: new Date().toISOString(),
+    record,
   });
 }
 

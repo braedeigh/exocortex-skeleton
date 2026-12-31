@@ -101,3 +101,26 @@ def test_a_held_thought_becomes_a_card_from_the_phone_and_the_keeper_answers_und
     # And she can take it back from the phone, the answer with it.
     gone = client.post("/api/ear/phone/delete", json={"card": sent["id"]}).get_json()
     assert gone["ok"] and stream.load_all_cards() == []
+
+
+def test_off_the_record_the_keeper_hears_and_answers_but_nothing_reaches_the_journal(client, tmp_path, monkeypatch):
+    from routes import observatory
+    keeper = "2026-03-04.030000"
+    (store.DATA_DIR / "bot_chats").mkdir(parents=True, exist_ok=True)
+    store.write("bot_chats/index", {keeper: {"bot": "keeper", "pinned": True, "last_at": "2026-03-04T09:00:00",
+                                             "running": False}})
+    chats = tmp_path / "chats"; chats.mkdir()
+    monkeypatch.setattr(observatory, "_chats_dir", lambda: chats)
+    asked = []
+    monkeypatch.setattr(observatory, "begin_turn",
+                        lambda cid, text, record=True, **kw: asked.append(text) or {"ok": True, "start_offset": 0})
+
+    # Closed by quiet, even: with no card to keep it, the Keeper is still asked.
+    sent = client.post("/api/ear/phone/send", json={"text": "something private", "kind": "note",
+                                                    "closed_by": "silence", "record": False}).get_json()
+    assert sent["id"] is None and sent["off_record"] and sent["pending"]["conv"] == keeper
+    assert asked and asked[0].endswith("something private")
+
+    (chats / f"{keeper}.jsonl").write_text('{"type": "result", "result": "I hear you."}\n')
+    assert client.post("/api/ear/phone/reply", json=sent["pending"]).get_json()["reply"] == "I hear you."
+    assert stream.load_all_cards() == []
