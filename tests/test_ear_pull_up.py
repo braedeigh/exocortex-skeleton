@@ -120,3 +120,40 @@ def test_a_spark_reply_that_carries_a_page_opens_it(ear, monkeypatch):  # noqa: 
     ear.await_reply({"conv": "spark-conv", "offset": 0, "mail": 1, "kind": "spark"},
                      sleep=lambda seconds: None, speaker="spark")
     assert opened == ["https://exo/observatory/ask?conv=2026-12-30.154758"]
+
+
+# ---- where a page opens: the Exocortex app first, the browser last ----------
+
+def test_a_running_exocortex_app_takes_the_page_and_no_browser_opens(ear, monkeypatch, tmp_path):  # noqa: F811
+    from test_desktop import FakeWindow, _free_port
+    from tools.ear import desktop
+    opened = _opened(monkeypatch)
+    window, port = FakeWindow(), _free_port()
+    ear.args.app_port = port
+    door = desktop.open_door(desktop.Desktop("https://exo", window), desktop.home_dir(), port)
+    try:
+        assert ear.open_on_screen("/observatory")
+    finally:
+        door.shutdown()
+        door.server_close()
+    assert window.loaded == ["https://exo/observatory"] and opened == []
+
+
+def test_an_installed_app_that_isnt_running_is_started_with_the_page(ear, monkeypatch, tmp_path):  # noqa: F811
+    from tools.ear import desktop
+    opened = _opened(monkeypatch)
+    started = []
+    ear.args.app_port = 1          # nothing answers there
+    monkeypatch.setattr(ear_tool, "_installed_desktop_app", lambda: tmp_path / "Exocortex.app")
+    monkeypatch.setattr(ear_tool.subprocess, "Popen", lambda command, **kw: started.append(command))
+    assert ear.open_on_screen("/threads")
+    assert started == [["open", "-a", str(tmp_path / "Exocortex.app")]]
+    assert (desktop.home_dir() / "next").read_text() == "/threads" and opened == []
+
+
+def test_with_no_app_the_browser_opens_and_the_log_says_why(ear, monkeypatch, capsys):  # noqa: F811
+    opened = _opened(monkeypatch)
+    ear.args.app_port = 1
+    assert ear.open_on_screen("/threads")
+    assert opened == ["https://exo/threads"]
+    assert "the Exocortex app isn't installed; opening in the browser" in capsys.readouterr().out

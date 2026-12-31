@@ -239,6 +239,32 @@ this off.
 Words in the box appear a stretch at a time, at each pause: the proper
 transcript needs a finished stretch of speech. The sliding words come sooner.
 
+## The Exocortex app
+
+When you ask to see something ("pull up my coding sessions"), or click a
+notice on the ear's page, the page opens in **Exocortex**, an app of its own
+with its own icon in the Dock, not in a browser tab. `ear.py --install` puts it
+in `~/Applications` beside The Ear. Right-click its Dock icon > Options > Keep
+in Dock to keep it there.
+
+- **Sign in once.** It remembers you: the login lasts 90 days and renews
+  every time you use it.
+- **One window.** A new page replaces the one showing; back and forward work.
+  A link that would open a new tab opens in your browser instead.
+- **Closing it quits it**, which frees its memory. The next pulled-up page
+  starts it again.
+- If it isn't installed, or won't start, pages open in your browser as before,
+  and `ear.log` says why.
+
+On Linux (no ear needed), from the repo:
+
+```
+python3 tools/ear/desktop.py --install --url https://your-box.your-tailnet.ts.net
+```
+
+then open "Exocortex" from the app grid. `--uninstall` takes it out again.
+What it is doing is in `~/.local/share/exo-desktop/desktop.log`.
+
 ## The Keeper's voice
 
 The Keeper reads its replies in a voice of its own, designed from a

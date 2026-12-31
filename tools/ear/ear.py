@@ -119,6 +119,7 @@ import urllib.request
 from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import desktop            # noqa: E402
 import draft as drafting  # noqa: E402
 import ear_notices        # noqa: E402
 import mac_window         # noqa: E402
@@ -1150,12 +1151,32 @@ class Ear:
         self.open_on_screen(url, why="notices")
 
     def open_on_screen(self, url: str, why: str = "show") -> bool:
-        """Open one page of her own server in her browser, in a new window.
+        """Open one page of her own server where she can see it, in this order:
+        the Exocortex app if it is running (its door, desktop.py), else the app
+        started with the page left for it, else her browser in a new window.
         Only a path on that server (starting with "/") is ever opened, so
         nothing she said or a server sent can send her somewhere else.
         Returns whether it was opened."""
         if not str(url or "").startswith("/") or not self.args.url:
             return False
+        # The app running: its door takes the page and comes forward.
+        port = getattr(self.args, "app_port", desktop.PORT)
+        if desktop.knock("open", url, port, timeout=2.0):
+            print(f"[{_clock()}] {why}: opened {url} in the Exocortex app", flush=True)
+            return True
+        # The app installed but not running: leave it the page, and start it.
+        app = _installed_desktop_app()
+        if app is not None:
+            try:
+                desktop.write_pending(url)
+                subprocess.Popen(["open", "-a", str(app)])
+                print(f"[{_clock()}] {why}: starting the Exocortex app at {url}", flush=True)
+                return True
+            except Exception as exc:
+                print(f"{why}: couldn't start the Exocortex app ({exc}); opening in the browser", flush=True)
+        else:
+            print(f"{why}: the Exocortex app isn't installed; opening in the browser", flush=True)
+        # Otherwise her browser, as before the app existed.
         address = self.args.url.rstrip("/") + url
         print(f"[{_clock()}] {why}: opening {address}", flush=True)
         try:
@@ -2316,6 +2337,39 @@ def opener_info(executable: str) -> dict:
     }
 
 
+DESKTOP_APP_NAME = "Exocortex"   # the app the ear opens pages in (desktop.py)
+
+
+def desktop_app_info(executable: str) -> dict:
+    """Exocortex.app's description of itself. A bundle id of its own, not the
+    ear's: the Mac keeps each app's cookies apart, and this app's are her
+    login, which must not be wiped by the pop-up (it runs in private mode).
+    A Dock icon (no LSUIElement), its own icon file, and the window runs in
+    its main program (mac_window.HOLDS_WINDOW)."""
+    return {
+        "CFBundleIdentifier": "org.exocortex.app",
+        "CFBundleName": DESKTOP_APP_NAME,
+        "CFBundleDisplayName": DESKTOP_APP_NAME,
+        "CFBundleExecutable": executable,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "1",
+        "CFBundleIconFile": "exocortex.icns",
+        "NSHighResolutionCapable": True,
+        "LSArchitecturePriority": ["arm64", "x86_64"],
+        mac_window.HOLDS_WINDOW: True,
+    }
+
+
+def desktop_launcher(program: str, script: str, url: str, log: str) -> str:
+    """What Exocortex.app runs when pressed: its own main program again, this
+    time handed desktop.py, so Python runs inside the app and the Dock icon
+    says Exocortex. The address is the ear's own (EXO_EAR_URL)."""
+    command = " ".join(shlex.quote(part) for part in [program, script, "--url", url])
+    return ("#!/bin/sh\nexport PYTHONUNBUFFERED=1\n"
+            f"exec {command} >> {shlex.quote(log)} 2>&1\n")
+
+
 def opener_script(key_file: str, port: int, app_path: str) -> str:
     """What the opener runs: ask the ear that is already running to put its
     window up, and start the ear only if there is none to ask.
@@ -2479,14 +2533,44 @@ def _opener_path():
     return pathlib.Path("~/Applications").expanduser() / f"{OPENER_NAME}.app"
 
 
+def _desktop_app_path():
+    return pathlib.Path("~/Applications").expanduser() / f"{DESKTOP_APP_NAME}.app"
+
+
+def _installed_desktop_app():
+    """Exocortex.app, when it is installed on this Mac; else None."""
+    app = _desktop_app_path()
+    return app if sys.platform == "darwin" and app.exists() else None
+
+
+def install_desktop_app(url: str, home: pathlib.Path) -> str:
+    """Build ~/Applications/Exocortex.app, the window the ear opens pages in
+    (desktop.py), and try it for real. Returns "" when it works, else what
+    went wrong — and then there is no app, so the ear uses the browser."""
+    app_path = _desktop_app_path()
+    library = mac_window.python_library()
+    if not library:
+        return "this Python can't be loaded into an app"
+    program = app_path / "Contents" / "MacOS" / "exocortex"
+    script = desktop_launcher(str(program), str(pathlib.Path(desktop.__file__).resolve()), url,
+                              str(desktop.home_dir() / "desktop.log"))
+    trouble = build_app(app_path, desktop_app_info("exocortex"), script, "exocortex", home, library,
+                        icon_png=str(desktop.ICON))
+    trouble = trouble or mac_window.program_works(mac_window.window_program(app_path))
+    if trouble:
+        shutil.rmtree(app_path, ignore_errors=True)
+    return trouble
+
+
 def build_app(app_path: pathlib.Path, info: dict, script: str, executable: str,
-              home: pathlib.Path, library: str = "") -> str:
+              home: pathlib.Path, library: str = "", icon_png: str = "") -> str:
     """Build one of the two little apps: a folder macOS treats as one thing,
     holding its description, the shell script that does the work, and a
     compiled stand-in as its main program (see stub_source — a script in that
     seat is refused on an Apple-chip Mac). Built fresh each time so old
     settings never linger. Given Python's `library`, the main program can also
-    hold the window (mac_window.window_app_source), and the app gets an icon.
+    hold the window (mac_window.window_app_source), and the app gets an icon:
+    made from `icon_png` when one is given, else the ear's own drawn one.
     Returns "" when it worked, else what went wrong."""
     shutil.rmtree(app_path, ignore_errors=True)
     (app_path / "Contents" / "MacOS").mkdir(parents=True)
@@ -2500,7 +2584,9 @@ def build_app(app_path: pathlib.Path, info: dict, script: str, executable: str,
     source = home / f"{executable}_stub.c"
     if library:
         source.write_text(mac_window.window_app_source(str(launcher), sys.executable, library))
-        icon_trouble = mac_window.draw_icon(app_path / "Contents" / "Resources" / "ear.icns")
+        icon_file = app_path / "Contents" / "Resources" / info.get("CFBundleIconFile", "ear.icns")
+        icon_trouble = mac_window.icon_from_png(pathlib.Path(icon_png), icon_file) if icon_png \
+            else mac_window.draw_icon(icon_file)
         if icon_trouble:
             print(f"  (no icon for {app_path.stem}: {icon_trouble})", file=sys.stderr)
     else:
@@ -2563,6 +2649,15 @@ def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
         # Not fatal: the ear itself is fine, she just has nothing to press.
         print(f"  (couldn't build \"{OPENER_NAME}\": {opener_trouble})", file=sys.stderr)
 
+    # The Exocortex app, beside them: the window pages the ear pulls up open in.
+    # Not fatal either: without it they open in the browser, as before.
+    desktop_trouble = install_desktop_app(args.url, home)
+    if desktop_trouble:
+        print(f"  (no \"{DESKTOP_APP_NAME}\" app, so pulled-up pages open in the browser: {desktop_trouble})",
+              file=sys.stderr)
+    else:
+        print(f"built ~/Applications/{DESKTOP_APP_NAME}.app (pulled-up pages open in it)", flush=True)
+
     plist_path.parent.mkdir(parents=True, exist_ok=True)
     plist_path.write_bytes(plistlib.dumps(agent_plist(str(app_path), str(log))))
     # Ask launchd to take it, a few times if need be: right after an unload
@@ -2581,6 +2676,8 @@ def install_agent(args, argv: list, previous_arguments: list = ()) -> int:
           f"  (later: System Settings > Privacy & Security > Microphone > {APP_NAME})\n"
           f"  to open its window:  \"{OPENER_NAME}\" in ~/Applications — drag it into the Dock,\n"
           f"                      or into a Finder window's sidebar, and press it any time\n"
+          + ("" if desktop_trouble else
+             f"  the exocortex itself: \"{DESKTOP_APP_NAME}\" in ~/Applications (sign in once)\n") +
           f"  what it is doing:  tail -f {log}\n"
           f"  stop for good:     ./venv/bin/python3 ear.py --uninstall")
     return 0
@@ -2593,6 +2690,7 @@ def uninstall_agent() -> int:
     plist_path.unlink(missing_ok=True)
     shutil.rmtree(app_path, ignore_errors=True)
     shutil.rmtree(_opener_path(), ignore_errors=True)
+    shutil.rmtree(_desktop_app_path(), ignore_errors=True)
     print("The ear is stopped and will not start at login.")
     return 0
 
@@ -2753,6 +2851,8 @@ def main(argv=None):
     parser.add_argument("--big-after", type=float, default=float(os.environ.get("EXO_EAR_BIG_AFTER", 180)),
                         help="seconds away from the keyboard before the pop-up opens as the whole "
                              "screen instead of the little panel (default 180)")
+    parser.add_argument("--app-port", type=int, default=int(os.environ.get("EXO_DESKTOP_PORT", desktop.PORT)),
+                        help=f"the Exocortex app's door, this machine only (default {desktop.PORT})")
     parser.add_argument("--install", action="store_true",
                         help="macOS: run the ear all the time (starts at login, restarts itself), with these same options")
     parser.add_argument("--uninstall", action="store_true", help="macOS: stop it and don't start it at login")

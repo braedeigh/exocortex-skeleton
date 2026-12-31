@@ -702,6 +702,10 @@ class FakePlayer:
 @pytest.fixture
 def ear(tmp_path, monkeypatch):
     monkeypatch.setattr(ear_tool, "Transcriber", lambda model, language: None)
+    # The Exocortex app's folder is the test's own, with no key in it, so a
+    # page is never sent into a real app running on this machine.
+    monkeypatch.setenv("EXO_DESKTOP_HOME", str(tmp_path / "exo-desktop"))
+    monkeypatch.setattr(ear_tool, "_installed_desktop_app", lambda: None)
     say = FakeSay()
     monkeypatch.setattr(ear_tool, "_say", say)
     # No `say` program, whatever machine this is: on a Mac the real one would

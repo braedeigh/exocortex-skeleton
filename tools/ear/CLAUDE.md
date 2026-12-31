@@ -31,6 +31,11 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
                   ├ voice/venv/bin/python3 voice/hear.py    (the hearing: Parakeet on 127.0.0.1:8767)
                   └ voice/venv/bin/python3 voice/serve.py   (third process, only once the voice is
                                              set up and designed: the Keeper's voice on 127.0.0.1:8766)
+
+~/Applications/Exocortex.app                 (pressed by her, or started by the ear; see below)
+  └ Contents/MacOS/exocortex                 (Python inside, like Open The Ear: the Dock says Exocortex)
+      └ Contents/Resources/launch.sh  →  exocortex desktop.py --url <EXO_EAR_URL>
+          (the window, and its door on 127.0.0.1:8770; log ~/.local/share/exo-desktop/desktop.log)
 ```
 
 - State folder: `~/.local/share/exo-ear/` — `ear.log` (everything all three
@@ -50,6 +55,36 @@ launchd agent  ~/Library/LaunchAgents/org.exocortex.ear.plist
 - The venv python here was 3.9 (Apple's command line tools). Code must keep
   working on 3.9: every file has `from __future__ import annotations`; don't
   use `match`, `X | Y` outside annotations, or other 3.10+ syntax at runtime.
+
+## The Exocortex app
+
+`desktop.py` is the whole Exocortex in one window of its own, with a Dock
+icon that says Exocortex; "pull up my coding sessions" and a clicked notice
+open there. `ear.py --install` builds `~/Applications/Exocortex.app` beside
+the other two (`install_desktop_app`), tries it for real with
+`program_works`, and leaves it out, loudly, if that fails.
+
+- **Private mode is off, and the bundle id is its own** (`org.exocortex.app`).
+  pywebview's default private mode wipes the app's whole website store,
+  cookies and all, when a window is made, and the Mac keeps one store per app.
+  The pop-up runs in private mode inside Open The Ear, so the login could not
+  live there. The server's cookie lasts 90 days and is refreshed on every
+  visit: signed in once, it holds while she uses it. It must be the https
+  address (the cookie is https-only).
+- **One window, reused.** A new page replaces the one showing; back and
+  forward work. Closing it quits the app and gives back its memory.
+- **Its door**: `POST /open {"path": "/…"}` and `POST /focus` on
+  127.0.0.1:8770 (`--app-port`), key in `~/.local/share/exo-desktop/key`.
+  Only a path starting with "/" opens, always on the address the app was
+  started with, never one sent to it.
+- **`Ear.open_on_screen`** tries, in order: the door; then, if the app is
+  installed, writes the path to `~/.local/share/exo-desktop/next` and runs
+  `open -a` (the app opens that page at start, or on a Dock reopen); then the
+  browser, logging `the Exocortex app isn't installed; opening in the browser`.
+- **On Linux** (the server, which has no ear): `python3 desktop.py --install
+  --url https://…` makes `tools/ear/desktop-venv` (system packages, for GTK's
+  WebKit) and `~/.local/share/applications/exocortex.desktop`. There it is
+  opened by hand from the app grid.
 
 ## What never reaches the journal
 

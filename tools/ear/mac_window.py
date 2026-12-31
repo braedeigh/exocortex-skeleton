@@ -5,7 +5,9 @@ and a place on the screen that it remembers.
 Two halves, used at two different times:
 
   when installing   ear.py calls window_app_source and draw_icon to build
-                    "Open The Ear" (~/Applications), the app the window runs as
+                    "Open The Ear" (~/Applications), the app the window runs as,
+                    and window_app_source and icon_from_png to build
+                    Exocortex.app, the desktop app (desktop.py)
   while running     popup.py calls has_own_app, behave_like_a_mac_window,
                     use_remembered_place, fill_screen and come_out_of_the_dock
 
@@ -143,6 +145,28 @@ def draw_icon(target: pathlib.Path) -> str:
         return "" if made.returncode == 0 else made.stderr.strip()
     except Exception as exc:
         return repr(exc)
+
+
+def icon_from_png(picture: pathlib.Path, target: pathlib.Path) -> str:
+    """Make a Mac .icns from one big square PNG (the site's own icon, for
+    Exocortex.app): `sips` scales it to each size the Dock asks for, `iconutil`
+    packs them. Returns "" when it worked, else what went wrong."""
+    if not picture.exists():
+        return f"no picture at {picture}"
+    with tempfile.TemporaryDirectory() as folder:
+        iconset = pathlib.Path(folder) / "app.iconset"
+        iconset.mkdir()
+        for points in (16, 32, 128, 256, 512):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                pixels = min(points * scale, 1024)
+                made = subprocess.run(["sips", "-z", str(pixels), str(pixels), str(picture), "--out",
+                                       str(iconset / f"icon_{points}x{points}{suffix}.png")],
+                                      capture_output=True, text=True)
+                if made.returncode != 0:
+                    return made.stderr.strip() or "sips refused"
+        made = subprocess.run(["iconutil", "-c", "icns", "-o", str(target), str(iconset)],
+                              capture_output=True, text=True)
+    return "" if made.returncode == 0 else made.stderr.strip()
 
 
 # ---- while running ----------------------------------------------------------

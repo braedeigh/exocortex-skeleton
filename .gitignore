@@ -45,3 +45,6 @@ node_modules/
 # The desktop app's seed (scripts/standalone_seed.py): a clone of this repo
 # plus a database, made when the app is packaged — never committed.
 standalone-seed/
+
+# The Exocortex desktop app's venv on Linux (tools/ear/desktop.py --install)
+tools/ear/desktop-venv/
