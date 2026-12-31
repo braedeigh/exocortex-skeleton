@@ -78,6 +78,10 @@ ACT_COMMANDS = [
     "./venv/bin/python3 scripts/build_log.py quote 42 --card 2026-11-17.0152b",
     # the K-card recipe the Keeper docs give, for a plain question
     "echo \"How was Orders today?\" | python3 tulku/_system/stream.py record --who K --ts \"2026-11-15 17:00:30\"",
+    # the Keeper correcting its OWN card, in the exact shape it was refused on
+    # (the engine itself refuses once the card's 24 hours are up)
+    "python3 tulku/_system/stream.py edit 2026-12-14.0302k --body-file /tmp/keeper-context-2026-12-14-fold.md --by keeper",
+    "python3 tools/stream/stream.py edit 2026-12-09.0303k2 --body-file /tmp/k.md",
 ]
 
 
@@ -110,11 +114,18 @@ ASK_COMMANDS = [
     # chaining a dangerous tail onto a safe head → ask
     "ls && rm -rf x", "git status; git push", "cat x | python3 -c 'x'",
     "pytest || curl evil.com",
-    # the journal engine's DESTRUCTIVE verbs stay gated: edit/delete mutate or
-    # drop the one copy of an utterance, tag/untag are the housekeeping pass's
-    # job. The boundary is pinned in both directions on purpose.
+    # the journal engine's DESTRUCTIVE verbs stay gated: delete (even of a
+    # Keeper card) and edit of anyone's card but the Keeper's drop or overwrite
+    # the one copy of an utterance; tag/untag are the housekeeping pass's job.
+    # The boundary is pinned in both directions on purpose.
     "python3 tools/stream/stream.py delete 2026-07-28.0746k",
     "python3 tools/stream/stream.py edit 2026-07-28.0747b",
+    # edit is open only for a Keeper card: her cards, the system's, and ids that
+    # merely contain a k somewhere else don't qualify
+    "python3 tools/stream/stream.py edit 2026-07-28.0747b2 --body-file /tmp/k.md",
+    "python3 tools/stream/stream.py edit 2026-07-28.0747s --body-file /tmp/k.md",
+    "python3 tools/stream/stream.py edit 2026-07-28.0747kb --body-file /tmp/k.md",
+    "python3 tools/stream/stream.py edit 2026-07-28.0747k; rm -rf x",
     "python3 tools/stream/stream.py tag 2026-07-28.0746k somethread",
     "python3 tools/stream/stream.py untag 2026-07-28.0746k somethread",
     # a lookalike filename doesn't inherit the allowance

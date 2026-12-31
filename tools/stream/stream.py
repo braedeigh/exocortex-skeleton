@@ -1426,6 +1426,34 @@ def _render_edit_marker_block(marker: EditMarker, ts_dt: datetime) -> str:
 # Day view
 # --------------------------------------------------------------------------------
 
+def superseded_context_ids(context_ids: List[str]) -> set:
+    """Header cards that a later header card corrects, so they aren't shown.
+
+    A wrong header that has locked can't be edited or hidden (the 24-hour
+    rule). The fix is a new context card with the right words, linked to the
+    wrong one as a `note` (`link <new> <old> --kind note`); the link only
+    counts when BOTH ends are context cards of the same day. Both cards stay
+    in the pool untouched, and only the page header changes. If the database
+    can't be read, nothing is superseded and the first header shows, as before.
+
+    Prompt: "a keeper's day header got minted from a stale file and locked
+    before anyone fixed it — let a later header replace it without breaking
+    the 24-hour lock."
+    """
+    if len(context_ids) < 2:
+        return set()
+    marks = ",".join("?" * len(context_ids))
+    try:
+        with _db() as conn:
+            rows = conn.execute(
+                f"SELECT to_card FROM card_links WHERE kind = 'note'"
+                f" AND from_card IN ({marks}) AND to_card IN ({marks})",
+                list(context_ids) + list(context_ids)).fetchall()
+    except _DB_FAILURES:
+        return set()
+    return {row[0] for row in rows}
+
+
 def render_day_text(day: str, cards: Optional[List[Card]] = None,
                     with_ids: bool = False) -> Optional[str]:
     """The rendered `Journal/Daily/<day>.md` body, or None if no card exists for
@@ -1452,7 +1480,12 @@ def render_day_text(day: str, cards: Optional[List[Card]] = None,
     if not day_cards:
         return None
 
+    # The day's header: the first context card that no later one corrects (see
+    # superseded_context_ids). A mid-day handoff header doesn't correct the
+    # morning one, so the morning header still wins on those days.
     context_cards = sorted((c for c in day_cards if c.kind == "context"), key=lambda c: (c.ts, c.id))
+    superseded = superseded_context_ids([c.id for c in context_cards])
+    context_cards = [c for c in context_cards if c.id not in superseded]
     # line + ref cards share one chronological timeline — a ref annotation renders
     # in place, at the moment it was authored, just with its own distinct block.
     timeline_cards = sorted(
@@ -1790,11 +1823,31 @@ def validate() -> Tuple[bool, List[str]]:
 # record` could never mint it. With the body in a file (written by the ungated
 # Write tool) the whole call is one bare command and passes. Absent the flag,
 # stdin still works exactly as before.
+#
+# Refuse a body file older than BODY_FILE_MAX_AGE_SECONDS. A body file is always
+# written moments before it's used. An old one means the write just before it
+# failed (Claude's Write tool won't overwrite a file the session hasn't read)
+# and the command went ahead anyway, so the card would get someone else's
+# words. That is how a day header once carried a header from two weeks earlier.
+# The fix is always to write the file again, so there is deliberately no
+# override flag.
 # Prompt: "give record a --body-file flag so a card can be minted as one bare
-# command with no shell metacharacters."
+# command with no shell metacharacters." / "stop a stale /tmp file from
+# minting an old keeper's text into today's card."
+BODY_FILE_MAX_AGE_SECONDS = 10 * 60
+
+
 def _read_body(args: argparse.Namespace) -> str:
     path = getattr(args, "body_file", None)
     if path:
+        age = datetime.now().timestamp() - os.path.getmtime(path)
+        if age > BODY_FILE_MAX_AGE_SECONDS:
+            written = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
+            raise OSError(
+                f"{path} was last written {written}, more than "
+                f"{BODY_FILE_MAX_AGE_SECONDS // 60} minutes ago, so it's probably an older "
+                "session's text. Nothing was saved. Write the file again (a path of your "
+                "own, e.g. /tmp/keeper-context-<date>-<your name>.md) and re-run.")
         return Path(path).read_text(encoding="utf-8")
     return sys.stdin.read()
 

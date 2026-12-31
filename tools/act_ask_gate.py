@@ -81,8 +81,9 @@ _ALLOW = [
         # anchored at a path boundary so `mystream.py` doesn't sneak in).
         # `record` appends a card, `render` rebuilds a view that is disposable by
         # design (the card pool is the only truth), `validate` and `--help` only
-        # read. `edit`/`delete` stay denied — they overwrite or drop the one copy
-        # of an utterance — and so do `tag`/`untag`, which belong to the vault's
+        # read. `delete`, and `edit` on anyone's card but the Keeper's own (see
+        # the next rule), stay denied: they overwrite or drop the one copy of an
+        # utterance. So do `tag`/`untag`, which belong to the vault's
         # housekeeping pass, not to a journaling session.
         # Without this the nightly rollover's /journalstart and /endsession turns
         # (scripts/keeper_rollover.py, gated because they build their config from
@@ -99,6 +100,15 @@ _ALLOW = [
         # context card, re-render a day, or validate the pool at close. Allow the
         # reversible verbs; keep the destructive ones asking."
         r"^\S*python3? (?:\S*/)?stream\.py (record|render|validate|link|--help)\b",
+        # Let the Keeper fix its OWN cards. A card id ends in its speaker's
+        # letter (`2026-12-14.0302k`, `…0303k2`), so `edit` acts only on an id
+        # ending in `k` plus an optional counter. Her `b` cards and the
+        # system's `s` cards still ask. The engine enforces the 24 hours itself,
+        # and every edit keeps the old words in the card_edits table, so this
+        # can be undone.
+        # Prompt: "let a keeper fix its own K card while it's still in the
+        # 24-hour edit window."
+        r"^\S*python3? (?:\S*/)?stream\.py edit \d{4}-\d{2}-\d{2}\.\d{4}k\d*(?=\s|$)",
         # `link` is let through though it can't be undone (the engine has no
         # unlink: "links are never changed or removed"). It only ADDS a row
         # pointing a newer card at an older one, never touches either card's

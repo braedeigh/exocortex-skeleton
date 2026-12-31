@@ -1,3 +1,12 @@
+/*
+ * CardStream — one journal day as a column of cards.
+ *
+ * Shows the day's header cards (kind "context") on top, then her and the
+ * Keeper's lines in time order, with to-do ticks, retired day counts and
+ * edits woven in between at the minute they happened. Ends in the composer
+ * for a new entry. Each card is drawn by EntryCard.tsx (or RefCard.tsx for a
+ * reference); the cards come from routes/cards.py.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../ui';
 import { ComposerGrip, useComposerGrip } from '../../ui/ComposerGrip';
@@ -229,7 +238,18 @@ export function CardStream({
   onComposeSave,
   onBottomActiveChange,
 }: CardStreamProps) {
-  const context = useMemo(() => cards.filter((c) => c.kind === 'context'), [cards]);
+  // The day's headers, minus any a later header corrects. A correction is a
+  // context card linked as a `note` on another context card (a wrong header
+  // that locked can't be edited). Same rule as the day file's
+  // superseded_context_ids in tools/stream/stream.py.
+  const context = useMemo(() => {
+    const headers = cards.filter((c) => c.kind === 'context');
+    const headerIds = new Set(headers.map((c) => c.id));
+    const corrected = new Set(
+      headers.flatMap((c) => (c.note_on && headerIds.has(c.note_on) ? [c.note_on] : [])),
+    );
+    return headers.filter((c) => !corrected.has(c.id));
+  }, [cards]);
   const lines = useMemo(() => cards.filter((c) => c.kind !== 'context'), [cards]);
 
   // Stable weave: each marker slots before the first entry whose

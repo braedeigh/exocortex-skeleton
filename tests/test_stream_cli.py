@@ -61,3 +61,61 @@ def test_edit_body_file_replaces_body(stream_root, capsys):
     body.write_text("second | `edited`", encoding="utf-8")
     assert stream.main(["edit", cid, "--body-file", str(body)]) == 0
     assert stream.read_card(cid).body == "second | `edited`"
+
+
+# --- an old body file is someone else's words -------------------------------
+# A failed Write leaves the previous session's file in place; the record that
+# follows must refuse it rather than mint that text into today's card.
+
+def _age(path, seconds):
+    import os
+    import time
+    old = time.time() - seconds
+    os.utime(path, (old, old))
+
+
+def test_record_refuses_a_body_file_left_by_an_earlier_session(stream_root, capsys):
+    body = stream_root / "keeper-context.md"
+    body.write_text("Sunday, day seventy-four. Keeper: Someone Earlier", encoding="utf-8")
+    _age(body, 15 * 60)
+    rc = stream.main(["record", "--who", "K", "--kind", "context",
+                      "--ts", "2026-12-14 03:02:00", "--body-file", str(body)])
+    assert rc == 1
+    assert "Write the file again" in capsys.readouterr().err
+    assert stream.load_day_cards("2026-12-14") == []
+    # and edit holds the same line: a correction from an old file is refused too
+    body.write_text("first", encoding="utf-8")
+    assert stream.main(["record", "--who", "K", "--ts", "2026-12-14 09:00:00",
+                        "--body-file", str(body)]) == 0
+    cid = capsys.readouterr().out.strip()
+    _age(body, 15 * 60)
+    assert stream.main(["edit", cid, "--body-file", str(body)]) == 1
+    assert stream.read_card(cid).body == "first"
+
+
+# --- a later header can correct a locked one ---------------------------------
+
+def _mint_context(stream_root, capsys, ts, text):
+    body = stream_root / f"ctx-{ts[11:13]}{ts[14:16]}{ts[17:]}.md"
+    body.write_text(text, encoding="utf-8")
+    assert stream.main(["record", "--who", "K", "--kind", "context",
+                        "--ts", ts, "--body-file", str(body)]) == 0
+    return capsys.readouterr().out.strip()
+
+
+def test_a_correcting_header_replaces_the_wrong_one_but_a_handoff_does_not(stream_root, capsys):
+    wrong = _mint_context(stream_root, capsys, "2026-12-09 03:03:17", "Stale header. Keeper: Rill")
+    right = _mint_context(stream_root, capsys, "2026-12-09 03:03:35", "Right header. Keeper: Shaw")
+    handoff = _mint_context(stream_root, capsys, "2026-12-09 15:00:00", "Handoff. Keeper: Shaw → Next")
+
+    # Unlinked, the first header wins, so a mid-day handoff never hides the
+    # morning's (and, until it's corrected, neither does a fix minted later).
+    assert "Stale header" in stream.render_day_text("2026-12-09")
+
+    # The correction: link the right header to the wrong one as a note.
+    assert stream.main(["link", right, wrong, "--kind", "note"]) == 0
+    text = stream.render_day_text("2026-12-09")
+    assert "Right header. Keeper: Shaw" in text
+    assert "Stale header" not in text and "Handoff" not in text
+    # nothing was hidden or rewritten: both cards are still in the pool
+    assert {c.id for c in stream.load_day_cards("2026-12-09")} >= {wrong, right, handoff}
