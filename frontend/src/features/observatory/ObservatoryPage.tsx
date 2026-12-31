@@ -13,6 +13,7 @@ import { ChatPrivateViews } from '../privateview/ChatPrivateViews';
 import { QuestionsBlock, QuestionsCard, QuestionsChip, QuestionsFloating, type QuestionsFloat } from './QuestionsCard';
 import { CloseSourcePrompt, PlanSessionLink, SpinoffOffer } from './SpinoffOffer';
 import { NotebookLine } from '../notebooks/NotebookLine';
+import { useNotebooks } from '../notebooks/api';
 import { setTerrainBackdropOn, useTerrainBackdropOn } from '../terrain/backdropPref';
 import { createSession, getConversation, getSessions, isOutOfMemory, journalOutput, noteSessionOpened, journalRestore, openOptions, openQuestions, stopConversation, streamSend, useSessionRoster } from './api';
 import { MemoryPrompt } from '../runqueue/MemoryPrompt';
@@ -195,6 +196,12 @@ export function ObservatoryPage({
   const [sessionHasBrief, setSessionHasBrief] = useState(false);
   // The notebook this chat saves her messages to (docs/notebooks.md), or null.
   const [sessionNotebook, setSessionNotebook] = useState<string | null>(null);
+  // Where ✦ and the highlight pill keep things here, in words: a notebook
+  // chat saves to its notebook (docs/notebooks.md), every other to the journal.
+  const notebookList = useNotebooks(sessionNotebook !== null).data?.notebooks;
+  const keepIn = sessionNotebook
+    ? (notebookList?.find((n) => n.slug === sessionNotebook)?.name ?? 'the notebook')
+    : 'the journal';
   /** On a build session: the planning session its plan was agreed in. */
   const [sessionPlannedIn, setSessionPlannedIn] = useState<string | null>(null);
   // Explicit journal state of this session (null until meta loads). Nothing
@@ -981,7 +988,7 @@ export function ObservatoryPage({
                         above, so highlight offsets into her words stay exact. */}
                     {t.offRecord && journalArmed === i ? (
                       <button type="button" className={styles.restoreBtn} onClick={() => void restoreMessage(i)}>
-                        ✦ put this in the journal
+                        ✦ put this in {keepIn}
                       </button>
                     ) : null}
                   </Fragment>
@@ -1116,6 +1123,7 @@ export function ObservatoryPage({
                   armed={journalArmed === i}
                   onBodyTap={tapReply}
                   onJournalTap={journalReply}
+                  keepIn={keepIn}
                 />
               );
             })
@@ -1492,6 +1500,7 @@ export function ObservatoryPage({
           left={highlight.pending.left}
           top={highlight.pending.top}
           onTap={highlight.openSheet}
+          label={sessionNotebook ? '✦ keep' : '✦ journal'}
         />
       ) : null}
       {highlight.pending && highlight.sheetOpen ? (
@@ -1501,6 +1510,7 @@ export function ObservatoryPage({
           error={highlight.error}
           onSave={(note) => void highlight.save(note)}
           onCancel={highlight.cancel}
+          keepIn={keepIn}
         />
       ) : null}
       <MemoryPrompt

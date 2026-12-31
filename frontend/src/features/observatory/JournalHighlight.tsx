@@ -30,10 +30,13 @@ export function HighlightPill({
   left,
   top,
   onTap,
+  label = '✦ journal',
 }: {
   left: number;
   top: number;
   onTap: () => void;
+  /** The pill's words — "✦ keep" in a notebook chat, which saves there. */
+  label?: string;
 }) {
   return (
     <button
@@ -52,7 +55,7 @@ export function HighlightPill({
         onTap();
       }}
     >
-      ✦ journal
+      {label}
     </button>
   );
 }
@@ -63,7 +66,10 @@ export function HighlightSheet({
   error,
   onSave,
   onCancel,
+  keepIn = 'the journal',
 }: {
+  /** Where Keep saves it, in words: "the journal" or a notebook's name. */
+  keepIn?: string;
   quote: string;
   saving: boolean;
   error: string | null;
@@ -97,7 +103,7 @@ export function HighlightSheet({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className={styles.highlightSheet} role="dialog" aria-label="Put this in the journal">
+      <div className={styles.highlightSheet} role="dialog" aria-label={`Put this in ${keepIn}`}>
         <div className={styles.highlightQuote}>{quote}</div>
         <textarea
           ref={areaRef}

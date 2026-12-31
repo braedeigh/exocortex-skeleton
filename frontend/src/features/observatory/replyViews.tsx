@@ -39,6 +39,7 @@ export const Reply = memo(function Reply({
   armed,
   onBodyTap,
   onJournalTap,
+  keepIn = 'the journal',
 }: {
   index: number;
   text: string;
@@ -51,6 +52,9 @@ export const Reply = memo(function Reply({
   armed: boolean;
   onBodyTap: (i: number) => void;
   onJournalTap: (i: number) => void;
+  /** Where ✦ keeps a reply, in words: "the journal", or a notebook chat's
+   * notebook name (docs/notebooks.md) — the button says where it saves. */
+  keepIn?: string;
 }) {
   const html = useMemo(
     () => mdToHtml(buffer ? (text ? `${text}\n\n${buffer}` : buffer) : text),
@@ -80,10 +84,10 @@ export const Reply = memo(function Reply({
         <SwarmClosingFold key={`${closed.swarmId}:${closed.at}`} swarmId={closed.swarmId} at={closed.at} />
       ))}
       {open && tool ? <div className={styles.toolNote}>{tool}</div> : null}
-      {journaled ? <div className={styles.journaledNote}>✦ in the journal</div> : null}
+      {journaled ? <div className={styles.journaledNote}>✦ in {keepIn}</div> : null}
       {armed && !journaled && !open ? (
         <button type="button" className={styles.journalBtn} onClick={() => onJournalTap(index)}>
-          ✦ put this in the journal
+          ✦ put this in {keepIn}
         </button>
       ) : null}
     </div>
