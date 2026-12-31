@@ -1095,7 +1095,8 @@ fn run_lint(cli: &Cli, quiet: bool, fix_dormancy: bool) -> Result<(), Box<dyn Er
 
 /// `--fix-dormancy`: a thread's status follows what is happening in it, both
 /// ways. "Last active" is the newest of: a dated source in the file, the day
-/// the thread was opened, and the day of the newest card wearing its label.
+/// the thread was opened, the day of the newest card wearing its label — and
+/// the same three for every thread underneath it.
 ///   - `active` and last active more than 28 days ago  -> `dormant`
 ///   - `dormant` and last active within 28 days        -> `active`
 /// Retired threads are left alone: only the owner retires or un-retires.
@@ -1106,6 +1107,11 @@ fn run_lint(cli: &Cli, quiet: bool, fix_dormancy: bool) -> Result<(), Box<dyn Er
 /// a file can look a month old while the thread is busy. And why it wakes:
 /// this used to be a one-way latch — a thread that went quiet once stayed
 /// `dormant` for good, however many cards landed in it afterwards.
+///
+/// Why the threads underneath count: an umbrella thread holds no cards of its
+/// own (its charter says so; its children hold them), so by its own cards it
+/// would always look months quiet. A parent is as alive as what is under it.
+/// Retired children don't count — a thread nobody files to keeps nothing alive.
 /// Prompt: "status follows tagging, so dormant threads wake".
 fn apply_status_from_activity(
     content: &std::path::Path,
@@ -1113,36 +1119,72 @@ fn apply_status_from_activity(
 ) -> Result<Vec<String>, Box<dyn Error>> {
     let mut report = Vec::new();
     let today = util::today();
+
+    // Read every thread once: its status, its parents, and when it was last
+    // active by its own file and its own cards.
+    struct Seen {
+        slug: String,
+        path: PathBuf,
+        tf: model::ThreadFile,
+        own: Option<chrono::NaiveDate>,
+    }
+    let mut seen = Vec::new();
     for slug in util::list_thread_slugs(threads_dir) {
         let path = util::thread_path(threads_dir, &slug);
         let raw = fs::read_to_string(&path)?;
         let tf = model::parse_thread_file(&raw);
-        if tf.meta.status != "active" && tf.meta.status != "dormant" {
-            continue;
-        }
-        // Last active: the newer of the file's own dates and its newest card.
         let in_file = lint::most_recent_source_date(&tf);
         let on_cards = journal::newest_card_day(&slug);
-        let last_active = match (in_file, on_cards) {
+        let own = match (in_file, on_cards) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
-        let Some(last_active) = last_active else { continue };
-        let age = (today - last_active).num_days();
-        let new_status = if age > 28 { "dormant" } else { "active" };
-        if new_status == tf.meta.status {
+        seen.push(Seen { slug, path, tf, own });
+    }
+
+    // Carry each live thread's activity up to its parents, and theirs to
+    // their parents, until nothing changes. The parent graph has no cycles
+    // (`link` refuses them), and the pass count is capped all the same.
+    let mut last: std::collections::HashMap<String, Option<chrono::NaiveDate>> =
+        seen.iter().map(|t| (t.slug.clone(), t.own)).collect();
+    for _ in 0..seen.len() {
+        let mut changed = false;
+        for child in seen.iter().filter(|t| t.tf.meta.status != "retired") {
+            let Some(child_day) = last.get(&child.slug).copied().flatten() else { continue };
+            for parent in &child.tf.meta.parents {
+                if let Some(slot) = last.get_mut(parent) {
+                    if slot.map_or(true, |d| d < child_day) {
+                        *slot = Some(child_day);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    for t in &seen {
+        if t.tf.meta.status != "active" && t.tf.meta.status != "dormant" {
             continue;
         }
-        let mut meta = tf.meta.clone();
+        let Some(last_active) = last.get(&t.slug).copied().flatten() else { continue };
+        let age = (today - last_active).num_days();
+        let new_status = if age > 28 { "dormant" } else { "active" };
+        if new_status == t.tf.meta.status {
+            continue;
+        }
+        let mut meta = t.tf.meta.clone();
         meta.status = new_status.to_string();
-        let out = model::render_file(&meta, &tf.raw_body);
-        util::atomic_write(&path, &out)?;
+        let out = model::render_file(&meta, &t.tf.raw_body);
+        util::atomic_write(&t.path, &out)?;
         let what = format!(
             "{} -> {} (last active {}, {} days ago)",
-            tf.meta.status, new_status, last_active, age
+            t.tf.meta.status, new_status, last_active, age
         );
-        changelog::log_change(content, "thread-status", &slug, &what)?;
-        report.push(format!("{}.md: {}", slug, what));
+        changelog::log_change(content, "thread-status", &t.slug, &what)?;
+        report.push(format!("{}.md: {}", t.slug, what));
     }
     Ok(report)
 }

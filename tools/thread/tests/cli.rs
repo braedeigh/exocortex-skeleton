@@ -1293,3 +1293,36 @@ fn an_old_card_does_not_wake_a_thread_and_a_retired_one_is_left_alone() {
     run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
     assert_eq!(status_of(&sb, "topic-b"), "retired", "only the owner un-retires");
 }
+
+/// An umbrella thread holds no cards of its own; the threads under it do. It
+/// stays active while one of them is, and a retired child keeps nothing alive.
+#[test]
+fn a_parent_thread_is_as_active_as_the_threads_under_it() {
+    let sb = sandbox();
+    let o = run(&sb, &["open", "--slug", "umbrella", "--name", "Umbrella",
+                       "--charter", "An umbrella: holds no cards of its own.",
+                       "--fronts", "health", "--kind", "standing"]);
+    assert!(o.status.success(), "open: {}", stderr(&o));
+    // Opened today, so pin it months back the way a long-standing umbrella is.
+    let path = sb.content.join("Threads/umbrella.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let opened = text.lines().find(|l| l.starts_with("opened:")).unwrap().to_string();
+    std::fs::write(&path, text.replace(&opened, "opened: 2026-01-01")).unwrap();
+    let o = run(&sb, &["link", "--slug", "topic-b", "--add-parent", "umbrella"]);
+    assert!(o.status.success(), "link: {}", stderr(&o));
+
+    run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "umbrella"), "dormant", "nothing under it is recent");
+
+    tag_a_card_days_ago(&sb, "topic-b", 3);
+    run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "topic-b"), "active");
+    assert_eq!(status_of(&sb, "umbrella"), "active", "a card under its child keeps it alive");
+
+    let o = run(&sb, &["set-status", "topic-b", "retired"]);
+    assert!(o.status.success(), "set-status: {}", stderr(&o));
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("status: active", "status: dormant")).unwrap();
+    run(&sb, &["lint", "--fix-dormancy", "--quiet"]);
+    assert_eq!(status_of(&sb, "umbrella"), "dormant", "a retired child keeps nothing alive");
+}
