@@ -13,8 +13,8 @@
 
   While the Keeper speaks, its reply takes the middle of the window instead,
   each word lighting as it is said (showAnswer). House's and Spark's the
-  same. When it's done, the words glide up into the latest-reply card at the
-  top of the window, shrinking as they go (settleAnswer). While a reply is
+  same. When it's done, the words glide into the latest-reply card, which
+  sits just under her own words, shrinking as they go (settleAnswer). While a reply is
   being made, and after, what the fairy did is shown as a
   small rolling window of its steps, their outputs and an edit's lines in
   red and green (workWindow): inside the entry, between the reply and her
@@ -231,8 +231,9 @@
   body.answering .draft { flex: none; margin: 12px 0 0; max-height: 45%; overflow-y: auto; }
   body.small .answer { font-size: 20px; line-height: 1.45; }
 
-  /* The latest reply, in full, at the top. A reply that was just read out
-     glides here from the middle, shrinking on the way (settleAnswer). */
+  /* The latest reply, in full, just under her own words (the entry box). A
+     reply that was just read out glides here from the middle, shrinking on
+     the way (settleAnswer). */
   .keeper-now { margin-bottom: 24px; border-left: 4px solid var(--accent); }
   .keeper-now p.settling { transform-origin: top left; transition: transform 1.5s ease; }
   .keeper-now b { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
@@ -373,11 +374,6 @@
   </header>
   <p class="notice" id="notice" hidden></p>
 
-  <section class="card keeper-now" id="keeperNow" hidden>
-    <b id="keeperWho">Keeper</b>
-    <p id="keeperSaid"></p>
-  </section>
-
   <section class="stage empty" aria-hidden="true"><div class="track" id="track"></div></section>
 
   <section class="answer" id="answer" aria-live="polite"><p id="answerWords"></p></section>
@@ -392,6 +388,11 @@
       <span id="draftNote"></span>
       <button class="primary" id="send" disabled>Send it</button>
     </footer>
+  </section>
+
+  <section class="card keeper-now" id="keeperNow" hidden>
+    <b id="keeperWho">Keeper</b>
+    <p id="keeperSaid"></p>
   </section>
 
   <h2>Earlier</h2>
@@ -648,7 +649,7 @@ function hideAnswer() {
   settleAnswer(from);
 }
 
-// The read-out reply moves up to the top: the reply card is drawn in its
+// The read-out reply settles into the reply card under her words: the card is drawn in its
 // place at once, then made to start where the big words were (moved and
 // scaled up to match), and eased back to where it belongs over 1.5 s. This
 // is a FLIP animation: First, Last, Invert, Play. Nothing flashes; with
