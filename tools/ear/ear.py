@@ -337,14 +337,16 @@ class Sender:
         stopped looking at the list she asked it from."""
         return self._post({"card": card}, url=self.delete_url)
 
-    def notices(self) -> list | None:
-        """The sessions waiting on her (the server's notices.py), or None
-        when the server can't be reached or refused. Never spooled: an old
-        list is worth nothing."""
+    def notices(self) -> dict | None:
+        """{notices, sessions}: the sessions waiting on her and the active
+        sessions' dots (the server's notices.py), or None when the server
+        can't be reached or refused. Never spooled: an old list is worth
+        nothing."""
         answer = self._post({}, url=self.notices_url)
         if not isinstance(answer, dict) or not isinstance(answer.get("notices"), list):
             return None
-        return answer["notices"]
+        sessions = answer.get("sessions")
+        return {"notices": answer["notices"], "sessions": sessions if isinstance(sessions, list) else []}
 
     def show(self, text: str) -> dict | None:
         """Which page to open for "pull up my coding sessions", and what to
@@ -933,6 +935,7 @@ class Ear:
         # poll thread fetched (taken up by the loop), and what she has heard.
         self.bell = ear_notices.Bell(home / "notices_heard.json")
         self._fresh_notices = None
+        self._fresh_sessions = None     # the active sessions' dots, for the page only
         self.notices_quiet_flag = home / "notices_quiet"   # exists = the page's Silence switch is on
         self._notices_sounding = False   # what the page was last told about notices_sound
 
@@ -1060,7 +1063,8 @@ class Ear:
         while True:
             found = self.sender.notices() if self.sender else None
             if found is not None:
-                self._fresh_notices = found
+                self._fresh_sessions = found["sessions"]
+                self._fresh_notices = found["notices"]
                 said_offline = False
             elif not said_offline:
                 print("notices: the server didn't answer; keeping the last list", flush=True)
@@ -1077,7 +1081,8 @@ class Ear:
     def notices_sound(self) -> bool:
         """Whether notices may make a sound now: only during Spark's hour
         (the ear is in Spark's mode), and not with the page's Silence switch
-        on. The rest of the time they are quiet cards on the page."""
+        on. The rest of the time a new one only pops the window, silently
+        (popup.py)."""
         return (self.mode is not None and self.mode.kind == "spark"
                 and not self.notices_quiet_flag.exists())
 
@@ -1091,6 +1096,9 @@ class Ear:
         is going on, and the chime keeps to the Read-aloud switch
         (cues_allowed)."""
         fresh, self._fresh_notices = self._fresh_notices, None
+        dots, self._fresh_sessions = self._fresh_sessions, None
+        if dots is not None and self.window is not None:
+            self.window.set_sessions(dots)
         sounding = self.notices_sound()
         if sounding != self._notices_sounding:      # Spark's hour began or ended, or Silence was pressed
             self._notices_sounding = sounding

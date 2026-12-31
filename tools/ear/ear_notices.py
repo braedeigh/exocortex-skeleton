@@ -21,8 +21,8 @@ the tests can drive it with a clock of their own:
                   unanswered and she has spoken since
   sounds_for(n)   which notices may make a sound at all: only Coding-room
                   ones, and only during Spark's hour (ear.py decides the
-                  hour and the Silence switch). Every other notice is a
-                  quiet card on the page, and "any notices?" reads them all.
+                  hour and the Silence switch). Every other notice is silent:
+                  it pops the window, and "any notices?" reads them all.
 
 Pure Python, safe on 3.9. tests/test_ear.py covers it.
 

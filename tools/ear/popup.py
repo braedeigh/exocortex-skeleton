@@ -199,11 +199,12 @@ class Popper:
         self._entries_seen = newest
         # A session newly waiting on her (a notice she hasn't heard) pops the
         # window like a new entry, so she sees who it is and can click it —
-        # only while notices may sound (Spark's hour, Silence off; ear.py
-        # notices_sound). Otherwise it waits on the page as a quiet card.
+        # any time, silently, unless the page's Silence switch is on. Prompts:
+        # "I need the Questions to like pop up on the left of the ear"; "I
+        # want for plans like that to be able to pop up on the ear".
         unheard = {n.get("key") for n in picture.get("notices") or [] if not n.get("heard")}
         if (self._notices_seen is not None and unheard - self._notices_seen
-                and picture.get("notices_sounding")):
+                and not picture.get("notices_quiet")):
             arrived = True
         self._notices_seen = unheard
         # Come up when the ear falls silent, so Resume can be reached. While

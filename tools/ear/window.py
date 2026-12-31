@@ -137,9 +137,13 @@ class Window:
             # server's notice {key, conv, title, kind, about, url} marked
             # `heard` once she has heard or clicked it.
             "notices": [],
-            # Whether a new notice may pop the window and chime now (Spark's
-            # hour, Silence off), and whether the Silence switch is on.
+            # Whether notices may chime and be read out now (Spark's hour,
+            # Silence off), and whether the Silence switch is on (which also
+            # stops a new notice popping the window, popup.py).
             "notices_sounding": False, "notices_quiet": False,
+            # The sessions working now or lately, one dot each (the server's
+            # notices.active): {conv, title, room, state, url}.
+            "sessions": [],
         }
         self._server = self._bind(port)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/?k={self.key}"
@@ -216,9 +220,13 @@ class Window:
 
     def set_notices(self, notices: list, sounding: bool = False, quiet: bool = False):
         """The sessions waiting on her, as the ear has them now, and whether
-        they may pop the window (`sounding`) or are silenced by hand."""
+        they may make a sound now (`sounding`) or are silenced by hand."""
         self._change(lambda picture: picture.update(notices=list(notices), notices_sounding=sounding,
                                                     notices_quiet=quiet))
+
+    def set_sessions(self, sessions: list):
+        """The active sessions' dots, as the server last sent them."""
+        self._change(lambda picture: picture.update(sessions=list(sessions)))
 
     def set_aloud(self, aloud: bool):
         """The 'Read replies aloud' switch, as the ear has it now."""

@@ -114,3 +114,15 @@ def test_the_door_lists_them_behind_the_secret(quiet, tmp_path, monkeypatch):
     assert client.post("/api/ear/notices", json={"secret": "nope"}).status_code == 403
     body = client.post("/api/ear/notices", json={"secret": ear_route._secret()}).get_json()
     assert body["ok"] and [n["conv"] for n in body["notices"]] == [A]
+
+
+def test_the_dots_are_who_is_waiting_working_or_lately_busy(quiet):
+    from datetime import datetime
+    _seed(A, awaiting_questions=["Ready?"], last_at="2026-12-30T09:00:00")
+    _seed(B, running=True, last_at="2026-12-30T08:00:00")
+    _seed(C, last_at="2026-12-30T11:50:00")                 # busy ten minutes ago
+    _seed(D, last_at="2026-12-29T10:00:00")                 # yesterday: no dot
+    _seed("2026-12-30.140000", role="spark_helper", running=True)   # helpers never
+    dots = notices.active(now=datetime(2026, 12, 30, 12, 0))
+    assert [(d["conv"], d["state"]) for d in dots] == [(A, "waiting"), (B, "working"), (C, "idle")]
+    assert dots[0]["url"] == f"/observatory/ask?conv={A}"

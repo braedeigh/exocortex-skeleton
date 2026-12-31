@@ -8,7 +8,7 @@ plays when something new waits, then no more than every five minutes, never
 over her, and never with the Read-aloud switch off; a chime she doesn't
 answer is read out once she has spoken and the ear is back to listening;
 what she has heard stays heard across a restart, and something new asked by
-the same session is unheard again; sound and pop-ups only in Spark's hour,
+the same session is unheard again; a new notice pops the window unless Silence is on; sound only in Spark's hour,
 for Coding notices, and never with Silence on; clicking
 one opens its session in her browser. The ear starts quiet: the first list is heard.
 """
@@ -175,13 +175,13 @@ def test_clicking_a_notice_opens_its_session_in_her_browser(ear, monkeypatch):  
     assert len(opened) == 1
 
 
-def test_a_new_notice_pops_the_window_in_sparks_hour_and_a_heard_one_does_not():
+def test_a_new_notice_pops_the_window_unless_silenced_and_a_heard_one_does_not():
     popper = ear_popup.Popper(idle=lambda: 999.0)
-    journaling = {"state": "listening", "draft": {}, "entries": [], "notices": []}
-    assert popper.feed(journaling, now=0.0) is None
-    assert popper.feed({**journaling, "notices": [_notice("z")]}, now=0.5) is None, "a quiet card"
+    silenced = {"state": "listening", "draft": {}, "entries": [], "notices": [], "notices_quiet": True}
+    assert popper.feed(silenced, now=0.0) is None
+    assert popper.feed({**silenced, "notices": [_notice("z")]}, now=0.5) is None, "Silence is on"
     popper = ear_popup.Popper(idle=lambda: 999.0)
-    quiet = {**journaling, "notices_sounding": True}
+    quiet = {**silenced, "notices_quiet": False}
     assert popper.feed(quiet, now=0.0) is None
     assert popper.feed({**quiet, "notices": [{**_notice("a"), "heard": True}]}, now=1.0) is None
     assert popper.feed({**quiet, "notices": [{**_notice("a"), "heard": True}, _notice("b")]}, now=2.0) == "show"

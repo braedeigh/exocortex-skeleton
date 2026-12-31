@@ -1272,41 +1272,90 @@ document.addEventListener("keydown", (event) => {
 });
 </script>
 
-<!-- Sessions waiting on her (ear_notices.py): one card a session, clicked to
-     open it in her browser, its chat beside its terrain. Its own block,
-     styles and functions, drawn by the one drawNotices() line in draw(). -->
+<!-- The left column of the ear: the active sessions as dots, and the sessions
+     waiting on her as cards (ear_notices.py). Clicking either opens that
+     session in her browser, its chat beside its terrain. On a wide window it
+     sits at the top left, above the work window; on a narrow one (or the
+     little panel) it is one bar along the bottom she taps to open, so it
+     never covers what she is saying. Its own block, styles and functions,
+     drawn by the one drawNotices() line in draw().
+     Prompts: "I need the Questions to like pop up on the left of the ear";
+     "I want the active sessions like the Agent dots to maybe show up
+     somewhere on this dashboard as well." -->
 <style>
   #notices {
-    position: fixed; right: 16px; bottom: 16px; z-index: 5;
-    width: min(380px, calc(100vw - 32px)); max-height: 60vh; overflow-y: auto;
+    position: fixed; z-index: 5; left: 10px; right: 10px; bottom: 10px;
+    max-height: 55vh; overflow-y: auto;
     display: flex; flex-direction: column; gap: 10px;
+    padding: 10px 12px; border-radius: 14px;
+    background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid var(--border);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
   }
   #notices[hidden] { display: none; }
+  #noticesList[hidden], #noticesHead[hidden] { display: none !important; }
+  #noticesList { display: flex; flex-direction: column; gap: 8px; }
+  #notices:not(.open) #noticesList { display: none; }
   .waiting-card {
     display: block; width: 100%; min-height: 44px; text-align: left;
     padding: 12px 14px; border-radius: 12px; cursor: pointer;
     background: var(--card); color: var(--text); border: 1px solid var(--border);
     border-left: 4px solid var(--accent); font: inherit;
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18);
     animation: waiting-in 1.5s ease both;
   }
   .waiting-card.heard { border-left-color: var(--border); opacity: 0.82; }
   .waiting-card b { display: block; font-size: 15px; }
   .waiting-card .kind { display: block; font-size: 14px; color: var(--secondary); }
   .waiting-card .about { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; }
-  .waiting-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .waiting-head span { font-size: 13px; color: var(--muted); flex: 1; }
-  .waiting-head button { min-height: 40px; font-size: 13px; }
+  .waiting-head { display: flex; align-items: center; gap: 8px; }
+  .waiting-head #noticesCount {
+    flex: 1; min-height: 40px; text-align: left; font-size: 14px; color: var(--secondary);
+    background: none; border: none; padding: 0; cursor: pointer;
+  }
+  .waiting-head button.quiet { min-height: 40px; font-size: 13px; }
+  /* The dots: one per active session, its colour its state — waiting on
+     her, working, or busy lately. Steady colours, nothing blinks. */
+  #agents { display: flex; flex-wrap: wrap; gap: 6px; }
+  #agents[hidden] { display: none; }
+  .agent-dot {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 40px; max-width: 100%;
+    padding: 0 12px 0 10px; border-radius: 20px; cursor: pointer; font: inherit; font-size: 13px;
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+  }
+  .agent-dot i { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--listening); }
+  .agent-dot.waiting i { background: var(--saved); }
+  .agent-dot.working i { background: var(--hearing); }
+  .agent-dot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
   @keyframes waiting-in { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .waiting-card { animation: none; } }
-  body.small #notices { right: 10px; left: 10px; bottom: 10px; width: auto; max-height: 45vh; }
+  /* Narrow or the little panel: the dots without their names, to keep the
+     bar one line. */
+  @media (max-width: 999px) { .agent-dot span { display: none; } .agent-dot { padding: 0 14px; } }
+  /* Room under the page for the bottom bar, so the last entry can scroll clear of it. */
+  @media (max-width: 999px) { body.has-notices main { padding-bottom: 180px; } }
+  body.small.has-notices main { padding-bottom: 180px; }
+  body.small .agent-dot span { display: none; }
+  body.small .agent-dot { padding: 0 14px; }
   body.small .waiting-card { padding: 10px 12px; }
   body.small .waiting-card .about { display: none; }
+  /* A wide window, not the little panel: the top of the left column, the
+     conversation moved right, the work window (#activity) starting under it.
+     The same query and :not(.small) as #activity's own rule. */
+  @media (min-width: 1000px) {
+    body:not(.small).has-notices #notices {
+      left: 24px; right: auto; top: 32px; bottom: auto; width: calc(42vw - 48px); max-height: 50vh;
+    }
+    body:not(.small).has-notices #notices #noticesList { display: flex; }
+    body:not(.small).has-notices main { margin-left: 42vw; }
+    body:not(.small).has-notices.has-work #activity { top: var(--notices-bottom, 32px); }
+  }
 </style>
 <section id="notices" aria-live="polite" hidden>
-  <div class="waiting-head"><span id="noticesCount"></span>
+  <div id="agents" aria-label="Active sessions"></div>
+  <div class="waiting-head" id="noticesHead">
+    <button id="noticesCount" aria-expanded="false"></button>
     <button class="quiet" id="noticesQuiet" aria-pressed="false">Silence</button>
-    <button class="quiet" id="noticesHide">Hide</button></div>
+    <button class="quiet" id="noticesHide">Hide</button>
+  </div>
   <div id="noticesList"></div>
 </section>
 <script>
@@ -1318,26 +1367,65 @@ const NOTICE_WORDS = {
   file: "wants you to edit a file",
   approval: "is waiting for you to approve a command",
 };
-// Hidden by hand until something new is asked: the keys she hid it on.
+const DOT_WORDS = { waiting: "waiting on you", working: "working", idle: "busy lately" };
+// The cards hidden by hand until something new is asked: the keys she hid them on.
 let noticesHiddenOn = "";
 
 function noticeKeys(list) { return list.map((n) => n.key).sort().join(" "); }
+const plainTitle = (title) => (title || "A session").replace(/^spin:\s*/, "");
 
+// Draw the left column: the dots, then the cards. Each part is redrawn only
+// when its list changes, so nothing restarts its fade.
 function drawNotices() {
   const list = (picture && picture.notices) || [];
+  const dots = (picture && picture.sessions) || [];
   const section = document.getElementById("notices");
   const keys = noticeKeys(list);
-  if (!list.length || keys === noticesHiddenOn) { section.hidden = true; return; }
-  section.hidden = false;
-  document.getElementById("noticesCount").textContent =
-    list.length === 1 ? "A session is waiting on you" : `${list.length} things are waiting on you`;
-  // Silence: no chime, read-out or pop-up for notices, even in Spark's hour
-  // (the only time they make a sound at all). "Any notices?" still reads them.
-  const quietButton = document.getElementById("noticesQuiet");
-  quietButton.textContent = picture.notices_quiet ? "Silenced" : "Silence";
-  quietButton.setAttribute("aria-pressed", picture.notices_quiet ? "true" : "false");
+  const cardsShown = Boolean(list.length) && keys !== noticesHiddenOn;
+  const showing = cardsShown || Boolean(dots.length);
+  document.body.classList.toggle("has-notices", showing);
+  section.hidden = !showing;
+  if (!showing) return;
+  drawDots(dots);
+  document.getElementById("noticesHead").hidden = !cardsShown;
+  document.getElementById("noticesList").hidden = !cardsShown;
+  if (cardsShown) {
+    const count = document.getElementById("noticesCount");
+    count.textContent = list.length === 1 ? "A session is waiting on you" : `${list.length} things are waiting on you`;
+    count.setAttribute("aria-expanded", section.classList.contains("open") ? "true" : "false");
+    // Silence: no chime, read-out or pop-up for notices, even in Spark's hour
+    // (the only time they make a sound at all). "Any notices?" still reads them.
+    const quietButton = document.getElementById("noticesQuiet");
+    quietButton.textContent = picture.notices_quiet ? "Silenced" : "Silence";
+    quietButton.setAttribute("aria-pressed", picture.notices_quiet ? "true" : "false");
+    drawCards(list, keys);
+  }
+  placeWorkUnderNotices();
+}
+
+function drawDots(dots) {
+  const holder = document.getElementById("agents");
+  holder.hidden = !dots.length;
+  const drawn = dots.map((d) => `${d.conv}:${d.state}`).join(" ");
+  if (holder.dataset.drawn === drawn) return;
+  holder.dataset.drawn = drawn;
+  holder.replaceChildren(...dots.map((dot) => {
+    const button = document.createElement("button");
+    button.className = `agent-dot ${dot.state}`;
+    const said = `${plainTitle(dot.title)}: ${DOT_WORDS[dot.state] || dot.state}`;
+    button.title = said;
+    button.setAttribute("aria-label", said);
+    const mark = document.createElement("i");
+    const name = document.createElement("span");
+    name.textContent = plainTitle(dot.title);
+    button.append(mark, name);
+    button.onclick = () => press("open-notice", { url: dot.url, conv: dot.conv });
+    return button;
+  }));
+}
+
+function drawCards(list, keys) {
   const holder = document.getElementById("noticesList");
-  // Redrawn only when the list changes, so a card never restarts its fade.
   const drawn = keys + "|" + list.map((n) => (n.heard ? 1 : 0)).join("");
   if (holder.dataset.drawn === drawn) return;
   holder.dataset.drawn = drawn;
@@ -1345,7 +1433,7 @@ function drawNotices() {
     const card = document.createElement("button");
     card.className = "waiting-card" + (notice.heard ? " heard" : "");
     const title = document.createElement("b");
-    title.textContent = (notice.title || "A session").replace(/^spin:\s*/, "");
+    title.textContent = plainTitle(notice.title);
     const kind = document.createElement("span");
     kind.className = "kind";
     kind.textContent = NOTICE_WORDS[notice.kind] || "is waiting for you";
@@ -1360,6 +1448,21 @@ function drawNotices() {
     return card;
   }));
 }
+
+// The work window starts 16px under the left column (see the wide-window
+// rule in the style block above).
+function placeWorkUnderNotices() {
+  const bottom = document.getElementById("notices").getBoundingClientRect().bottom;
+  document.body.style.setProperty("--notices-bottom", `${Math.round(bottom) + 16}px`);
+}
+window.addEventListener("resize", () => { if (document.body.classList.contains("has-notices")) placeWorkUnderNotices(); });
+
+// Tapping the count opens or closes the cards in the bottom bar (narrow
+// window, little panel); on a wide window they are always open.
+document.getElementById("noticesCount").onclick = () => {
+  document.getElementById("notices").classList.toggle("open");
+  drawNotices();
+};
 document.getElementById("noticesQuiet").onclick = () => {
   press(picture && picture.notices_quiet ? "notices-quiet-off" : "notices-quiet-on");
 };

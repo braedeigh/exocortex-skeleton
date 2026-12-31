@@ -10,6 +10,10 @@ reads all five and returns one line per session per thing, oldest first, so
 the ear in her room can pop up, chime and read them out, and Spark can see
 them too.
 
+`active()` is the other half of what the ear shows: the sessions working now
+or lately, one dot each (her roster's dots, kept to title, room and state),
+so she can see who is busy without opening the Observatory.
+
 There is no watcher process and no model here: the ear polls this through
 `POST /api/ear/notices` (routes/ear.py), and that poll IS the watcher.
 
@@ -35,10 +39,16 @@ ear, and i can click it at which point it opens an agent session for me in a
 new window."
 """
 import hashlib
+from datetime import datetime, timedelta
 
 import lanes
 import store
 
+# How recently a session must have done something to get a dot, and how many
+# dots at most. Prompt: "I want the active sessions like the Agent dots to
+# maybe show up somewhere on this dashboard as well."
+ACTIVE_HOURS = 1
+ACTIVE_AT_MOST = 16
 KINDS = ("questions", "plan", "sudo", "file", "approval")
 # How long an about line may be: one spoken sentence, one card line.
 ABOUT_CHARS = 200
@@ -126,3 +136,35 @@ def waiting(index=None):
 
     found.sort(key=lambda notice: (notice["since"], notice["conv"], KINDS.index(notice["kind"])))
     return found
+
+
+def active(index=None, now=None, waiting_list=None):
+    """The sessions to draw as dots, waiting ones first, then working, then
+    the ones that did something in the last ACTIVE_HOURS: [{conv, title,
+    room, state, url}], state "waiting" | "working" | "idle". Helpers and
+    closed sessions are left out, as on her roster's front."""
+    import swarms
+    index = store.read("bot_chats/index", {}) if index is None else index
+    index = index if isinstance(index, dict) else {}
+    since = ((now or datetime.now()) - timedelta(hours=ACTIVE_HOURS)).isoformat(timespec="seconds")
+    waiting_on = {n["conv"] for n in (waiting(index) if waiting_list is None else waiting_list)}
+    found = []
+    for conv_id, entry in index.items():
+        if not _open_session(entry, swarms.HELPER_ROLES):
+            continue
+        if conv_id in waiting_on:
+            state = "waiting"
+        elif entry.get("running"):
+            state = "working"
+        elif str(entry.get("last_at") or "") >= since:
+            state = "idle"
+        else:
+            continue
+        found.append({"conv": conv_id, "title": entry.get("title") or conv_id,
+                      "room": lanes.derive_lane(entry), "state": state, "url": url_for(conv_id),
+                      "last_at": str(entry.get("last_at") or "")})
+    # Newest first within each state: sort by time, then (a stable sort) by state.
+    order = {"waiting": 0, "working": 1, "idle": 2}
+    found.sort(key=lambda dot: dot["last_at"], reverse=True)
+    found.sort(key=lambda dot: order[dot["state"]])
+    return found[:ACTIVE_AT_MOST]

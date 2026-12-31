@@ -52,8 +52,10 @@ takes longer than a request should wait:
                         of the journal from the listening page, the Keeper's
                         answer to it along with it
   POST /api/ear/notices {secret}
-                        -> {ok, notices: [...]} — every session waiting on
-                        her (notices.py), for the ear's popup, chime and read-out
+                        -> {ok, notices: [...], sessions: [...]} — every
+                        session waiting on her (notices.py), for the ear's
+                        popup, chime and read-out, and the active sessions'
+                        dots
   POST /api/ear/show    {secret, text}
                         -> {ok, what, url, say} — "pull up my coding
                         sessions": which page of the app to open on her
@@ -821,7 +823,8 @@ def register(app):
         if not hmac.compare_digest(_secret(), str(data.get("secret") or "")):
             return jsonify({"error": "forbidden"}), 403
         import notices
-        return jsonify({"ok": True, "notices": notices.waiting()})
+        waiting = notices.waiting()
+        return jsonify({"ok": True, "notices": waiting, "sessions": notices.active(waiting_list=waiting)})
 
     @app.route("/api/ear/show", methods=["POST"])
     def ear_show_door():
